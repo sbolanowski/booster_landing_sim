@@ -153,12 +153,7 @@ class RangeSafetyController:
             wy = 0.0
             clamped = True
 
-        throttle_out = command.throttle_cmd
-        if pos.z >= gf.max_z_m - margin and (wz > 0.0 or throttle_out > 0.0):
-            wz = 0.0
-            throttle_out = 0.0
-            clamped = True
-        elif state.agl_m <= gf.min_z_m and wz < 0.0:
+        if (pos.z >= gf.max_z_m - margin and wz > 0.0) or (state.agl_m <= gf.min_z_m and wz < 0.0):
             wz = 0.0
             clamped = True
 
@@ -176,7 +171,7 @@ class RangeSafetyController:
                 vy_mps=body_vy,
                 vz_mps=wz,
                 yaw_rate_radps=command.yaw_rate_radps,
-                throttle_cmd=throttle_out,
+                throttle_cmd=command.throttle_cmd,
             ),
             True,
         )

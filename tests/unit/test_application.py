@@ -231,10 +231,11 @@ def test_range_safety_clamps_corridor_and_fts() -> None:
         corridor_config=cfg.simulation.corridor_geofence,
         timing_config=cfg.simulation.timing,
     )
+    east_boundary = cfg.simulation.corridor_geofence.max_x_m - 10.0
     near_east_wall = BoosterState(
         sim_time_s=2.0,
         pose=Pose3D(
-            position=Vector3(138.0, 0.0, 50.0),
+            position=Vector3(east_boundary, 0.0, 50.0),
             orientation=EulerAngles(0.0, 0.0, 0.0),
         ),
         twist=Twist3D(linear=Vector3(0.0, 0.0, 0.0), angular=Vector3(0.0, 0.0, 0.0)),

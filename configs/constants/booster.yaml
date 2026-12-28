@@ -14,7 +14,7 @@ geometry:
 mass:
   dry_mass_kg: 22200.0
   max_reentry_propellant_kg: 18500.0
-  testbench_propellant_kg: 12000.0
+  testbench_propellant_kg: 18500.0
   dry_inertia_ixx_iyy_kgm2: 3150000.0
   dry_inertia_izz_kgm2: 52000.0
   wet_inertia_ixx_iyy_kgm2: 5480000.0
