@@ -1,4 +1,4 @@
-"""Canonical domain enumerations shared across application and adapters."""
+"""Canonical aerospace domain enumerations shared across application and adapters."""
 
 from __future__ import annotations
 
@@ -6,45 +6,59 @@ from enum import StrEnum
 
 
 class FlightMode(StrEnum):
-    """High-level operational mode of the simulated UAV."""
+    """High-level operational mode of the rocket booster flight computer."""
 
     DISARMED = "DISARMED"
     IDLE = "IDLE"
-    TELEOP = "TELEOP"
-    ACRO = "ACRO"
-    ESTOP = "ESTOP"
+    TESTBENCH = "TESTBENCH"
+    AUTONOMOUS = "AUTONOMOUS"
+    FTS_ABORT = "FTS_ABORT"
 
 
-class AcrobaticTrick(StrEnum):
-    """Supported 360-degree acrobatic maneuvers."""
+class ReentryPhase(StrEnum):
+    """Canonical flight regime of the Falcon-class first-stage reentry & landing profile."""
 
-    BACKFLIP = "BACKFLIP"
-    ROLL_CCW = "ROLL_CCW"
-    ROLL_CW = "ROLL_CW"
+    TESTBENCH = "TESTBENCH"
+    PRE_ENTRY = "PRE_ENTRY"
+    ENTRY_BURN = "ENTRY_BURN"
+    AERO_GLIDE = "AERO_GLIDE"
+    LANDING_BURN_HOVERSLAM = "LANDING_BURN_HOVERSLAM"
+    LEG_DEPLOY_TERMINAL = "LEG_DEPLOY_TERMINAL"
+    TOUCHDOWN_LANDED = "TOUCHDOWN_LANDED"
+    FTS_ABORT = "FTS_ABORT"
+
+
+class LegDeploymentState(StrEnum):
+    """Mechanical deployment state of the 4 shock-absorbing carbon-fiber landing legs."""
+
+    STOWED = "STOWED"
+    DEPLOYING = "DEPLOYING"
+    LOCKED = "LOCKED"
 
 
 class CameraId(StrEnum):
-    """Logical identifiers for onboard UAV cameras."""
+    """Logical identifiers for onboard rocket booster cameras."""
 
-    FRONT = "front"
-    DOWNWARD = "downward"
+    INTERSTAGE = "interstage"
+    BELLY = "belly"
 
 
 class EventType(StrEnum):
-    """Structured audit event categories written to `events.jsonl`."""
+    """Structured flight-data-recorder audit event categories written to `events.jsonl`."""
 
     EPISODE_STARTED = "EPISODE_STARTED"
     EPISODE_STOPPED = "EPISODE_STOPPED"
     EPISODE_RESET = "EPISODE_RESET"
-    MOTORS_ARMED = "MOTORS_ARMED"
-    MOTORS_DISARMED = "MOTORS_DISARMED"
-    BATTERY_LOW = "BATTERY_LOW"
-    BATTERY_DEPLETED = "BATTERY_DEPLETED"
-    ESTOP_TRIGGERED = "ESTOP_TRIGGERED"
-    GEOFENCE_CLAMPED = "GEOFENCE_CLAMPED"
-    COLLISION = "COLLISION"
+    PROPULSION_ARMED = "PROPULSION_ARMED"
+    PROPULSION_DISARMED = "PROPULSION_DISARMED"
+    PROPELLANT_LOW = "PROPELLANT_LOW"
+    PROPELLANT_DEPLETED = "PROPELLANT_DEPLETED"
+    FTS_TRIGGERED = "FTS_TRIGGERED"
+    CORRIDOR_CLAMPED = "CORRIDOR_CLAMPED"
+    LEGS_DEPLOYED = "LEGS_DEPLOYED"
+    LEGS_STOWED = "LEGS_STOWED"
     SOFT_LANDING = "SOFT_LANDING"
     HARD_LANDING = "HARD_LANDING"
-    TRICK_EXECUTED = "TRICK_EXECUTED"
-    ARUCO_LOCKED = "ARUCO_LOCKED"
-    ARUCO_LOST = "ARUCO_LOST"
+    TIP_OVER = "TIP_OVER"
+    PAD_VISION_LOCKED = "PAD_VISION_LOCKED"
+    PAD_VISION_LOST = "PAD_VISION_LOST"

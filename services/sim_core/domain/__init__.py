@@ -1,56 +1,63 @@
-"""Pure domain core package for CitrusGuard-Sim (zero external library imports)."""
+"""Pure aerospace domain layer (zero third-party imports) for BoosterLanding-Sim."""
 
 from __future__ import annotations
 
 from sim_core.domain.entities import (
+    AeroThermalTelemetry,
     AuditEvent,
-    BatterySample,
+    AvionicsBusSample,
+    BoosterState,
     CameraBundle,
     CameraFrame,
-    DroneState,
+    ControlSurfacesTelemetry,
     EpisodeMetadata,
     EpisodeSummary,
     ImuSample,
     LandingQuality,
     PerformanceMetrics,
-    RangefinderSample,
+    PropulsionTelemetry,
+    RadarAltimeterSample,
     TelemetrySnapshot,
 )
-from sim_core.domain.enums import AcrobaticTrick, CameraId, EventType, FlightMode
+from sim_core.domain.enums import (
+    CameraId,
+    EventType,
+    FlightMode,
+    LegDeploymentState,
+    ReentryPhase,
+)
 from sim_core.domain.exceptions import (
-    DomainError,
     DomainValidationError,
     EpisodeNotFoundError,
     SafetyViolationError,
 )
 from sim_core.domain.ports import (
-    ArUcoDetectorPort,
     EpisodeReaderPort,
     EpisodeRecorderPort,
+    PadVisionPort,
     PhysicsEnginePort,
 )
 from sim_core.domain.value_objects import (
-    ArUcoDetection,
+    BoosterCommand,
     EulerAngles,
+    PadFiducialDetection,
     Pose3D,
-    SafetyStatus,
-    TeleopCommand,
+    RangeSafetyStatus,
     Twist3D,
     Vector3,
 )
 
 __all__ = [
-    "AcrobaticTrick",
-    "ArUcoDetection",
-    "ArUcoDetectorPort",
+    "AeroThermalTelemetry",
     "AuditEvent",
-    "BatterySample",
+    "AvionicsBusSample",
+    "BoosterCommand",
+    "BoosterState",
     "CameraBundle",
     "CameraFrame",
     "CameraId",
-    "DomainError",
+    "ControlSurfacesTelemetry",
     "DomainValidationError",
-    "DroneState",
     "EpisodeMetadata",
     "EpisodeNotFoundError",
     "EpisodeReaderPort",
@@ -61,14 +68,18 @@ __all__ = [
     "FlightMode",
     "ImuSample",
     "LandingQuality",
+    "LegDeploymentState",
+    "PadFiducialDetection",
+    "PadVisionPort",
     "PerformanceMetrics",
     "PhysicsEnginePort",
     "Pose3D",
-    "RangefinderSample",
-    "SafetyStatus",
+    "PropulsionTelemetry",
+    "RadarAltimeterSample",
+    "RangeSafetyStatus",
+    "ReentryPhase",
     "SafetyViolationError",
     "TelemetrySnapshot",
-    "TeleopCommand",
     "Twist3D",
     "Vector3",
 ]

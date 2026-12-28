@@ -1,34 +1,35 @@
-"""Core domain entities representing simulation state, sensors, and episodes."""
+"""Core aerospace domain entities representing booster state, propulsion, plasma, and episodes."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from sim_core.domain.enums import CameraId, EventType, FlightMode
+from sim_core.domain.enums import (
+    CameraId,
+    EventType,
+    FlightMode,
+    LegDeploymentState,
+    ReentryPhase,
+)
 from sim_core.domain.exceptions import DomainValidationError
 from sim_core.domain.value_objects import (
-    ArUcoDetection,
+    BoosterCommand,
+    PadFiducialDetection,
     Pose3D,
-    SafetyStatus,
-    TeleopCommand,
+    RangeSafetyStatus,
     Twist3D,
     Vector3,
 )
 
 
 @dataclass(frozen=True)
-class DroneState:
-    """Instantaneous kinematic state of the UAV in World ENU and Body FLU frames.
-
-    Attributes:
-        sim_time_s: Elapsed simulation clock time in seconds.
-        pose: 6-DoF World ENU pose.
-        twist: 6-DoF velocity twist.
-    """
+class BoosterState:
+    """Instantaneous 6-DoF kinematic state of the Falcon-class rocket booster."""
 
     sim_time_s: float
     pose: Pose3D
     twist: Twist3D
+    agl_m: float = 0.0
 
     def __post_init__(self) -> None:
         """Validate simulation clock monotonicity bounds."""
@@ -37,75 +38,111 @@ class DroneState:
 
 
 @dataclass(frozen=True)
-class ImuSample:
-    """Synthetic onboard Inertial Measurement Unit reading in Body FLU frame.
+class PropulsionTelemetry:
+    """Instantaneous variable-mass rocket propulsion and 2-axis TVC gimbal state."""
 
-    Attributes:
-        linear_acceleration: Specific force `(ax, ay, az)` in m/s^2.
-        angular_velocity: Body angular rates `(gx, gy, gz)` in rad/s.
-    """
+    total_mass_kg: float
+    propellant_mass_kg: float
+    propellant_pct: float
+    com_z_from_base_m: float
+    throttle: float
+    thrust_kn: float
+    isp_s: float
+    tvc_pitch_deg: float
+    tvc_yaw_deg: float
+
+    def __post_init__(self) -> None:
+        """Validate physical mass and throttle bounds."""
+        if self.total_mass_kg <= 0.0 or self.propellant_mass_kg < 0.0:
+            raise DomainValidationError("Booster mass values must be valid and non-negative.")
+        if not (0.0 <= self.propellant_pct <= 100.0):
+            raise DomainValidationError("propellant_pct must be within [0, 100].")
+        if not (0.0 <= self.throttle <= 1.0):
+            raise DomainValidationError("throttle must be within [0, 1].")
+
+
+@dataclass(frozen=True)
+class AeroThermalTelemetry:
+    """Instantaneous atmospheric drag, Mach, Sutton-Graves heat flux, and plasma sheath state."""
+
+    mach: float = 0.0
+    dynamic_pressure_kpa: float = 0.0
+    air_density_kgpm3: float = 1.225
+    aoa_retro_deg: float = 0.0
+    aero_drag_kn: float = 0.0
+    heat_flux_kwpm2: float = 0.0
+    tps_temp_k: float = 293.15
+    plasma_index: float = 0.0
+    plasma_blackout: bool = False
+    g_load_axial: float = 1.0
+
+    def __post_init__(self) -> None:
+        """Validate non-negative aerothermal and normalized plasma index bounds."""
+        if self.mach < 0.0 or self.dynamic_pressure_kpa < 0.0 or self.heat_flux_kwpm2 < 0.0:
+            raise DomainValidationError("Mach, dynamic pressure, and heat flux must be >= 0.")
+        if not (0.0 <= self.plasma_index <= 1.0):
+            raise DomainValidationError("plasma_index must be within [0, 1].")
+
+
+@dataclass(frozen=True)
+class ControlSurfacesTelemetry:
+    """Instantaneous 4 titanium Grid-Fin deflections and 4 deployable Landing-Leg states."""
+
+    grid_fins_deg: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    legs_state: LegDeploymentState = LegDeploymentState.LOCKED
+    legs_deploy_progress: float = 1.0
+    leg_contacts: tuple[bool, bool, bool, bool] = (False, False, False, False)
+
+    def __post_init__(self) -> None:
+        """Validate 4-fin, 4-leg tuple lengths and normalized deployment progress."""
+        if len(self.grid_fins_deg) != 4 or len(self.leg_contacts) != 4:
+            raise DomainValidationError("grid_fins_deg and leg_contacts must contain 4 elements.")
+        if not (0.0 <= self.legs_deploy_progress <= 1.0):
+            raise DomainValidationError("legs_deploy_progress must be within [0, 1].")
+
+
+@dataclass(frozen=True)
+class ImuSample:
+    """Synthetic onboard 6-axis Inertial Measurement Unit reading in Booster Body frame."""
 
     linear_acceleration: Vector3
     angular_velocity: Vector3
 
 
 @dataclass(frozen=True)
-class BatterySample:
-    """Simulated onboard LiPo battery sensor reading modeling the 60 s autonomy budget.
+class AvionicsBusSample:
+    """28V flight-computer electrical bus & remaining LOX/RP-1 propellant warning state."""
 
-    Attributes:
-        soc_pct: State of charge percentage in `[0.0, 100.0]`.
-        voltage_v: Instantaneous pack terminal voltage in Volts.
-        current_a: Instantaneous pack discharge current draw in Amperes.
-        remaining_s: Remaining flight autonomy time in seconds.
-        low_warning: True when `soc_pct` is at or below the configured low threshold.
-        critical: True when `soc_pct` is at or below the configured critical threshold.
-    """
-
-    soc_pct: float
-    voltage_v: float
-    current_a: float
-    remaining_s: float
-    low_warning: bool
-    critical: bool
+    bus_voltage_v: float
+    bus_current_a: float
+    propellant_pct: float
+    low_propellant_warning: bool
+    critical_propellant: bool
 
     def __post_init__(self) -> None:
-        """Validate battery sample ranges."""
-        if not (0.0 <= self.soc_pct <= 100.0):
-            raise DomainValidationError("battery.soc_pct must be within [0, 100].")
-        if self.voltage_v < 0.0 or self.current_a < 0.0 or self.remaining_s < 0.0:
-            raise DomainValidationError("battery voltage, current, and remaining_s must be >= 0.")
+        """Validate bus voltage/current and propellant percentage ranges."""
+        if self.bus_voltage_v < 0.0 or self.bus_current_a < 0.0:
+            raise DomainValidationError("avionics bus voltage and current must be >= 0.")
+        if not (0.0 <= self.propellant_pct <= 100.0):
+            raise DomainValidationError("propellant_pct must be within [0, 100].")
 
 
 @dataclass(frozen=True)
-class RangefinderSample:
-    """1D downward rangefinder measurement aligned with body `-Z`.
-
-    Attributes:
-        distance_m: Measured distance to ground/pad in meters.
-        valid: True when target is within sensor min/max range bounds.
-    """
+class RadarAltimeterSample:
+    """Downward belly radar altimeter slant-range measurement."""
 
     distance_m: float
     valid: bool
 
     def __post_init__(self) -> None:
-        """Ensure distance measurement is non-negative."""
+        """Ensure radar altimeter distance is non-negative."""
         if self.distance_m < 0.0:
             raise DomainValidationError("distance_m must be non-negative.")
 
 
 @dataclass(frozen=True)
 class CameraFrame:
-    """Encoded camera frame captured from an onboard simulated camera.
-
-    Attributes:
-        camera_id: Logical camera identifier (`front` or `downward`).
-        width_px: Frame width in pixels.
-        height_px: Frame height in pixels.
-        jpeg_bytes: JPEG-compressed RGB image payload.
-        sim_time_s: Simulation timestamp in seconds when captured.
-    """
+    """Encoded camera frame captured from `interstage_cam` or `belly_cam`."""
 
     camera_id: CameraId
     width_px: int
@@ -114,65 +151,49 @@ class CameraFrame:
     sim_time_s: float
 
     def __post_init__(self) -> None:
-        """Validate frame dimensions and payload."""
+        """Validate frame dimensions."""
         if self.width_px <= 0 or self.height_px <= 0:
             raise DomainValidationError("CameraFrame dimensions must be positive.")
 
 
 @dataclass(frozen=True)
 class CameraBundle:
-    """Synchronized dual-camera packet with downward ArUco detections.
-
-    Attributes:
-        run_id: Active episode identifier.
-        seq: Monotonic frame bundle sequence number.
-        sim_time_s: Simulation timestamp in seconds.
-        front: Encoded front camera frame.
-        downward: Encoded downward camera frame (annotated with ArUco overlays).
-        aruco_detections: Markers detected in the downward camera frame.
-    """
+    """Synchronized dual-camera packet (`interstage_cam` + `belly_cam`) with LZ-1 detections."""
 
     run_id: str
     seq: int
     sim_time_s: float
-    front: CameraFrame
-    downward: CameraFrame
-    aruco_detections: tuple[ArUcoDetection, ...] = ()
+    interstage: CameraFrame
+    belly: CameraFrame
+    fiducial_detections: tuple[PadFiducialDetection, ...] = ()
 
 
 @dataclass(frozen=True)
 class LandingQuality:
-    """Touchdown quality evaluation captured when the UAV lands from airborne flight.
-
-    Attributes:
-        classification: `SOFT_LANDING` or `HARD_LANDING` based on vertical impact speed.
-        impact_vz_mps: Downward vertical speed magnitude at touchdown in m/s.
-        landing_error_cm: Horizontal radial offset from landing pad center in centimeters.
-        on_pad: True when radial offset is within `landing_tolerance_radius_m`.
-        sim_time_s: Simulation timestamp when touchdown occurred.
-    """
+    """4-leg touchdown evaluation captured when the booster touches down on LZ-1."""
 
     classification: str
     impact_vz_mps: float
-    landing_error_cm: float
+    tilt_deg: float
+    landing_error_m: float
     on_pad: bool
+    legs_locked: bool
     sim_time_s: float
 
     def __post_init__(self) -> None:
-        """Validate non-negative impact speed and radial error."""
-        if self.impact_vz_mps < 0.0 or self.landing_error_cm < 0.0 or self.sim_time_s < 0.0:
+        """Validate non-negative impact metrics."""
+        if (
+            self.impact_vz_mps < 0.0
+            or self.tilt_deg < 0.0
+            or self.landing_error_m < 0.0
+            or self.sim_time_s < 0.0
+        ):
             raise DomainValidationError("LandingQuality metrics must be non-negative.")
 
 
 @dataclass(frozen=True)
 class PerformanceMetrics:
-    """Real-time health diagnostics of the decoupled simulation runtime.
-
-    Attributes:
-        sim_rtf: Real-Time Factor (`sim_time_delta / wall_time_delta`; `1.0` = real time).
-        physics_hz: Measured MuJoCo physics loop frequency in Hz.
-        camera_fps: Measured offscreen OSMesa camera capture frequency in FPS.
-    """
+    """Real-time health diagnostics of the decoupled 200 Hz simulation runtime."""
 
     sim_rtf: float = 0.0
     physics_hz: float = 0.0
@@ -186,63 +207,32 @@ class PerformanceMetrics:
 
 @dataclass(frozen=True)
 class TelemetrySnapshot:
-    """Complete telemetry observation emitted on each telemetry tick.
-
-    Attributes:
-        run_id: Active simulation run identifier.
-        seq: Monotonic telemetry sequence number.
-        sim_time_s: Elapsed simulation time in seconds.
-        wall_time_ms: Wall-clock Unix timestamp in milliseconds.
-        budget_remaining_s: Remaining flight autonomy time in seconds.
-        mode: Active UAV flight mode (`IDLE`, `TELEOP`, `ESTOP`).
-        recording: True while samples are actively persisted to an episode bundle.
-        drone: Current kinematic drone state.
-        imu: Latest IMU sample.
-        rangefinder: Latest downward 1D rangefinder sample.
-        teleop_applied: Effective body-frame velocity command after safety clamping.
-        safety: Active safety envelope flags.
-        aruco_detections: Latest markers detected in the downward camera.
-    """
+    """Complete Flight Data Recorder snapshot emitted on each telemetry tick."""
 
     run_id: str
     seq: int
     sim_time_s: float
     wall_time_ms: int
-    budget_remaining_s: float
     mode: FlightMode
+    reentry_phase: ReentryPhase
     recording: bool
-    drone: DroneState
+    booster: BoosterState
+    propulsion: PropulsionTelemetry
+    aerothermal: AeroThermalTelemetry
+    surfaces: ControlSurfacesTelemetry
     imu: ImuSample
-    rangefinder: RangefinderSample
-    teleop_applied: TeleopCommand
-    safety: SafetyStatus
-    aruco_detections: tuple[ArUcoDetection, ...] = ()
-    battery: BatterySample = field(
-        default_factory=lambda: BatterySample(
-            soc_pct=100.0,
-            voltage_v=12.6,
-            current_a=0.0,
-            remaining_s=60.0,
-            low_warning=False,
-            critical=False,
-        )
-    )
+    radar_altimeter: RadarAltimeterSample
+    avionics_bus: AvionicsBusSample
+    command_applied: BoosterCommand
+    safety: RangeSafetyStatus
+    fiducial_detections: tuple[PadFiducialDetection, ...] = ()
     last_landing: LandingQuality | None = None
     performance: PerformanceMetrics = field(default_factory=PerformanceMetrics)
-    active_trick: str | None = None
 
 
 @dataclass(frozen=True)
 class AuditEvent:
-    """Discrete simulation audit log entry persisted to `events.jsonl`.
-
-    Attributes:
-        sim_time_s: Simulation time in seconds when the event occurred.
-        wall_time_ms: Wall-clock Unix timestamp in milliseconds.
-        event_type: Canonical event category.
-        message: Human-readable event description.
-        payload: Structured primitive key-value metadata for downstream tooling.
-    """
+    """Discrete flight-data-recorder audit event persisted to `events.jsonl`."""
 
     sim_time_s: float
     wall_time_ms: int
@@ -253,16 +243,7 @@ class AuditEvent:
 
 @dataclass(frozen=True)
 class EpisodeMetadata:
-    """Immutable metadata describing a simulation episode at startup.
-
-    Attributes:
-        run_id: Unique episode directory identifier.
-        schema_version: Replay bundle schema version string.
-        mission_name: Mission preset name (e.g., `phase0_teleop`).
-        seed: Deterministic integer RNG seed.
-        config_hash: SHA-256 hash of loaded configuration files.
-        created_at_utc: ISO-8601 UTC creation timestamp.
-    """
+    """Immutable metadata describing a booster reentry/landing episode at startup."""
 
     run_id: str
     schema_version: str
@@ -274,26 +255,20 @@ class EpisodeMetadata:
 
 @dataclass(frozen=True)
 class EpisodeSummary:
-    """Aggregate summary persisted as `summary.json` when an episode closes.
-
-    Attributes:
-        metadata: Episode identity and reproducibility metadata.
-        duration_s: Total simulated duration covered by recorded samples.
-        sample_count: Number of telemetry rows stored in `telemetry.parquet`.
-        event_count: Number of audit events stored in `events.jsonl`.
-        max_altitude_m: Peak World ENU altitude observed during the episode.
-        estop_triggered: True if Emergency Stop occurred during the episode.
-        aruco_frames_with_lock: Count of telemetry ticks with at least one ArUco marker detected.
-    """
+    """Aggregate flight report persisted as `summary.json` when an episode closes."""
 
     metadata: EpisodeMetadata
     duration_s: float
     sample_count: int
     event_count: int
     max_altitude_m: float
-    estop_triggered: bool
-    aruco_frames_with_lock: int
+    peak_mach: float
+    max_q_kpa: float
+    peak_heat_flux_kwpm2: float
+    propellant_remaining_kg: float
+    fts_triggered: bool
+    vision_frames_with_lock: int
     landing_classification: str | None = None
     landing_impact_vz_mps: float | None = None
-    landing_error_cm: float | None = None
+    landing_error_m: float | None = None
     landed_on_pad: bool | None = None

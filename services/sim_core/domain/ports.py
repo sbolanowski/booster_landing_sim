@@ -1,147 +1,114 @@
-"""Clean Architecture port definitions (Protocols) decoupled from frameworks."""
+"""Clean Architecture aerospace port definitions (Protocols) decoupled from frameworks."""
 
 from __future__ import annotations
 
 from typing import Protocol
 
 from sim_core.domain.entities import (
+    AeroThermalTelemetry,
     AuditEvent,
-    DroneState,
+    BoosterState,
+    ControlSurfacesTelemetry,
     EpisodeMetadata,
     EpisodeSummary,
     ImuSample,
-    RangefinderSample,
+    PropulsionTelemetry,
+    RadarAltimeterSample,
     TelemetrySnapshot,
 )
-from sim_core.domain.enums import AcrobaticTrick, CameraId
-from sim_core.domain.value_objects import ArUcoDetection, TeleopCommand
+from sim_core.domain.enums import CameraId
+from sim_core.domain.value_objects import BoosterCommand, PadFiducialDetection
 
 
 class PhysicsEnginePort(Protocol):
-    """Port abstracting the UAV physics simulator and camera renderer."""
+    """Port abstracting the 6-DoF Falcon booster physics simulator and dual-camera renderer."""
 
-    def reset(self, seed: int) -> DroneState:
-        """Reset simulation state deterministically using the supplied RNG seed.
-
-        Args:
-            seed: Deterministic integer seed.
-
-        Returns:
-            Initial `DroneState` immediately after reset.
-        """
+    def reset(self, seed: int) -> BoosterState:
+        """Reset booster state, propellant tanks, and legs deterministically using `seed`."""
         ...
 
-    def step(self, command: TeleopCommand, estop_active: bool) -> DroneState:
-        """Advance physics by one fixed timestep under the given command.
-
-        Args:
-            command: Safe, clamped body-frame velocity/yaw setpoint.
-            estop_active: When True, propulsion is cut and active stabilization halts.
-
-        Returns:
-            Updated `DroneState` after the physics step.
-        """
+    def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
+        """Advance 6-DoF booster physics, TVC, grid fins, legs, and mass depletion by one tick."""
         ...
 
-    def read_drone_state(self) -> DroneState:
-        """Return the current kinematic `DroneState` without stepping physics."""
+    def set_legs_deployed(self, deployed: bool) -> None:
+        """Command the 4 landing-leg actuators toward `LOCKED` (True) or `STOWED` (False)."""
+        ...
+
+    def read_booster_state(self) -> BoosterState:
+        """Return the current kinematic `BoosterState` without stepping physics."""
+        ...
+
+    def read_propulsion(self) -> PropulsionTelemetry:
+        """Return instantaneous variable mass, propellant reserve, throttle, thrust, and TVC."""
+        ...
+
+    def read_aerothermal(self) -> AeroThermalTelemetry:
+        """Return instantaneous Mach, dynamic pressure `q`, Sutton-Graves heat flux, and plasma."""
+        ...
+
+    def read_control_surfaces(self) -> ControlSurfacesTelemetry:
+        """Return instantaneous 4 Grid-Fin deflections, Leg deployment state, and foot contacts."""
         ...
 
     def read_imu(self) -> ImuSample:
-        """Read the latest simulated IMU sample in Body FLU frame."""
+        """Read the latest simulated 6-axis IMU sample in Booster Body frame."""
         ...
 
-    def read_rangefinder(self) -> RangefinderSample:
-        """Read the latest downward 1D rangefinder distance sample."""
-        ...
-
-    def read_obstacle_collision(self) -> str | None:
-        """Return the obstacle ID currently contacting the UAV collider, or None."""
-        ...
-
-    def trigger_trick(self, trick: AcrobaticTrick) -> bool:
-        """Initiate an acrobatic 360-degree flip or roll maneuver if idle."""
-        ...
-
-    def read_active_trick(self) -> AcrobaticTrick | None:
-        """Return the currently executing acrobatic maneuver, or None."""
+    def read_radar_altimeter(self) -> RadarAltimeterSample:
+        """Read the latest downward belly radar altimeter slant-range sample."""
         ...
 
     def render_camera_rgb(self, camera_id: CameraId) -> tuple[bytes, int, int]:
-        """Render an uncompressed RGB24 byte buffer from the requested camera.
-
-        Args:
-            camera_id: Logical camera to render (`FRONT` or `DOWNWARD`).
-
-        Returns:
-            Tuple of `(rgb_bytes, width_px, height_px)` in row-major RGB uint8 order.
-        """
+        """Render an uncompressed RGB24 buffer from `INTERSTAGE` or `BELLY` camera."""
         ...
 
     def close(self) -> None:
-        """Release underlying renderer or simulator resources."""
+        """Release offscreen OpenGL/OSMesa renderer resources."""
         ...
 
 
-class ArUcoDetectorPort(Protocol):
-    """Port abstracting fiducial marker detection and frame JPEG encoding."""
+class PadVisionPort(Protocol):
+    """Port abstracting multi-scale LZ-1 landing-pad fiducial detection and JPEG encoding."""
 
     def encode_jpeg(self, rgb_bytes: bytes, width_px: int, height_px: int) -> bytes:
-        """Encode raw RGB24 bytes into a JPEG payload without overlays.
-
-        Args:
-            rgb_bytes: Row-major RGB uint8 image buffer.
-            width_px: Frame width in pixels.
-            height_px: Frame height in pixels.
-
-        Returns:
-            Compressed JPEG image bytes.
-        """
+        """Encode raw RGB24 bytes into a JPEG payload."""
         ...
 
-    def detect_and_annotate_jpeg(
+    def detect_and_encode_jpeg(
         self, rgb_bytes: bytes, width_px: int, height_px: int
-    ) -> tuple[tuple[ArUcoDetection, ...], bytes]:
-        """Detect ArUco markers in an RGB24 frame and return an annotated JPEG.
-
-        Args:
-            rgb_bytes: Row-major RGB uint8 image buffer.
-            width_px: Frame width in pixels.
-            height_px: Frame height in pixels.
-
-        Returns:
-            Tuple of `(detections, annotated_jpeg_bytes)`.
-        """
+    ) -> tuple[tuple[PadFiducialDetection, ...], bytes]:
+        """Detect nested macro/micro LZ-1 fiducials in `belly_cam` and encode clean JPEG."""
         ...
 
 
 class EpisodeRecorderPort(Protocol):
-    """Port abstracting persistent recording of telemetry and audit events."""
+    """Port abstracting persistent Flight Data Recorder storage."""
 
     def start_episode(self, metadata: EpisodeMetadata) -> None:
-        """Initialize buffers for a new recorded episode."""
+        """Initialize buffers for a new recorded reentry/landing episode."""
         ...
 
     def record_sample(self, snapshot: TelemetrySnapshot) -> None:
-        """Append a telemetry snapshot to the active episode."""
+        """Append a telemetry snapshot to the active flight recording."""
         ...
 
     def record_event(self, event: AuditEvent) -> None:
-        """Append a discrete audit event to the active episode."""
+        """Append a discrete flight milestone event to `events.jsonl`."""
         ...
 
     def finalize_episode(self) -> EpisodeSummary:
-        """Flush buffered samples/events to storage and emit the episode summary."""
+        """Flush buffered Parquet/JSONL artifacts to storage and emit `EpisodeSummary`."""
         ...
 
     @property
     def is_recording(self) -> bool:
-        """Return True if an episode recording session is currently active."""
+        """Return True while an episode recording session is active."""
         ...
 
 
 class EpisodeReaderPort(Protocol):
-    """Port abstracting read-only access to persisted episode replay bundles."""
+    """Port abstracting read-only access to persisted Flight Data Recorder bundles."""
 
     def list_episodes(self) -> list[EpisodeSummary]:
         """Return all available recorded episode summaries sorted newest-first."""
@@ -150,13 +117,5 @@ class EpisodeReaderPort(Protocol):
     def load_episode(
         self, run_id: str, max_points: int
     ) -> tuple[EpisodeSummary, list[dict[str, object]], list[AuditEvent]]:
-        """Load summary, telemetry rows, and audit events for a recorded episode.
-
-        Args:
-            run_id: Episode identifier directory name.
-            max_points: Upper bound on returned telemetry rows (downsampled if exceeded).
-
-        Returns:
-            Tuple of `(summary, telemetry_rows, events)`.
-        """
+        """Load summary, telemetry rows, and audit events for a recorded episode."""
         ...
