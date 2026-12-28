@@ -433,7 +433,9 @@ export function BoosterViewport3D({
     const originLon = config?.earth_map?.origin_lon_deg ?? -80.5428;
     const localExtentM = config?.earth_map?.local_extent_m ?? 1800;
     const midExtentM = config?.earth_map?.mid_extent_m ?? 11000;
-    const regionalExtentM = config?.earth_map?.regional_extent_m ?? 58000;
+    const regionalExtentM = config?.earth_map?.regional_extent_m ?? 64000;
+    const peninsulaExtentM = config?.earth_map?.peninsula_extent_m ?? 420000;
+    const cacheBust = config?.config_hash?.slice(0, 12) ?? "v2";
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const texLoader = new THREE.TextureLoader();
@@ -442,9 +444,9 @@ export function BoosterViewport3D({
 
     // 1. 3D Planet Earth Globe (`R = 6,371,000 m`) tangent at `(0, 0, 0)` LZ-1
     const earthGeom = new THREE.SphereGeometry(EARTH_RADIUS_M, 128, 96);
-    const earthMat = new THREE.MeshBasicMaterial({ color: "#050b16" });
+    const earthMat = new THREE.MeshBasicMaterial({ color: "#040914" });
     const earthMesh = new THREE.Mesh(earthGeom, earthMat);
-    earthMesh.position.set(0, -EARTH_RADIUS_M - 8.0, 0);
+    earthMesh.position.set(0, -EARTH_RADIUS_M - 14.0, 0);
     earthMesh.quaternion.copy(buildEarthGlobeOrientation(originLat, originLon));
     scene.add(earthMesh);
 
@@ -461,42 +463,54 @@ export function BoosterViewport3D({
     atmoMesh.position.copy(earthMesh.position);
     scene.add(atmoMesh);
 
-    // 2. Curvature-conformed, alpha-feathered Regional (58 km), Mid (11 km) & Local (1.8 km)
+    // 2. Seamless 4-Tier Curvature-Conformed, Alpha-Feathered Satellite Patches
+    //    (Peninsula 420km -> Regional 64km -> Mid 11km -> Local 1.8km)
+    const peninsulaGeom = createCurvedEarthPatchGeometry(peninsulaExtentM, 64, -5.5);
+    const peninsulaMat = new THREE.MeshBasicMaterial({
+      color: "#040914",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const peninsulaMesh = new THREE.Mesh(peninsulaGeom, peninsulaMat);
+    peninsulaMesh.renderOrder = 1;
+    scene.add(peninsulaMesh);
+
     const regionalGeom = createCurvedEarthPatchGeometry(regionalExtentM, 48, -2.2);
     const regionalMat = new THREE.MeshBasicMaterial({
-      color: "#050b16",
+      color: "#040914",
       alphaMap: featherAlphaTex,
       transparent: true,
       depthWrite: false,
     });
     const regionalMesh = new THREE.Mesh(regionalGeom, regionalMat);
-    regionalMesh.renderOrder = 1;
+    regionalMesh.renderOrder = 2;
     scene.add(regionalMesh);
 
     const midGeom = createCurvedEarthPatchGeometry(midExtentM, 36, -0.6);
     const midMat = new THREE.MeshBasicMaterial({
-      color: "#050b16",
+      color: "#040914",
       alphaMap: featherAlphaTex,
       transparent: true,
       depthWrite: false,
     });
     const midMesh = new THREE.Mesh(midGeom, midMat);
-    midMesh.renderOrder = 2;
+    midMesh.renderOrder = 3;
     scene.add(midMesh);
 
     const localGeom = createCurvedEarthPatchGeometry(localExtentM, 24, -0.06);
     const localMat = new THREE.MeshBasicMaterial({
-      color: "#050b16",
+      color: "#040914",
       alphaMap: featherAlphaTex,
       transparent: true,
       depthWrite: false,
     });
     const localMesh = new THREE.Mesh(localGeom, localMat);
-    localMesh.renderOrder = 3;
+    localMesh.renderOrder = 4;
     scene.add(localMesh);
 
     const bindMapTexture = (layer: string, mat: THREE.MeshBasicMaterial) =>
-      texLoader.load(`${DEFAULT_API_BASE_URL}/api/v1/maps/${layer}`, (tex) => {
+      texLoader.load(`${DEFAULT_API_BASE_URL}/api/v1/maps/${layer}?v=${cacheBust}`, (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = maxAniso;
         mat.color.set("#ffffff");
@@ -505,6 +519,7 @@ export function BoosterViewport3D({
       });
 
     const globeTex = bindMapTexture("globe", earthMat);
+    const peninsulaTex = bindMapTexture("peninsula", peninsulaMat);
     const regionalTex = bindMapTexture("regional", regionalMat);
     const midTex = bindMapTexture("mid", midMat);
     const localTex = bindMapTexture("local", localMat);
@@ -1047,6 +1062,8 @@ export function BoosterViewport3D({
       earthMat.dispose();
       atmoGeom.dispose();
       atmoMat.dispose();
+      peninsulaGeom.dispose();
+      peninsulaMat.dispose();
       regionalGeom.dispose();
       regionalMat.dispose();
       midGeom.dispose();
@@ -1055,6 +1072,7 @@ export function BoosterViewport3D({
       localMat.dispose();
       featherAlphaTex.dispose();
       globeTex.dispose();
+      peninsulaTex.dispose();
       regionalTex.dispose();
       midTex.dispose();
       localTex.dispose();

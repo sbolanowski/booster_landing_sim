@@ -13,9 +13,11 @@ earth_map:
   local_zoom: 17
   mid_extent_m: 11000.0
   mid_zoom: 14
-  regional_extent_m: 58000.0
+  regional_extent_m: 64000.0
   regional_zoom: 12
-  globe_zoom: 3
+  peninsula_extent_m: 420000.0
+  peninsula_zoom: 9
+  globe_zoom: 4
   texture_size_px: 2048
   tile_url_template: "https://services.arcgisonline.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
   enable_remote_tiles: true

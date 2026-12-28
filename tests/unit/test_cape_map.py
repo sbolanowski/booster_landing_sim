@@ -54,19 +54,23 @@ def test_offline_4tier_earth_and_cape_maps_generate_and_cache(tmp_path: Path) ->
     assert first.local_source == "vector_offline"
     assert first.mid_source == "vector_offline"
     assert first.regional_source == "vector_offline"
+    assert first.peninsula_source == "vector_offline"
     assert first.globe_source == "vector_offline_globe"
 
     local_img = cv2.imread(str(first.local_path))
     mid_img = cv2.imread(str(first.mid_path))
     regional_img = cv2.imread(str(first.regional_path))
+    peninsula_img = cv2.imread(str(first.peninsula_path))
     globe_img = cv2.imread(str(first.globe_path))
     assert local_img is not None and local_img.shape == (512, 512, 3)
     assert mid_img is not None and mid_img.shape == (512, 512, 3)
     assert regional_img is not None and regional_img.shape == (512, 512, 3)
+    assert peninsula_img is not None and peninsula_img.shape == (512, 512, 3)
     assert globe_img is not None and globe_img.shape == (256, 512, 3)
 
     cached = ensure_cape_canaveral_maps(offline_cfg, artifacts_dir=tmp_path, force=False)
     assert cached.local_source == "cached"
     assert cached.mid_source == "cached"
     assert cached.regional_source == "cached"
+    assert cached.peninsula_source == "cached"
     assert cached.globe_source == "cached"

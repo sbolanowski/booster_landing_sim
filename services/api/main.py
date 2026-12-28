@@ -196,11 +196,14 @@ def create_api_app(
 
     @app.get("/api/v1/maps/{layer}")
     def get_cape_canaveral_map(layer: str) -> FileResponse:
-        """Serve georeferenced KSC & spherical Earth textures (`local`/`mid`/`regional`/`globe`)."""
-        if layer not in ("local", "mid", "regional", "globe"):
+        """Serve georeferenced KSC, Florida & spherical Earth textures."""
+        if layer not in ("local", "mid", "regional", "peninsula", "globe"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Unsupported map layer '{layer}'. Use local, mid, regional, or globe.",
+                detail=(
+                    f"Unsupported map layer '{layer}'. "
+                    "Use local, mid, regional, peninsula, or globe."
+                ),
             )
         map_path = resolved_artifacts / "generated" / f"cape_canaveral_{layer}.png"
         if not map_path.exists():
@@ -211,7 +214,7 @@ def create_api_app(
         return FileResponse(
             path=map_path,
             media_type="image/png",
-            headers={"Cache-Control": "public, max-age=3600"},
+            headers={"Cache-Control": "no-cache, must-revalidate"},
         )
 
     @app.get("/api/v1/simulation/state")

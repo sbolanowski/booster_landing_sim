@@ -78,6 +78,7 @@ def serialize_public_config(config: AppConfig) -> dict[str, object]:
             "local_extent_m": lz.earth_map.local_extent_m,
             "mid_extent_m": lz.earth_map.mid_extent_m,
             "regional_extent_m": lz.earth_map.regional_extent_m,
+            "peninsula_extent_m": lz.earth_map.peninsula_extent_m,
         },
         "landing_pad": {
             "name": lz.landing_pad.name,
