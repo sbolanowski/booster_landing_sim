@@ -1,8 +1,4 @@
-"""OpenCV ArUco fiducial marker detector and crisp JPEG camera frame encoder.
-
-Marker overlays and labels are rendered client-side as resolution-independent vector SVG
-using the exact detected pixel corners (`corners_px`), avoiding pixelated raster text.
-"""
+"""OpenCV multi-scale LZ-1 pad fiducial detector and JPEG camera frame encoder."""
 
 from __future__ import annotations
 
@@ -11,60 +7,40 @@ from typing import Final
 import cv2
 import numpy as np
 
-from sim_core.config.models import ArUcoConfig
-from sim_core.domain.value_objects import ArUcoDetection
-from sim_core.infrastructure.vision.aruco_pad import resolve_aruco_dictionary
+from sim_core.config.models import PadFiducialsConfig
+from sim_core.domain.value_objects import PadFiducialDetection
+from sim_core.infrastructure.vision.lz1_pad import resolve_aruco_dictionary
 
 _RGB_CHANNELS: Final[int] = 3
 
 
-class OpenCvArUcoDetector:
-    """OpenCV-backed implementation of `ArUcoDetectorPort`."""
+class OpenCvPadDetector:
+    """OpenCV-backed implementation of `PadVisionPort` detecting macro & micro LZ-1 fiducials."""
 
-    def __init__(self, aruco_config: ArUcoConfig, jpeg_quality: int) -> None:
-        """Initialize the OpenCV ArUco detector and JPEG encoder settings.
-
-        Args:
-            aruco_config: Configured dictionary and target marker IDs.
-            jpeg_quality: JPEG compression quality in `[10, 100]`.
-        """
-        self._config = aruco_config
+    def __init__(self, fiducials_config: PadFiducialsConfig, jpeg_quality: int) -> None:
+        """Initialize the OpenCV multi-scale ArUco detector and JPEG encoder."""
+        self._config = fiducials_config
         self._jpeg_quality = jpeg_quality
-        self._allowed_ids = frozenset(aruco_config.marker_ids)
-        dictionary = resolve_aruco_dictionary(aruco_config.dictionary_name)
+        self._macro_ids = frozenset(fiducials_config.macro_marker_ids)
+        self._micro_ids = frozenset(fiducials_config.micro_marker_ids)
+        self._allowed_ids = self._macro_ids | self._micro_ids
+
+        dictionary = resolve_aruco_dictionary(fiducials_config.dictionary_name)
         parameters = cv2.aruco.DetectorParameters()
         self._detector = cv2.aruco.ArucoDetector(dictionary, parameters)
 
     def encode_jpeg(self, rgb_bytes: bytes, width_px: int, height_px: int) -> bytes:
-        """Encode raw RGB24 bytes into a JPEG payload.
-
-        Args:
-            rgb_bytes: Row-major RGB uint8 buffer.
-            width_px: Frame width in pixels.
-            height_px: Frame height in pixels.
-
-        Returns:
-            JPEG-encoded bytes.
-        """
+        """Encode raw RGB24 bytes into a JPEG payload."""
         rgb_array = np.frombuffer(rgb_bytes, dtype=np.uint8).reshape(
             (height_px, width_px, _RGB_CHANNELS)
         )
         bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
         return self._encode_bgr(bgr_array)
 
-    def detect_and_annotate_jpeg(
+    def detect_and_encode_jpeg(
         self, rgb_bytes: bytes, width_px: int, height_px: int
-    ) -> tuple[tuple[ArUcoDetection, ...], bytes]:
-        """Detect configured ArUco markers and return exact vector corners with clean JPEG.
-
-        Args:
-            rgb_bytes: Row-major RGB uint8 buffer from the downward camera.
-            width_px: Frame width in pixels.
-            height_px: Frame height in pixels.
-
-        Returns:
-            Tuple of `(sorted_detections, clean_jpeg_bytes)`.
-        """
+    ) -> tuple[tuple[PadFiducialDetection, ...], bytes]:
+        """Detect macro (IDs 0-3) and micro (IDs 4-7) LZ-1 markers and encode clean JPEG."""
         rgb_array = np.frombuffer(rgb_bytes, dtype=np.uint8).reshape(
             (height_px, width_px, _RGB_CHANNELS)
         )
@@ -72,20 +48,22 @@ class OpenCvArUcoDetector:
         gray = cv2.cvtColor(bgr_array, cv2.COLOR_BGR2GRAY)
 
         corners_list, ids_array, _ = self._detector.detectMarkers(gray)
-        detections: list[ArUcoDetection] = []
+        detections: list[PadFiducialDetection] = []
 
         if ids_array is not None and len(ids_array) > 0:
             for corners_item, raw_id in zip(corners_list, ids_array.flatten(), strict=True):
                 marker_id = int(raw_id)
                 if marker_id not in self._allowed_ids:
                     continue
+                tier = "MACRO" if marker_id in self._macro_ids else "MICRO"
                 pts = corners_item.reshape(4, 2)
                 cx = float(np.mean(pts[:, 0]))
                 cy = float(np.mean(pts[:, 1]))
                 corners_tuple = tuple((float(pt[0]), float(pt[1])) for pt in pts)
                 detections.append(
-                    ArUcoDetection(
+                    PadFiducialDetection(
                         marker_id=marker_id,
+                        tier=tier,
                         center_px=(cx, cy),
                         corners_px=corners_tuple,
                     )

@@ -1,4 +1,4 @@
-"""Apache Parquet + JSONL + Summary JSON episode persistence adapter."""
+"""Apache Parquet + JSONL + Summary JSON Flight Data Recorder persistence adapter."""
 
 from __future__ import annotations
 
@@ -36,53 +36,84 @@ def _validate_run_id(run_id: str) -> str:
 
 
 def _snapshot_to_row(snapshot: TelemetrySnapshot) -> dict[str, object]:
-    """Flatten a `TelemetrySnapshot` into a columnar Parquet row dictionary."""
-    pos = snapshot.drone.pose.position
-    ori = snapshot.drone.pose.orientation
-    lin = snapshot.drone.twist.linear
-    ang = snapshot.drone.twist.angular
+    """Flatten a `TelemetrySnapshot` into a columnar Flight Data Recorder Parquet row."""
+    pos = snapshot.booster.pose.position
+    ori = snapshot.booster.pose.orientation
+    qw, qx, qy, qz = snapshot.booster.pose.quaternion_wxyz
+    lin = snapshot.booster.twist.linear
+    ang = snapshot.booster.twist.angular
     acc = snapshot.imu.linear_acceleration
     gyr = snapshot.imu.angular_velocity
-    cmd = snapshot.teleop_applied
+    cmd = snapshot.command_applied
+    prop = snapshot.propulsion
+    aero = snapshot.aerothermal
+    surf = snapshot.surfaces
 
     return {
         "seq": snapshot.seq,
         "sim_time_s": snapshot.sim_time_s,
         "wall_time_ms": snapshot.wall_time_ms,
-        "budget_remaining_s": snapshot.budget_remaining_s,
         "mode": snapshot.mode.value,
+        "reentry_phase": snapshot.reentry_phase.value,
         "x": pos.x,
         "y": pos.y,
         "z": pos.z,
+        "agl_m": snapshot.booster.agl_m,
         "roll": ori.roll,
         "pitch": ori.pitch,
         "yaw": ori.yaw,
+        "qw": qw,
+        "qx": qx,
+        "qy": qy,
+        "qz": qz,
         "vx": lin.x,
         "vy": lin.y,
         "vz": lin.z,
         "wx": ang.x,
         "wy": ang.y,
         "wz": ang.z,
+        "total_mass_kg": prop.total_mass_kg,
+        "propellant_mass_kg": prop.propellant_mass_kg,
+        "propellant_pct": prop.propellant_pct,
+        "com_z_from_base_m": prop.com_z_from_base_m,
+        "throttle": prop.throttle,
+        "thrust_kn": prop.thrust_kn,
+        "isp_s": prop.isp_s,
+        "tvc_pitch_deg": prop.tvc_pitch_deg,
+        "tvc_yaw_deg": prop.tvc_yaw_deg,
+        "mach": aero.mach,
+        "dynamic_pressure_kpa": aero.dynamic_pressure_kpa,
+        "air_density_kgpm3": aero.air_density_kgpm3,
+        "aoa_retro_deg": aero.aoa_retro_deg,
+        "aero_drag_kn": aero.aero_drag_kn,
+        "heat_flux_kwpm2": aero.heat_flux_kwpm2,
+        "tps_temp_k": aero.tps_temp_k,
+        "plasma_index": aero.plasma_index,
+        "plasma_blackout": aero.plasma_blackout,
+        "g_load_axial": aero.g_load_axial,
+        "grid_fins_json": json.dumps(list(surf.grid_fins_deg)),
+        "legs_state": surf.legs_state.value,
+        "legs_deploy_progress": surf.legs_deploy_progress,
+        "leg_contacts_json": json.dumps(list(surf.leg_contacts)),
         "imu_ax": acc.x,
         "imu_ay": acc.y,
         "imu_az": acc.z,
         "imu_gx": gyr.x,
         "imu_gy": gyr.y,
         "imu_gz": gyr.z,
-        "rangefinder_m": snapshot.rangefinder.distance_m,
-        "rangefinder_valid": snapshot.rangefinder.valid,
+        "radar_alt_m": snapshot.radar_altimeter.distance_m,
+        "radar_alt_valid": snapshot.radar_altimeter.valid,
+        "bus_voltage_v": snapshot.avionics_bus.bus_voltage_v,
+        "bus_current_a": snapshot.avionics_bus.bus_current_a,
         "cmd_vx": cmd.vx_mps,
         "cmd_vy": cmd.vy_mps,
         "cmd_vz": cmd.vz_mps,
         "cmd_yaw_rate": cmd.yaw_rate_radps,
-        "estop_active": snapshot.safety.estop_active,
-        "motors_armed": snapshot.safety.motors_armed,
-        "geofence_clamped": snapshot.safety.geofence_clamped,
-        "battery_soc_pct": snapshot.battery.soc_pct,
-        "battery_voltage_v": snapshot.battery.voltage_v,
-        "battery_current_a": snapshot.battery.current_a,
-        "aruco_count": len(snapshot.aruco_detections),
-        "aruco_ids_json": json.dumps([det.marker_id for det in snapshot.aruco_detections]),
+        "fts_active": snapshot.safety.fts_active,
+        "propulsion_armed": snapshot.safety.propulsion_armed,
+        "corridor_clamped": snapshot.safety.corridor_clamped,
+        "fiducial_count": len(snapshot.fiducial_detections),
+        "fiducial_ids_json": json.dumps([det.marker_id for det in snapshot.fiducial_detections]),
     }
 
 
@@ -99,11 +130,15 @@ def _summary_to_dict(summary: EpisodeSummary) -> dict[str, object]:
         "sample_count": summary.sample_count,
         "event_count": summary.event_count,
         "max_altitude_m": summary.max_altitude_m,
-        "estop_triggered": summary.estop_triggered,
-        "aruco_frames_with_lock": summary.aruco_frames_with_lock,
+        "peak_mach": summary.peak_mach,
+        "max_q_kpa": summary.max_q_kpa,
+        "peak_heat_flux_kwpm2": summary.peak_heat_flux_kwpm2,
+        "propellant_remaining_kg": summary.propellant_remaining_kg,
+        "fts_triggered": summary.fts_triggered,
+        "vision_frames_with_lock": summary.vision_frames_with_lock,
         "landing_classification": summary.landing_classification,
         "landing_impact_vz_mps": summary.landing_impact_vz_mps,
-        "landing_error_cm": summary.landing_error_cm,
+        "landing_error_m": summary.landing_error_m,
         "landed_on_pad": summary.landed_on_pad,
     }
 
@@ -120,7 +155,7 @@ def _summary_from_dict(data: dict[str, object]) -> EpisodeSummary:
     )
     raw_class = data.get("landing_classification")
     raw_vz = data.get("landing_impact_vz_mps")
-    raw_err = data.get("landing_error_cm")
+    raw_err = data.get("landing_error_m")
     raw_on_pad = data.get("landed_on_pad")
     return EpisodeSummary(
         metadata=metadata,
@@ -128,35 +163,39 @@ def _summary_from_dict(data: dict[str, object]) -> EpisodeSummary:
         sample_count=int(str(data["sample_count"])),
         event_count=int(str(data["event_count"])),
         max_altitude_m=float(str(data["max_altitude_m"])),
-        estop_triggered=bool(data["estop_triggered"]),
-        aruco_frames_with_lock=int(str(data.get("aruco_frames_with_lock", 0))),
+        peak_mach=float(str(data.get("peak_mach", 0.0))),
+        max_q_kpa=float(str(data.get("max_q_kpa", 0.0))),
+        peak_heat_flux_kwpm2=float(str(data.get("peak_heat_flux_kwpm2", 0.0))),
+        propellant_remaining_kg=float(str(data.get("propellant_remaining_kg", 0.0))),
+        fts_triggered=bool(data.get("fts_triggered", False)),
+        vision_frames_with_lock=int(str(data.get("vision_frames_with_lock", 0))),
         landing_classification=str(raw_class) if raw_class is not None else None,
         landing_impact_vz_mps=float(str(raw_vz)) if raw_vz is not None else None,
-        landing_error_cm=float(str(raw_err)) if raw_err is not None else None,
+        landing_error_m=float(str(raw_err)) if raw_err is not None else None,
         landed_on_pad=bool(raw_on_pad) if raw_on_pad is not None else None,
     )
 
 
 class ParquetEpisodeStore:
-    """File-backed Parquet + JSONL adapter implementing recorder and reader ports."""
+    """File-backed Parquet + JSONL Flight Data Recorder implementing recorder & reader ports."""
 
     def __init__(self, artifacts_dir: Path) -> None:
-        """Initialize the episode store pointing to `<artifacts_dir>/episodes/`.
-
-        Args:
-            artifacts_dir: Root artifacts directory.
-        """
+        """Initialize the episode store pointing to `<artifacts_dir>/episodes/`."""
         self._episodes_dir = artifacts_dir / EPISODES_SUBDIR
         self._episodes_dir.mkdir(parents=True, exist_ok=True)
         self._active_metadata: EpisodeMetadata | None = None
         self._rows: list[dict[str, object]] = []
         self._events: list[AuditEvent] = []
         self._max_altitude_m: float = 0.0
-        self._estop_triggered: bool = False
-        self._aruco_frames_with_lock: int = 0
+        self._peak_mach: float = 0.0
+        self._max_q_kpa: float = 0.0
+        self._peak_heat_flux_kwpm2: float = 0.0
+        self._propellant_remaining_kg: float = 0.0
+        self._fts_triggered: bool = False
+        self._vision_frames_with_lock: int = 0
         self._landing_classification: str | None = None
         self._landing_impact_vz_mps: float | None = None
-        self._landing_error_cm: float | None = None
+        self._landing_error_m: float | None = None
         self._landed_on_pad: bool | None = None
 
     @property
@@ -165,21 +204,21 @@ class ParquetEpisodeStore:
         return self._active_metadata is not None
 
     def start_episode(self, metadata: EpisodeMetadata) -> None:
-        """Begin buffering a new episode with validated metadata.
-
-        Args:
-            metadata: Episode identity and seed metadata.
-        """
+        """Begin buffering a new booster flight episode with validated metadata."""
         _validate_run_id(metadata.run_id)
         self._active_metadata = metadata
         self._rows = []
         self._events = []
         self._max_altitude_m = 0.0
-        self._estop_triggered = False
-        self._aruco_frames_with_lock = 0
+        self._peak_mach = 0.0
+        self._max_q_kpa = 0.0
+        self._peak_heat_flux_kwpm2 = 0.0
+        self._propellant_remaining_kg = 0.0
+        self._fts_triggered = False
+        self._vision_frames_with_lock = 0
         self._landing_classification = None
         self._landing_impact_vz_mps = None
-        self._landing_error_cm = None
+        self._landing_error_m = None
         self._landed_on_pad = None
 
     def record_sample(self, snapshot: TelemetrySnapshot) -> None:
@@ -187,36 +226,36 @@ class ParquetEpisodeStore:
         if self._active_metadata is None:
             return
         self._rows.append(_snapshot_to_row(snapshot))
-        alt = snapshot.drone.pose.position.z
+        alt = snapshot.booster.pose.position.z
         if alt > self._max_altitude_m:
             self._max_altitude_m = alt
-        if snapshot.safety.estop_active:
-            self._estop_triggered = True
-        if snapshot.aruco_detections:
-            self._aruco_frames_with_lock += 1
+        if snapshot.aerothermal.mach > self._peak_mach:
+            self._peak_mach = snapshot.aerothermal.mach
+        if snapshot.aerothermal.dynamic_pressure_kpa > self._max_q_kpa:
+            self._max_q_kpa = snapshot.aerothermal.dynamic_pressure_kpa
+        if snapshot.aerothermal.heat_flux_kwpm2 > self._peak_heat_flux_kwpm2:
+            self._peak_heat_flux_kwpm2 = snapshot.aerothermal.heat_flux_kwpm2
+        self._propellant_remaining_kg = snapshot.propulsion.propellant_mass_kg
+        if snapshot.safety.fts_active:
+            self._fts_triggered = True
+        if snapshot.fiducial_detections:
+            self._vision_frames_with_lock += 1
         if snapshot.last_landing is not None:
             self._landing_classification = snapshot.last_landing.classification
             self._landing_impact_vz_mps = snapshot.last_landing.impact_vz_mps
-            self._landing_error_cm = snapshot.last_landing.landing_error_cm
+            self._landing_error_m = snapshot.last_landing.landing_error_m
             self._landed_on_pad = snapshot.last_landing.on_pad
 
     def record_event(self, event: AuditEvent) -> None:
-        """Buffer a discrete audit event if recording is active."""
+        """Buffer a discrete flight audit event if recording is active."""
         if self._active_metadata is None:
             return
         self._events.append(event)
-        if event.event_type is EventType.ESTOP_TRIGGERED:
-            self._estop_triggered = True
+        if event.event_type is EventType.FTS_TRIGGERED:
+            self._fts_triggered = True
 
     def finalize_episode(self) -> EpisodeSummary:
-        """Write buffered Parquet, JSONL, and summary files and close the active episode.
-
-        Returns:
-            Persisted `EpisodeSummary`.
-
-        Raises:
-            RuntimeError: If no episode recording is currently active.
-        """
+        """Write buffered Parquet, JSONL, and summary files and close the active episode."""
         if self._active_metadata is None:
             raise RuntimeError("Cannot finalize episode: no active recording.")
 
@@ -261,11 +300,15 @@ class ParquetEpisodeStore:
             sample_count=len(self._rows),
             event_count=len(self._events),
             max_altitude_m=round(self._max_altitude_m, 4),
-            estop_triggered=self._estop_triggered,
-            aruco_frames_with_lock=self._aruco_frames_with_lock,
+            peak_mach=round(self._peak_mach, 4),
+            max_q_kpa=round(self._max_q_kpa, 3),
+            peak_heat_flux_kwpm2=round(self._peak_heat_flux_kwpm2, 3),
+            propellant_remaining_kg=round(self._propellant_remaining_kg, 2),
+            fts_triggered=self._fts_triggered,
+            vision_frames_with_lock=self._vision_frames_with_lock,
             landing_classification=self._landing_classification,
             landing_impact_vz_mps=self._landing_impact_vz_mps,
-            landing_error_cm=self._landing_error_cm,
+            landing_error_m=self._landing_error_m,
             landed_on_pad=self._landed_on_pad,
         )
         summary_path = episode_dir / SUMMARY_FILENAME
@@ -301,18 +344,7 @@ class ParquetEpisodeStore:
     def load_episode(
         self, run_id: str, max_points: int
     ) -> tuple[EpisodeSummary, list[dict[str, object]], list[AuditEvent]]:
-        """Load summary, telemetry rows, and audit events for a recorded episode.
-
-        Args:
-            run_id: Validated episode directory identifier.
-            max_points: Upper bound on telemetry rows returned.
-
-        Returns:
-            Tuple of `(summary, telemetry_rows, audit_events)`.
-
-        Raises:
-            EpisodeNotFoundError: If the episode directory or summary file is missing.
-        """
+        """Load summary, telemetry rows, and audit events for a recorded episode."""
         safe_id = _validate_run_id(run_id)
         episode_dir = self._episodes_dir / safe_id
         summary_path = episode_dir / SUMMARY_FILENAME
