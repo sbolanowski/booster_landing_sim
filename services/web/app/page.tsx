@@ -2,32 +2,34 @@
 
 import { useEffect, useState } from "react";
 
-import { DroneViewport3D } from "@/components/arena/DroneViewport3D";
+import { BoosterViewport3D } from "@/components/arena/BoosterViewport3D";
 import { CompactFlightDeck } from "@/components/controls/CompactFlightDeck";
-import { FighterJetHud } from "@/components/hud/FighterJetHud";
+import { SpaceXReentryHud } from "@/components/hud/SpaceXReentryHud";
 import { TopAvionicsBar, type CockpitScreen } from "@/components/layout/TopAvionicsBar";
 import { PrimaryFlightDisplay } from "@/components/pfd/PrimaryFlightDisplay";
 import { ReplayView } from "@/components/replay/ReplayView";
 import { SensorsSuiteView } from "@/components/sensors/SensorsSuiteView";
+import { useBoosterControl } from "@/lib/hooks/useBoosterControl";
 import { useLiveStreams } from "@/lib/hooks/useLiveStreams";
 import { useReplayPlayer } from "@/lib/hooks/useReplayPlayer";
-import { useTeleopControl } from "@/lib/hooks/useTeleopControl";
 
 /**
- * Thin zero-scroll cockpit orchestrator composing live streams, replay player,
- * global WebSocket teleoperation, and the four dedicated avionics screens.
+ * Zero-scroll BoosterLanding-Sim Mission Control orchestrator composing live telemetry,
+ * Flight Data Recorder replay, low-latency WebSocket TVC/leg control, SpaceX Reentry HUD,
+ * and the 3D Falcon 9 Block 5 Booster Digital Twin.
  */
 export default function CockpitPage() {
-  const [screen, setScreen] = useState<CockpitScreen>("flight");
-  const [showDownwardPip, setShowDownwardPip] = useState(true);
+  const [screen, setScreen] = useState<CockpitScreen>("arena");
+  const [showBellyPip, setShowBellyPip] = useState(true);
 
   const live = useLiveStreams();
   const isReplayScreen = screen === "replay";
   const replay = useReplayPlayer(isReplayScreen);
 
-  const motorsArmed = live.liveTelemetry?.safety.motors_armed ?? false;
-  const teleopEnabled = !live.isReplayOnly && !isReplayScreen && motorsArmed;
-  const teleop = useTeleopControl(live.config, teleopEnabled);
+  const propulsionArmed = live.liveTelemetry?.safety.propulsion_armed ?? false;
+  const legsDeployed = (live.liveTelemetry?.surfaces.legs_state ?? "LOCKED") !== "STOWED";
+  const controlEnabled = !live.isReplayOnly && !isReplayScreen && propulsionArmed;
+  const control = useBoosterControl(live.config, controlEnabled, legsDeployed);
 
   useEffect(() => {
     if (live.isReplayOnly) {
@@ -35,7 +37,6 @@ export default function CockpitPage() {
     }
   }, [live.isReplayOnly]);
 
-  // Quick numeric screen switching (keys 1-4 when not typing inside an input)
   useEffect(() => {
     const onSwitchKey = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
@@ -53,7 +54,7 @@ export default function CockpitPage() {
   }, [live.isReplayOnly, replay]);
 
   const activeTelemetry = isReplayScreen ? replay.currentFrame : live.liveTelemetry;
-  const expectedMarkers = live.config?.landing_pad.aruco_marker_ids ?? [0, 1, 2, 3];
+  const expectedMarkers = live.config?.landing_pad.all_marker_ids ?? [0, 1, 2, 3, 4, 5, 6, 7];
 
   const handleSelectScreen = (next: CockpitScreen) => {
     setScreen(next);
@@ -71,8 +72,8 @@ export default function CockpitPage() {
         isReplayOnly={live.isReplayOnly}
         activeTelemetry={activeTelemetry}
         liveTelemetry={live.liveTelemetry}
-        teleopWsConnected={teleop.wsConnected}
-        teleopLatencyMs={teleop.latencyMs}
+        cmdWsConnected={control.wsConnected}
+        cmdLatencyMs={control.latencyMs}
         telemWsConnected={live.telemWsConnected}
         camWsConnected={live.camWsConnected}
       />
@@ -81,16 +82,16 @@ export default function CockpitPage() {
         {screen === "flight" && (
           <div className="grid h-full min-h-0 grid-cols-12 gap-2.5">
             <div className="col-span-12 min-h-0 lg:col-span-8">
-              <FighterJetHud
+              <SpaceXReentryHud
                 cameras={live.cameras}
                 telemetry={activeTelemetry}
                 expectedMarkerIds={expectedMarkers}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
-                latencyMs={teleop.latencyMs}
-                wsTeleopConnected={teleop.wsConnected}
-                showDownwardPip={showDownwardPip}
-                onTogglePip={() => setShowDownwardPip((v) => !v)}
+                latencyMs={control.latencyMs}
+                wsCommandConnected={control.wsConnected}
+                showBellyPip={showBellyPip}
+                onTogglePip={() => setShowBellyPip((v) => !v)}
               />
             </div>
 
@@ -103,7 +104,7 @@ export default function CockpitPage() {
               <CompactFlightDeck
                 config={live.config}
                 telemetry={activeTelemetry}
-                teleop={teleop}
+                control={control}
                 disabled={live.isReplayOnly || isReplayScreen}
                 onEpisodeSaved={() => void replay.refreshEpisodes()}
               />
@@ -114,7 +115,7 @@ export default function CockpitPage() {
         {screen === "arena" && (
           <div className="grid h-full min-h-0 grid-cols-12 gap-2.5">
             <div className="col-span-12 min-h-0 lg:col-span-9">
-              <DroneViewport3D
+              <BoosterViewport3D
                 telemetry={activeTelemetry}
                 config={live.config}
                 trail={live.liveHistory}
@@ -133,7 +134,7 @@ export default function CockpitPage() {
               <CompactFlightDeck
                 config={live.config}
                 telemetry={activeTelemetry}
-                teleop={teleop}
+                control={control}
                 disabled={live.isReplayOnly || isReplayScreen}
                 onEpisodeSaved={() => void replay.refreshEpisodes()}
               />

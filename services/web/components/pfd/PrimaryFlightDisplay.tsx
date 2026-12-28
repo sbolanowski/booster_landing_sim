@@ -19,14 +19,13 @@ const PFD_CENTER_X = 186;
 const PFD_CENTER_Y = 126;
 
 /**
- * Symmetrical Airbus-style Primary Flight Display orchestrating AirspeedTape,
- * centered rounded-rect AttitudeIndicator, HeadingTape with pad marker,
- * AltitudeTape, and VerticalSpeedTape.
+ * Aerospace Primary Flight Display showing booster attitude, heading to LZ-1,
+ * velocity tape, AGL altitude drum, and vertical speed indicator in Neon & Sapphire Blue.
  */
 export function PrimaryFlightDisplay({
   telemetry,
   padCenter = [0, 0, 0],
-  padToleranceM = 0.55,
+  padToleranceM = 4.5,
 }: PrimaryFlightDisplayProps) {
   const rollDeg = (telemetry?.pose.roll ?? 0) * RAD_TO_DEG;
   const pitchDeg = (telemetry?.pose.pitch ?? 0) * RAD_TO_DEG;
@@ -41,22 +40,22 @@ export function PrimaryFlightDisplay({
     padToleranceM
   );
   const gs = Math.hypot(telemetry?.velocity.vx ?? 0, telemetry?.velocity.vy ?? 0);
-  const alt = telemetry?.pose.z ?? 0;
-  const agl = telemetry?.rangefinder.distance_m ?? 0;
+  const agl = telemetry?.pose.agl_m ?? 0;
+  const radarAlt = telemetry?.radar_altimeter.distance_m ?? 0;
   const vsi = telemetry?.velocity.vz ?? 0;
 
-  const cmdVx = telemetry?.teleop_applied.vx_mps ?? 0;
-  const cmdVy = telemetry?.teleop_applied.vy_mps ?? 0;
-  const cmdVz = telemetry?.teleop_applied.vz_mps ?? 0;
-  const fdX = Math.max(-44, Math.min(44, -cmdVy * 12));
-  const fdY = Math.max(-42, Math.min(42, -(cmdVz - vsi) * 14 - cmdVx * 4));
-  const slipPx = Math.max(-10, Math.min(10, (telemetry?.imu.ay ?? 0) * 3));
+  const cmdVx = telemetry?.command_applied.vx_mps ?? 0;
+  const cmdVy = telemetry?.command_applied.vy_mps ?? 0;
+  const cmdVz = telemetry?.command_applied.vz_mps ?? 0;
+  const fdX = Math.max(-44, Math.min(44, -cmdVy * 4));
+  const fdY = Math.max(-42, Math.min(42, -(cmdVz - vsi) * 5 - cmdVx * 2));
+  const slipPx = Math.max(-10, Math.min(10, (telemetry?.imu.ay ?? 0) * 1.5));
 
   return (
     <section className="flex flex-col rounded-xl border border-sapphire/45 bg-black p-2">
       <div className="mb-1 flex items-center justify-between px-1 text-[10px]">
         <span className="font-bold uppercase tracking-widest text-neon">
-          Primary Flight Display
+          Booster Primary Flight Display
         </span>
         <span className="text-slate-300/75">
           R {rollDeg.toFixed(1)}° • P {pitchDeg.toFixed(1)}° • H{" "}
@@ -82,7 +81,7 @@ export function PrimaryFlightDisplay({
           padRelativeDeg={homeNav.relativeDeg}
           isOverPad={homeNav.isOverPad}
         />
-        <AltitudeTape cy={PFD_CENTER_Y} altitudeM={alt} aglM={agl} />
+        <AltitudeTape cy={PFD_CENTER_Y} altitudeM={agl} aglM={radarAlt} />
         <VerticalSpeedTape cy={PFD_CENTER_Y} vsiMps={vsi} />
       </svg>
     </section>

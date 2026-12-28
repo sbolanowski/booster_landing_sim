@@ -23,7 +23,6 @@ const PLOT_RIGHT = 298;
 const PLOT_TOP = 4;
 const PLOT_BOTTOM = 96;
 
-// Standard robotics RGB axis color convention (X=Red, Y=Green, Z=Blue)
 const AXIS_X_RED = "#f87171";
 const AXIS_Y_GREEN = "#4ade80";
 const AXIS_Z_BLUE = "#38bdf8";
@@ -69,8 +68,7 @@ function SparklineChart({ title, unit, series, minSpan = 1.0 }: MiniChartProps) 
       </div>
 
       <div className="my-1 flex min-h-0 flex-1 items-stretch gap-1">
-        {/* Crisp non-stretched HTML Y-Axis labels (half visual height, zero SVG distortion) */}
-        <div className="flex w-7 shrink-0 flex-col justify-between py-0.5 text-right text-[7.5px] font-semibold leading-none tabular-nums text-slate-300/80">
+        <div className="flex w-8 shrink-0 flex-col justify-between py-0.5 text-right text-[7.5px] font-semibold leading-none tabular-nums text-slate-300/80">
           {yTicks.map((tick, idx) => (
             <span key={idx}>{tick.value.toFixed(1)}</span>
           ))}
@@ -81,7 +79,6 @@ function SparklineChart({ title, unit, series, minSpan = 1.0 }: MiniChartProps) 
           className="min-h-0 min-w-0 flex-1"
           preserveAspectRatio="none"
         >
-          {/* Left Y-Axis Spine */}
           <line
             x1={PLOT_LEFT}
             y1={PLOT_TOP}
@@ -91,8 +88,6 @@ function SparklineChart({ title, unit, series, minSpan = 1.0 }: MiniChartProps) 
             strokeWidth={1}
             vectorEffect="non-scaling-stroke"
           />
-
-          {/* Horizontal Gridlines */}
           {yTicks.map((tick, idx) => (
             <line
               key={idx}
@@ -106,8 +101,6 @@ function SparklineChart({ title, unit, series, minSpan = 1.0 }: MiniChartProps) 
               vectorEffect="non-scaling-stroke"
             />
           ))}
-
-          {/* Data Series Curves */}
           {series.map((s) => (
             <polyline
               key={s.label}
@@ -143,34 +136,68 @@ interface TelemetryChartsProps {
   history: TelemetryFrame[];
 }
 
-/** Full-height 4-channel live sensor charts with Y-axis scales, units, and RGB axis colors. */
+/** 4-channel live Falcon booster telemetry charts (AGL/Radar, Thrust/TVC, Aerothermal q/Heat, Attitude). */
 export function TelemetryCharts({ history }: TelemetryChartsProps) {
   return (
     <section className="flex h-full min-h-0 flex-col rounded-xl border border-sapphire/45 bg-cockpit-panel p-2.5">
       <div className="mb-1.5 flex items-center justify-between">
         <h2 className="text-[10px] font-bold uppercase tracking-widest text-neon">
-          Live Sensor Telemetry
+          Live Booster Flight Data Recorder Telemetry
         </h2>
         <span className="text-[10px] text-slate-400">{history.length} samples</span>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
         <SparklineChart
-          title="Altitude & Rangefinder"
+          title="AGL & Radar Altimeter"
           unit="m"
-          minSpan={1.5}
+          minSpan={5.0}
           series={[
-            { label: "Z", color: AXIS_Z_BLUE, values: history.map((f) => f.pose.z) },
+            { label: "AGL", color: THEME_COLORS.neonBlueBright, values: history.map((f) => f.pose.agl_m) },
             {
-              label: "RF",
+              label: "RAD",
               color: "#fde047",
-              values: history.map((f) => f.rangefinder.distance_m),
+              values: history.map((f) => f.radar_altimeter.distance_m),
+            },
+          ]}
+        />
+        <SparklineChart
+          title="Merlin Thrust & Drag"
+          unit="kN"
+          minSpan={100}
+          series={[
+            {
+              label: "T",
+              color: THEME_COLORS.neonBlue,
+              values: history.map((f) => f.propulsion.thrust_kn),
+            },
+            {
+              label: "D",
+              color: "#fb923c",
+              values: history.map((f) => f.aerothermal.aero_drag_kn),
+            },
+          ]}
+        />
+        <SparklineChart
+          title="Aerothermal q & Heat Flux"
+          unit="kPa/kW"
+          minSpan={2.0}
+          series={[
+            {
+              label: "q",
+              color: AXIS_Z_BLUE,
+              values: history.map((f) => f.aerothermal.dynamic_pressure_kpa),
+            },
+            {
+              label: "q̇",
+              color: "#f97316",
+              values: history.map((f) => f.aerothermal.heat_flux_kwpm2),
             },
           ]}
         />
         <SparklineChart
           title="Attitude (R/P/Y)"
           unit="deg"
-          minSpan={20}
+          minSpan={15}
           series={[
             { label: "R", color: AXIS_X_RED, values: history.map((f) => f.pose.roll * RAD_TO_DEG) },
             {
@@ -179,26 +206,6 @@ export function TelemetryCharts({ history }: TelemetryChartsProps) {
               values: history.map((f) => f.pose.pitch * RAD_TO_DEG),
             },
             { label: "Y", color: AXIS_Z_BLUE, values: history.map((f) => f.pose.yaw * RAD_TO_DEG) },
-          ]}
-        />
-        <SparklineChart
-          title="IMU Accelerometer"
-          unit="m/s²"
-          minSpan={4}
-          series={[
-            { label: "ax", color: AXIS_X_RED, values: history.map((f) => f.imu.ax) },
-            { label: "ay", color: AXIS_Y_GREEN, values: history.map((f) => f.imu.ay) },
-            { label: "az", color: AXIS_Z_BLUE, values: history.map((f) => f.imu.az) },
-          ]}
-        />
-        <SparklineChart
-          title="IMU Gyroscope"
-          unit="rad/s"
-          minSpan={1.0}
-          series={[
-            { label: "gx", color: AXIS_X_RED, values: history.map((f) => f.imu.gx) },
-            { label: "gy", color: AXIS_Y_GREEN, values: history.map((f) => f.imu.gy) },
-            { label: "gz", color: AXIS_Z_BLUE, values: history.map((f) => f.imu.gz) },
           ]}
         />
       </div>

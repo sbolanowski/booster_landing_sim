@@ -3,7 +3,7 @@
 import Link from "next/link";
 
 import { MasterCautionButton } from "@/components/controls/MasterCautionButton";
-import { setMotorsArmed } from "@/lib/apiClient";
+import { setPropulsionArmed } from "@/lib/apiClient";
 import type { PublicConfig, TelemetryFrame } from "@/lib/contracts";
 
 export type CockpitScreen = "flight" | "arena" | "sensors" | "replay";
@@ -15,13 +15,13 @@ interface TopAvionicsBarProps {
   isReplayOnly: boolean;
   activeTelemetry: TelemetryFrame | null;
   liveTelemetry: TelemetryFrame | null;
-  teleopWsConnected: boolean;
-  teleopLatencyMs: number | null;
+  cmdWsConnected: boolean;
+  cmdLatencyMs: number | null;
   telemWsConnected: boolean;
   camWsConnected: boolean;
 }
 
-/** Compact top avionics bar styled with Neon Blue (#1F51FF) & Sapphire Blue (#0F52BA). */
+/** Top SpaceX Mission Control bar with LOX/RP-1 propellant gauge, ARM PROPULSION, and FTS caution. */
 export function TopAvionicsBar({
   config,
   screen,
@@ -29,18 +29,19 @@ export function TopAvionicsBar({
   isReplayOnly,
   activeTelemetry,
   liveTelemetry,
-  teleopWsConnected,
-  teleopLatencyMs,
+  cmdWsConnected,
+  cmdLatencyMs,
   telemWsConnected,
   camWsConnected,
 }: TopAvionicsBarProps) {
   const isReplayScreen = screen === "replay";
-  const motorsArmed = liveTelemetry?.safety.motors_armed ?? false;
-  const battery = activeTelemetry?.battery;
-  const batPct = battery?.soc_pct ?? 100.0;
-  const batVolt = battery?.voltage_v ?? (config?.battery?.full_voltage_v ?? 12.6);
-  const batCurr = battery?.current_a ?? 0.0;
-  const batRem = battery?.remaining_s ?? (config?.timing.autonomy_budget_s ?? 60.0);
+  const propulsionArmed = liveTelemetry?.safety.propulsion_armed ?? false;
+  const prop = activeTelemetry?.propulsion;
+  const bus = activeTelemetry?.avionics_bus;
+  const propPct = prop?.propellant_pct ?? 100.0;
+  const propKg = prop?.propellant_mass_kg ?? (config?.booster.initial_propellant_kg ?? 4800.0);
+  const thrustKn = prop?.thrust_kn ?? 0.0;
+  const lowPropWarn = bus?.low_propellant_warning ?? false;
 
   const navTabs: ReadonlyArray<{
     id: CockpitScreen;
@@ -48,8 +49,8 @@ export function TopAvionicsBar({
     keyHint: string;
     disabled?: boolean;
   }> = [
-    { id: "flight", label: "Flight HUD", keyHint: "1", disabled: isReplayOnly },
-    { id: "arena", label: "Digital Twin", keyHint: "2", disabled: isReplayOnly },
+    { id: "flight", label: "Reentry HUD", keyHint: "1", disabled: isReplayOnly },
+    { id: "arena", label: "3D Booster Twin", keyHint: "2", disabled: isReplayOnly },
     { id: "sensors", label: "Sensors & Cams", keyHint: "3", disabled: isReplayOnly },
     { id: "replay", label: "Replay & Audit", keyHint: "4" },
   ];
@@ -63,7 +64,7 @@ export function TopAvionicsBar({
         <div className="leading-tight">
           <h1 className="text-[11px] font-bold tracking-wider text-neon">booster_landing_sim</h1>
           <p className="text-[9px] text-slate-300/65">
-            {config ? `${config.mission_name} • P${config.phase}` : "Connecting..."}
+            {config ? `${config.mission_name} • ${config.landing_pad.name}` : "Connecting..."}
           </p>
         </div>
 
@@ -95,29 +96,23 @@ export function TopAvionicsBar({
         </nav>
       </div>
 
-      {/* Reserve Gauge + Fixed-Width ARM Button + Red Master Caution */}
+      {/* LOX/RP-1 Propellant Gauge + ARM PROPULSION + Master Caution */}
       <div className="hidden items-center gap-2.5 xl:flex">
-        <div className="flex min-w-[230px] flex-col gap-0.5">
+        <div className="flex min-w-[235px] flex-col gap-0.5">
           <div className="flex items-center justify-between text-[9.5px]">
             <span className="text-slate-200/85">
-              BAT {batPct.toFixed(0)}% • {batVolt.toFixed(1)}V • {batCurr.toFixed(1)}A
+              PROP {propPct.toFixed(0)}% • {propKg.toFixed(0)}kg
             </span>
-            <span
-              className={
-                battery?.low_warning
-                  ? "font-bold text-red-400"
-                  : "font-bold text-neon"
-              }
-            >
-              {batRem.toFixed(1)}s
+            <span className={lowPropWarn ? "font-bold text-red-400" : "font-bold text-neon-bright"}>
+              {thrustKn.toFixed(0)} kN
             </span>
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full border border-sapphire/45 bg-black">
             <div
               className={`h-full transition-all ${
-                battery?.low_warning ? "bg-red-500" : "bg-gradient-to-r from-sapphire to-neon"
+                lowPropWarn ? "bg-red-500" : "bg-gradient-to-r from-sapphire to-neon"
               }`}
-              style={{ width: `${Math.max(0, Math.min(100, batPct))}%` }}
+              style={{ width: `${Math.max(0, Math.min(100, propPct))}%` }}
             />
           </div>
         </div>
@@ -126,23 +121,21 @@ export function TopAvionicsBar({
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={() => void setMotorsArmed(!motorsArmed).catch(() => undefined)}
+              onClick={() => void setPropulsionArmed(!propulsionArmed).catch(() => undefined)}
               disabled={
-                !motorsArmed && ((liveTelemetry?.safety.estop_active ?? false) || batRem <= 0)
+                !propulsionArmed &&
+                ((liveTelemetry?.safety.fts_active ?? false) ||
+                  (liveTelemetry?.safety.propellant_depleted ?? false))
               }
-              className={`w-[116px] shrink-0 rounded-md border py-1 text-center text-[9.5px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
-                motorsArmed
+              className={`w-[126px] shrink-0 rounded-md border py-1 text-center text-[9.5px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+                propulsionArmed
                   ? "border-neon bg-neon text-white shadow-[0_0_12px_rgba(31,81,255,0.5)] hover:bg-sapphire"
-                  : "border-sapphire/65 bg-black text-neon hover:bg-sapphire/25 hover:text-white"
+                  : "border-sapphire/65 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
               }`}
             >
-              {motorsArmed ? "ARMED" : "ARM PROPULSION"}
+              {propulsionArmed ? "MERLIN ARMED" : "ARM PROPULSION"}
             </button>
-            <MasterCautionButton
-              active={battery?.low_warning ?? false}
-              socPct={batPct}
-              compact
-            />
+            <MasterCautionButton active={lowPropWarn} pct={propPct} compact />
           </div>
         )}
       </div>
@@ -151,25 +144,25 @@ export function TopAvionicsBar({
       <div className="flex items-center gap-1.5 text-[9.5px]">
         <span
           className={`rounded px-2 py-0.5 font-bold ${
-            activeTelemetry?.safety.estop_active
+            activeTelemetry?.safety.fts_active
               ? "border border-red-500 bg-red-500/20 text-red-300"
               : "border border-neon/50 bg-sapphire/20 text-white"
           }`}
         >
-          {activeTelemetry?.mode ?? "DISARMED"}
+          {activeTelemetry?.reentry_phase ?? "TESTBENCH"}
         </span>
 
         {!isReplayOnly && (
           <>
             <span
               className={`rounded border px-1.5 py-0.5 ${
-                teleopWsConnected
+                cmdWsConnected
                   ? "border-sapphire/65 bg-sapphire/20 text-neon-bright"
                   : "border-sapphire/25 bg-black text-slate-500"
               }`}
               title="Low-latency WebSocket command RTT"
             >
-              CMD {teleopWsConnected ? (teleopLatencyMs ? `${teleopLatencyMs}ms` : "WS") : "OFF"}
+              CMD {cmdWsConnected ? (cmdLatencyMs ? `${cmdLatencyMs}ms` : "WS") : "OFF"}
             </span>
             <span
               className={`rounded border px-1.5 py-0.5 ${

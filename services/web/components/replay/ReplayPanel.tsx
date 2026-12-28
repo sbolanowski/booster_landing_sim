@@ -19,7 +19,7 @@ interface ReplayPanelProps {
   onChangeSpeed: (speed: number) => void;
 }
 
-/** Episode replay selector, transport scrubber, and JSONL audit event inspector styled in Neon & Sapphire Blue. */
+/** Flight Data Recorder episode selector, transport scrubber, and JSONL event inspector. */
 export function ReplayPanel({
   episodes,
   selectedRunId,
@@ -39,7 +39,7 @@ export function ReplayPanel({
     <section className="flex h-full flex-col rounded-xl border border-sapphire/45 bg-cockpit-panel p-3">
       <div className="mb-2 flex items-center justify-between">
         <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-neon">
-          Deterministic Replay &amp; Audit Events
+          Flight Data Recorder Replay &amp; Audit
         </h2>
         <button
           type="button"
@@ -52,8 +52,8 @@ export function ReplayPanel({
 
       {episodes.length === 0 ? (
         <p className="rounded-lg border border-dashed border-sapphire/45 p-4 text-center font-mono text-xs text-slate-300/70">
-          No recorded episodes found in <code>artifacts/episodes/</code>. Record a flight in Live
-          mode or run the Phase 0 smoke script.
+          No recorded booster episodes found in <code>artifacts/episodes/</code>. Record a flight
+          in Live mode or run the Phase 0 smoke script.
         </p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-3">
@@ -74,13 +74,16 @@ export function ReplayPanel({
                   <div>
                     <div className="font-mono text-xs font-bold text-neon-bright">{ep.run_id}</div>
                     <div className="text-[10px] text-slate-400">
-                      seed={ep.seed} • {ep.duration_s.toFixed(1)}s • {ep.sample_count} samples •
-                      maxZ={ep.max_altitude_m.toFixed(2)}m
+                      seed={ep.seed} • {ep.duration_s.toFixed(1)}s • maxZ=
+                      {ep.max_altitude_m.toFixed(1)}m • prop={ep.propellant_remaining_kg.toFixed(0)}kg
                     </div>
                   </div>
                   <div className="text-right font-mono text-[10px]">
-                    <div className="text-neon-bright">Vision: {ep.aruco_frames_with_lock}f</div>
-                    {ep.estop_triggered && <div className="text-red-400">FTS</div>}
+                    <div className="text-neon-bright">LZ-1 Lock: {ep.vision_frames_with_lock}f</div>
+                    {ep.landing_classification && (
+                      <div className="text-slate-200">{ep.landing_classification}</div>
+                    )}
+                    {ep.fts_triggered && <div className="text-red-400">FTS</div>}
                   </div>
                 </button>
               );
@@ -131,7 +134,7 @@ export function ReplayPanel({
 
               <div className="mt-2.5 flex min-h-0 flex-1 flex-col">
                 <div className="mb-1 font-mono text-[10px] font-bold uppercase tracking-wide text-neon/80">
-                  Audit Events ({events.length})
+                  Flight Events ({events.length})
                 </div>
                 <div className="min-h-0 flex-1 space-y-1 overflow-y-auto font-mono text-[10px]">
                   {events.map((ev, idx) => (

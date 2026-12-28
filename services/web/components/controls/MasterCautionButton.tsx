@@ -4,18 +4,17 @@ import { useEffect, useState } from "react";
 
 interface MasterCautionButtonProps {
   active: boolean;
-  socPct: number;
+  pct: number;
   compact?: boolean;
 }
 
 /**
- * Aviation split-legend RED MASTER CAUTION / BATT annunciator pushbutton.
- * Illuminates and flashes red when battery SOC drops to <= 20%; pressing
- * acknowledges the flash while remaining steadily lit red until recharged.
+ * Split-legend RED MASTER CAUTION / LOX-RP1 annunciator pushbutton.
+ * Illuminates and flashes red when propellant drops to <= 20%.
  */
 export function MasterCautionButton({
   active,
-  socPct,
+  pct,
   compact = false,
 }: MasterCautionButtonProps) {
   const [acknowledged, setAcknowledged] = useState(false);
@@ -37,8 +36,8 @@ export function MasterCautionButton({
         }}
         title={
           active
-            ? `MASTER CAUTION: Low Battery (${socPct.toFixed(0)}%) — Click to acknowledge`
-            : "MASTER CAUTION: BATT (activates at <= 20%)"
+            ? `MASTER CAUTION: Low Propellant (${pct.toFixed(0)}%) — Click to acknowledge`
+            : "MASTER CAUTION: PROP (activates at <= 20%)"
         }
         className={`flex w-[86px] shrink-0 flex-col items-center justify-center rounded border px-1.5 py-0.5 leading-none transition ${
           active
@@ -54,7 +53,7 @@ export function MasterCautionButton({
             active ? "border-white/35 text-white" : "border-red-500/20 text-red-400/30"
           }`}
         >
-          BATT
+          PROP
         </span>
       </button>
     );
@@ -68,8 +67,8 @@ export function MasterCautionButton({
       }}
       title={
         active
-          ? `MASTER CAUTION: Battery at ${socPct.toFixed(0)}% (<= 20%) — Click to acknowledge`
-          : "MASTER CAUTION annunciator: illuminates red when BATT <= 20%"
+          ? `MASTER CAUTION: Propellant at ${pct.toFixed(0)}% (<= 20%) — Click to acknowledge`
+          : "MASTER CAUTION annunciator: illuminates red when PROP <= 20%"
       }
       className={`flex h-full min-w-[98px] flex-col items-center justify-center rounded-lg border-2 px-2 py-1 leading-tight transition ${
         active
@@ -86,7 +85,7 @@ export function MasterCautionButton({
           active ? "border-white/40 text-white" : "border-red-500/25 text-red-400/30"
         }`}
       >
-        BATT {active ? `${socPct.toFixed(0)}%` : "≤20%"}
+        PROP {active ? `${pct.toFixed(0)}%` : "≤20%"}
       </span>
     </button>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { ArUcoCameraView } from "@/components/cameras/ArUcoCameraView";
+import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import { SensorMatrixPanel } from "@/components/sensors/SensorMatrixPanel";
 import { TelemetryCharts } from "@/components/sensors/TelemetryCharts";
 import type { CameraBundle, TelemetryFrame } from "@/lib/contracts";
@@ -13,7 +13,7 @@ interface SensorsSuiteViewProps {
   isReplayOnly: boolean;
 }
 
-/** Full-viewport zero-scroll Sensors & Dual Onboard Cameras screen in Neon & Sapphire Blue. */
+/** Full-viewport zero-scroll Booster Sensors & Dual Onboard Cameras screen. */
 export function SensorsSuiteView({
   cameras,
   telemetry,
@@ -21,18 +21,18 @@ export function SensorsSuiteView({
   expectedMarkerIds,
   isReplayOnly,
 }: SensorsSuiteViewProps) {
-  const markers = cameras?.aruco_markers ?? telemetry?.aruco_markers ?? [];
-  const detectedSet = new Set(markers.map((m) => m.marker_id));
+  const fiducials = cameras?.fiducials ?? telemetry?.fiducials ?? [];
+  const detectedSet = new Set(fiducials.map((m) => m.marker_id));
 
   return (
     <div className="grid h-full min-h-0 grid-rows-12 gap-2.5 overflow-hidden">
       <div className="row-span-7 grid min-h-0 grid-cols-12 gap-2.5">
-        {/* Interstage Camera */}
+        {/* Interstage Downlink Camera */}
         <div className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-sapphire/45 bg-black">
           <div className="flex shrink-0 items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5 text-[10.5px]">
             <span className="font-bold tracking-wider text-neon">INTERSTAGE DOWNLINK CAM</span>
             <span className="text-slate-400">
-              {cameras ? `${cameras.front.width_px}x${cameras.front.height_px}` : "--"}
+              {cameras ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}` : "--"}
             </span>
           </div>
           <div className="relative min-h-0 flex-1 overflow-hidden bg-black">
@@ -42,7 +42,7 @@ export function SensorsSuiteView({
               </div>
             ) : cameras ? (
               <img
-                src={`data:image/jpeg;base64,${cameras.front.jpeg_b64}`}
+                src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
                 alt="Interstage camera feed"
                 className="h-full w-full object-cover"
               />
@@ -54,10 +54,10 @@ export function SensorsSuiteView({
           </div>
         </div>
 
-        {/* Downward Belly Pad Camera */}
+        {/* Downward Belly LZ-1 Pad Vision Camera */}
         <div className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-sapphire/45 bg-black">
           <div className="flex shrink-0 items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5 text-[10.5px]">
-            <span className="font-bold tracking-wider text-neon">BELLY PAD VISION CAM</span>
+            <span className="font-bold tracking-wider text-neon">BELLY LZ-1 VISION CAM</span>
             <span className="font-bold text-neon-bright">
               LOCK {detectedSet.size}/{expectedMarkerIds.length}
             </span>
@@ -68,26 +68,26 @@ export function SensorsSuiteView({
                 Disabled in Replay-Only mode
               </div>
             ) : (
-              <ArUcoCameraView
-                frame={cameras?.downward ?? null}
-                markers={markers}
+              <PadVisionCameraView
+                frame={cameras?.belly ?? null}
+                fiducials={fiducials}
                 expectedMarkerIds={expectedMarkerIds}
               />
             )}
           </div>
         </div>
 
-        {/* Raw Sensor & Avionics Matrix */}
+        {/* Raw Booster Propulsion, Aerothermal, and Sensor Matrix */}
         <div className="col-span-4 min-h-0">
           <SensorMatrixPanel
             telemetry={telemetry}
-            markers={markers}
+            fiducials={fiducials}
             expectedMarkerIds={expectedMarkerIds}
           />
         </div>
       </div>
 
-      {/* Bottom 5/12: Full-Width Live Sensor Charts */}
+      {/* Bottom 5/12: Full-Width Live Booster Telemetry Plots */}
       <div className="row-span-5 min-h-0 overflow-hidden">
         <TelemetryCharts history={history} />
       </div>

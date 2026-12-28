@@ -1,6 +1,6 @@
 "use client";
 
-import { DroneViewport3D } from "@/components/arena/DroneViewport3D";
+import { BoosterViewport3D } from "@/components/arena/BoosterViewport3D";
 import { ReplayPanel } from "@/components/replay/ReplayPanel";
 import { TelemetryCharts } from "@/components/sensors/TelemetryCharts";
 import type { PublicConfig } from "@/lib/contracts";
@@ -11,7 +11,7 @@ interface ReplayViewProps {
   replay: ReplayPlayerState;
 }
 
-/** Full-screen Replay & Audit layout pairing episode controls with synced 3D & charts. */
+/** Full-screen Replay & Audit layout pairing Flight Data Recorder controls with 3D Falcon Twin. */
 export function ReplayView({ config, replay }: ReplayViewProps) {
   return (
     <div className="grid h-full min-h-0 grid-cols-12 gap-2.5">
@@ -34,7 +34,7 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
       </div>
       <div className="col-span-12 grid min-h-0 grid-rows-12 gap-2.5 lg:col-span-8">
         <div className="row-span-7 min-h-0">
-          <DroneViewport3D
+          <BoosterViewport3D
             telemetry={replay.currentFrame}
             config={config}
             trail={replay.trailSlice}

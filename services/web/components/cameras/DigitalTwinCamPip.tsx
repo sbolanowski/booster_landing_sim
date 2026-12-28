@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 
-import { ArUcoCameraView } from "@/components/cameras/ArUcoCameraView";
+import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import type { CameraBundle } from "@/lib/contracts";
 
 interface DigitalTwinCamPipProps {
@@ -11,61 +11,59 @@ interface DigitalTwinCamPipProps {
 }
 
 /**
- * Bottom-right picture-in-picture camera selector for the Digital Twin viewport,
- * styled in Neon Blue (#1F51FF) & Sapphire Blue (#0F52BA).
+ * Bottom-right picture-in-picture camera selector for the Falcon Booster Digital Twin.
+ * Toggles live `interstage_cam` downlink and `belly_cam` LZ-1 pad-vision feeds.
  */
 export function DigitalTwinCamPip({ cameras, expectedMarkerIds }: DigitalTwinCamPipProps) {
-  const [showFront, setShowFront] = useState(false);
-  const [showDownward, setShowDownward] = useState(false);
+  const [showInterstage, setShowInterstage] = useState(false);
+  const [showBelly, setShowBelly] = useState(false);
 
-  const detectedIds = new Set((cameras?.aruco_markers ?? []).map((m) => m.marker_id));
+  const detectedIds = new Set((cameras?.fiducials ?? []).map((m) => m.marker_id));
 
   return (
     <div className="pointer-events-auto absolute bottom-3 right-3 z-10 flex flex-col items-end gap-1.5 select-none">
-      {/* Independent Interstage & Belly Camera Toggle Buttons */}
       <div className="flex items-center gap-1.5">
         <button
           type="button"
-          onClick={() => setShowFront((v) => !v)}
+          onClick={() => setShowInterstage((v) => !v)}
           className={`rounded border px-2 py-0.5 text-[10px] font-bold tracking-wider transition ${
-            showFront
+            showInterstage
               ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
               : "border-sapphire/65 bg-black/85 text-neon-bright hover:bg-sapphire/25 hover:text-white"
           }`}
         >
-          {showFront ? "Hide Interstage Cam" : "Interstage Cam"}
+          {showInterstage ? "Hide Interstage" : "Interstage Cam"}
         </button>
 
         <button
           type="button"
-          onClick={() => setShowDownward((v) => !v)}
+          onClick={() => setShowBelly((v) => !v)}
           className={`rounded border px-2 py-0.5 text-[10px] font-bold tracking-wider transition ${
-            showDownward
+            showBelly
               ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
               : "border-sapphire/65 bg-black/85 text-neon-bright hover:bg-sapphire/25 hover:text-white"
           }`}
         >
-          {showDownward ? "Hide Belly Cam" : "Belly Cam"} ({detectedIds.size}/
+          {showBelly ? "Hide Belly Cam" : "Belly Cam"} ({detectedIds.size}/
           {expectedMarkerIds.length})
         </button>
       </div>
 
-      {/* Active PiP Video Insets */}
-      {(showFront || showDownward) && (
+      {(showInterstage || showBelly) && (
         <div className="flex items-end gap-2">
-          {showFront && (
+          {showInterstage && (
             <div className="flex h-40 w-56 flex-col overflow-hidden rounded-lg border border-sapphire/65 bg-black shadow-2xl">
               <div className="flex shrink-0 items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-2 py-0.5 text-[9px] font-bold text-neon-bright">
                 <span>INTERSTAGE CAM</span>
                 <span className="text-slate-400">
-                  {cameras ? `${cameras.front.width_px}x${cameras.front.height_px}` : "--"}
+                  {cameras ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}` : "--"}
                 </span>
               </div>
               <div className="min-h-0 flex-1 bg-black">
                 {cameras ? (
                   <img
-                    src={`data:image/jpeg;base64,${cameras.front.jpeg_b64}`}
-                    alt="Interstage optical feed"
+                    src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                    alt="Interstage downlink feed"
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -77,18 +75,18 @@ export function DigitalTwinCamPip({ cameras, expectedMarkerIds }: DigitalTwinCam
             </div>
           )}
 
-          {showDownward && (
-            <div className="flex h-40 w-52 flex-col overflow-hidden rounded-lg border border-sapphire/65 bg-black shadow-2xl">
+          {showBelly && (
+            <div className="flex h-40 w-56 flex-col overflow-hidden rounded-lg border border-sapphire/65 bg-black shadow-2xl">
               <div className="flex shrink-0 items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-2 py-0.5 text-[9px] font-bold text-neon-bright">
-                <span>BELLY PAD CAM</span>
-                <div className="flex gap-1">
+                <span>BELLY LZ-1 CAM</span>
+                <div className="flex gap-0.5">
                   {expectedMarkerIds.map((id) => (
                     <span
                       key={id}
-                      className={`rounded px-1 ${
+                      className={`rounded px-1 text-[8px] ${
                         detectedIds.has(id)
                           ? "bg-neon text-white"
-                          : "bg-black text-slate-500"
+                          : "bg-black text-slate-600"
                       }`}
                     >
                       {id}
@@ -97,9 +95,9 @@ export function DigitalTwinCamPip({ cameras, expectedMarkerIds }: DigitalTwinCam
                 </div>
               </div>
               <div className="min-h-0 flex-1">
-                <ArUcoCameraView
-                  frame={cameras?.downward ?? null}
-                  markers={cameras?.aruco_markers ?? []}
+                <PadVisionCameraView
+                  frame={cameras?.belly ?? null}
+                  fiducials={cameras?.fiducials ?? []}
                   expectedMarkerIds={expectedMarkerIds}
                   compact
                 />
