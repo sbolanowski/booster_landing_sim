@@ -2,8 +2,20 @@
 # and nested macro/micro ArUco fiducial layout for uninterrupted high-to-zero-altitude vision lock.
 
 ground:
-  half_extent_m: 320.0
+  half_extent_m: 1200.0
   checker_repeat: 32
+
+earth_map:
+  site_label: "Cape Canaveral SFS • LC-13 / LZ-1"
+  origin_lat_deg: 28.4858
+  origin_lon_deg: -80.5444
+  local_extent_m: 2400.0
+  local_zoom: 15
+  regional_extent_m: 48000.0
+  regional_zoom: 11
+  texture_size_px: 2048
+  tile_url_template: "https://services.arcgisonline.com/arcgis/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"
+  enable_remote_tiles: true
 
 landing_pad:
   name: "LZ-1"

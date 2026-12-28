@@ -512,6 +512,39 @@ class GroundConfig:
 
 
 @dataclass(frozen=True)
+class EarthMapConfig:
+    """Georeferenced Cape Canaveral SpaceX dark-theme Earth map settings (CARTO + vector)."""
+
+    site_label: str
+    origin_lat_deg: float
+    origin_lon_deg: float
+    local_extent_m: float
+    local_zoom: int
+    regional_extent_m: float
+    regional_zoom: int
+    texture_size_px: int
+    tile_url_template: str
+    enable_remote_tiles: bool
+
+    def __post_init__(self) -> None:
+        """Validate geographic origin, LOD extents, and Web Mercator zoom bounds."""
+        if not (-85.0 <= self.origin_lat_deg <= 85.0):
+            raise ConfigurationError("earth_map.origin_lat_deg must lie within [-85, 85].")
+        if not (-180.0 <= self.origin_lon_deg <= 180.0):
+            raise ConfigurationError("earth_map.origin_lon_deg must lie within [-180, 180].")
+        if self.local_extent_m <= 0.0 or self.regional_extent_m <= self.local_extent_m:
+            raise ConfigurationError(
+                "earth_map.regional_extent_m must exceed local_extent_m > 0."
+            )
+        if not (1 <= self.regional_zoom <= self.local_zoom <= 19):
+            raise ConfigurationError(
+                "earth_map zoom levels must satisfy 1 <= regional <= local <= 19."
+            )
+        if self.texture_size_px < MIN_IMAGE_DIMENSION_PX:
+            raise ConfigurationError("earth_map.texture_size_px is too small.")
+
+
+@dataclass(frozen=True)
 class LandingPadConfig:
     """Circular SpaceX-style LZ-1 concrete landing pad and nested fiducial layout."""
 
@@ -554,6 +587,7 @@ class LandingZoneConfig:
     """Root configuration parsed from `configs/constants/landing_zone.yaml`."""
 
     ground: GroundConfig
+    earth_map: EarthMapConfig
     landing_pad: LandingPadConfig
 
 

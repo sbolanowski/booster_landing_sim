@@ -36,6 +36,7 @@ from sim_core.config.models import (
     CameraSpecConfig,
     ConfigurationError,
     CorridorGeofenceConfig,
+    EarthMapConfig,
     GroundConfig,
     ImuSensorConfig,
     IsaReferenceConfig,
@@ -513,6 +514,7 @@ def _parse_sensors_config(raw: dict[str, Any]) -> SensorsConfig:
 def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
     """Parse and validate `landing_zone.yaml` into a `LandingZoneConfig`."""
     ground_raw = _require_section(raw, "ground", "landing_zone")
+    map_raw = _require_section(raw, "earth_map", "landing_zone")
     pad_raw = _require_section(raw, "landing_pad", "landing_zone")
 
     return LandingZoneConfig(
@@ -522,6 +524,32 @@ def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
             ),
             checker_repeat=int(
                 _require_field(ground_raw, "checker_repeat", "landing_zone.ground")
+            ),
+        ),
+        earth_map=EarthMapConfig(
+            site_label=str(_require_field(map_raw, "site_label", "landing_zone.earth_map")),
+            origin_lat_deg=float(
+                _require_field(map_raw, "origin_lat_deg", "landing_zone.earth_map")
+            ),
+            origin_lon_deg=float(
+                _require_field(map_raw, "origin_lon_deg", "landing_zone.earth_map")
+            ),
+            local_extent_m=float(
+                _require_field(map_raw, "local_extent_m", "landing_zone.earth_map")
+            ),
+            local_zoom=int(_require_field(map_raw, "local_zoom", "landing_zone.earth_map")),
+            regional_extent_m=float(
+                _require_field(map_raw, "regional_extent_m", "landing_zone.earth_map")
+            ),
+            regional_zoom=int(_require_field(map_raw, "regional_zoom", "landing_zone.earth_map")),
+            texture_size_px=int(
+                _require_field(map_raw, "texture_size_px", "landing_zone.earth_map")
+            ),
+            tile_url_template=str(
+                _require_field(map_raw, "tile_url_template", "landing_zone.earth_map")
+            ),
+            enable_remote_tiles=bool(
+                _require_field(map_raw, "enable_remote_tiles", "landing_zone.earth_map")
             ),
         ),
         landing_pad=LandingPadConfig(
