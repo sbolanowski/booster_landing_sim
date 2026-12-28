@@ -200,8 +200,8 @@ const METERS_PER_DEG_LON_EQ = 111319.491;
 export function enuToLatLon(
   xM: number,
   yM: number,
-  originLatDeg = 28.4858,
-  originLonDeg = -80.5444
+  originLatDeg = 28.4857,
+  originLonDeg = -80.5428
 ): { latDeg: number; lonDeg: number } {
   const latDeg = originLatDeg + yM / METERS_PER_DEG_LAT;
   const lonDeg =

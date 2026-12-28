@@ -86,13 +86,13 @@ describe("aerospace avionics coordinate and heading math", () => {
 
   it("projects local ENU offsets into WGS84 Cape Canaveral LZ-1 coordinates", () => {
     const origin = enuToLatLon(0, 0);
-    expect(origin.latDeg).toBeCloseTo(28.4858, 5);
-    expect(origin.lonDeg).toBeCloseTo(-80.5444, 5);
+    expect(origin.latDeg).toBeCloseTo(28.4857, 5);
+    expect(origin.lonDeg).toBeCloseTo(-80.5428, 5);
 
     // Moving 1000m East and 1000m North increases latitude and moves longitude eastward
     const moved = enuToLatLon(1000, 1000);
     expect(moved.latDeg).toBeGreaterThan(28.494);
-    expect(moved.lonDeg).toBeGreaterThan(-80.536);
+    expect(moved.lonDeg).toBeGreaterThan(-80.534);
   });
 });
 

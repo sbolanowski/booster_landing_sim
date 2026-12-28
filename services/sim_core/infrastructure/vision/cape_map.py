@@ -27,17 +27,19 @@ _HTTP_TIMEOUT_S: Final[float] = 4.0
 _MAX_TILE_GRID_SPAN: Final[int] = 9
 _USER_AGENT: Final[str] = "BoosterLanding-Sim/0.1 (CapeCanaveral-LZ1-Map)"
 
-# BGR colors matching the SpaceX Neon Blue (#1F51FF) / Sapphire Blue (#0F52BA) cockpit theme
-_OCEAN_BGR: Final[tuple[int, int, int]] = (20, 8, 2)
-_RIVER_BGR: Final[tuple[int, int, int]] = (28, 13, 4)
-_LAND_MAIN_BGR: Final[tuple[int, int, int]] = (42, 22, 11)
-_LAND_CAPE_BGR: Final[tuple[int, int, int]] = (52, 28, 15)
+# BGR colors matching NASA/SpaceX monochrome graphite-silver Earth + abyssal ocean
+# accented strictly by Neon Blue (#1F51FF), Sapphire Blue (#0F52BA), and crisp white callouts.
+_OCEAN_BGR: Final[tuple[int, int, int]] = (18, 10, 5)
+_RIVER_BGR: Final[tuple[int, int, int]] = (24, 14, 8)
+_LAND_MAIN_BGR: Final[tuple[int, int, int]] = (86, 78, 72)
+_LAND_CAPE_BGR: Final[tuple[int, int, int]] = (104, 96, 88)
+_COAST_SILVER_BGR: Final[tuple[int, int, int]] = (165, 158, 150)
 _SAPPHIRE_BGR: Final[tuple[int, int, int]] = (186, 82, 15)
 _NEON_BGR: Final[tuple[int, int, int]] = (255, 81, 31)
-_ROAD_BGR: Final[tuple[int, int, int]] = (128, 62, 18)
-_GRID_BGR: Final[tuple[int, int, int]] = (58, 28, 12)
-_TEXT_DIM_BGR: Final[tuple[int, int, int]] = (188, 138, 88)
-_TEXT_BRIGHT_BGR: Final[tuple[int, int, int]] = (245, 224, 196)
+_ROAD_BGR: Final[tuple[int, int, int]] = (146, 140, 134)
+_GRID_BGR: Final[tuple[int, int, int]] = (42, 30, 22)
+_TEXT_DIM_BGR: Final[tuple[int, int, int]] = (158, 146, 136)
+_TEXT_BRIGHT_BGR: Final[tuple[int, int, int]] = (248, 248, 248)
 
 # Georeferenced Cape Canaveral SFS & Florida Space Coast polygons in (lat_deg, lon_deg)
 _CAPE_PENINSULA_POLY: Final[tuple[tuple[float, float], ...]] = (
@@ -140,9 +142,10 @@ _SLF_RUNWAY_LINE: Final[tuple[tuple[float, float], ...]] = (
 )
 
 _SPACE_COAST_SITES: Final[tuple[tuple[str, float, float, bool], ...]] = (
-    ("LZ-2", 28.4879, -80.5466, True),
+    ("LZ-2", 28.4878, -80.5449, True),
     ("LC-14", 28.4910, -80.5469, True),
     ("LC-40", 28.5620, -80.5772, False),
+    ("KSC VAB", 28.5861, -80.6514, False),
     ("LC-39A", 28.6084, -80.6043, False),
     ("LC-39B", 28.6272, -80.6208, False),
     ("SLF RUNWAY", 28.6150, -80.6945, False),
@@ -224,21 +227,45 @@ def _poly_latlon_to_cv2(
 
 
 def _apply_spacex_dark_blue_grade(bgr_image: np.ndarray) -> np.ndarray:
-    """Tint a neutral dark basemap into the SpaceX Black / Sapphire / Neon Blue palette."""
-    gray = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY).astype(np.float32) / 255.0
+    """Grade real satellite imagery into NASA/SpaceX monochrome silver-graphite + abyssal ocean.
 
-    # Emphasize subtle coastal & road edges with Sobel magnitude
-    gx = cv2.Sobel(gray, cv2.CV_32F, 1, 0, ksize=3)
-    gy = cv2.Sobel(gray, cv2.CV_32F, 0, 1, ksize=3)
-    edges = np.clip(np.hypot(gx, gy) * 2.2, 0.0, 1.0)
+    Darkens ocean and river water pixels to near-black abyssal navy (`#050a14`), while
+    preserving crisp high-contrast silver/charcoal satellite terrain details across
+    Kennedy Space Center, Merritt Island, and Cape Canaveral.
+    """
+    b = bgr_image[:, :, 0].astype(np.float32) / 255.0
+    g = bgr_image[:, :, 1].astype(np.float32) / 255.0
+    r = bgr_image[:, :, 2].astype(np.float32) / 255.0
 
-    # Nonlinear dark aerospace tone curve: deep abyssal ocean -> slate-navy land -> sapphire roads
-    luma = np.clip(gray, 0.0, 1.0)
-    b_ch = np.clip(18.0 + 135.0 * (luma**0.85) + 125.0 * edges, 0.0, 255.0)
-    g_ch = np.clip(7.0 + 68.0 * (luma**0.95) + 52.0 * edges, 0.0, 255.0)
-    r_ch = np.clip(2.0 + 34.0 * (luma**1.05) + 18.0 * edges, 0.0, 255.0)
+    # Perceptual luminance + local adaptive contrast (CLAHE) for sharp terrain texture
+    luma_u8 = np.clip((0.114 * b + 0.587 * g + 0.299 * r) * 255.0, 0, 255).astype(np.uint8)
+    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(16, 16))
+    enhanced_luma = clahe.apply(luma_u8).astype(np.float32) / 255.0
 
-    return np.stack([b_ch, g_ch, r_ch], axis=-1).astype(np.uint8)
+    # Smooth water likelihood mask: ocean/river pixels are dark and cool (blue >= red, low r)
+    # Bright concrete/beaches/clouds have high red+green so they remain land/bright silver.
+    blue_excess = np.clip((b - r + 0.04) / 0.14, 0.0, 1.0)
+    darkness = np.clip((0.40 - np.maximum(r, g)) / 0.22, 0.0, 1.0)
+    water_raw = blue_excess * darkness
+    water_mask = cv2.GaussianBlur(water_raw, (9, 9), 2.5)
+
+    # Land palette: dark NASA Mission Control charcoal-graphite -> crisp silver highlights
+    land_val = np.clip(0.08 + 0.56 * (enhanced_luma**1.05), 0.0, 0.84)
+    land_r = land_val * 222.0
+    land_g = land_val * 230.0
+    land_b = land_val * 244.0
+
+    # Ocean palette: ultra-deep abyssal navy-black with subtle coastal bathymetry
+    water_val = np.clip(enhanced_luma * 0.28, 0.0, 1.0)
+    water_r = 3.0 + 8.0 * water_val
+    water_g = 7.0 + 14.0 * water_val
+    water_b = 14.0 + 28.0 * water_val
+
+    out_r = np.clip(land_r * (1.0 - water_mask) + water_r * water_mask, 0.0, 255.0)
+    out_g = np.clip(land_g * (1.0 - water_mask) + water_g * water_mask, 0.0, 255.0)
+    out_b = np.clip(land_b * (1.0 - water_mask) + water_b * water_mask, 0.0, 255.0)
+
+    return np.stack([out_b, out_g, out_r], axis=-1).astype(np.uint8)
 
 
 def _fetch_carto_basemap(
@@ -350,7 +377,7 @@ def _render_vector_cape_base(
     ):
         pts = _poly_latlon_to_cv2(poly, olat, olon, extent_m, size_px)
         cv2.fillPoly(canvas, [pts], fill_bgr)
-        cv2.polylines(canvas, [pts], isClosed=True, color=_SAPPHIRE_BGR, thickness=3)
+        cv2.polylines(canvas, [pts], isClosed=True, color=_COAST_SILVER_BGR, thickness=2)
 
     # Service roads, Cape Skid Strip & Shuttle Landing Facility runway
     for road, width in (
@@ -382,8 +409,8 @@ def _draw_spacex_tactical_overlay(
 
     overlay = canvas.copy()
 
-    # Subtle ENU metric grid (200 m local / 4 km regional)
-    grid_step_m = 200.0 if is_local else 4000.0
+    # Subtle ENU metric grid (kept very faint so monochrome satellite terrain leads)
+    grid_step_m = 400.0 if is_local else 8000.0
     half_m = extent_m * 0.5
     steps = int(half_m // grid_step_m)
     for idx in range(-steps, steps + 1):
@@ -392,7 +419,7 @@ def _draw_spacex_tactical_overlay(
         _, px_y = _enu_to_pixel(0.0, offset_m, extent_m, size_px)
         is_axis = idx == 0
         color = _SAPPHIRE_BGR if is_axis else _GRID_BGR
-        thick = 2 if is_axis else 1
+        thick = 1
         cv2.line(overlay, (px_x, 0), (px_x, size_px), color, thick, cv2.LINE_AA)
         cv2.line(overlay, (0, px_y), (size_px, px_y), color, thick, cv2.LINE_AA)
 
@@ -403,54 +430,123 @@ def _draw_spacex_tactical_overlay(
             overlay,
             [cape_pts],
             isClosed=True,
-            color=_SAPPHIRE_BGR,
+            color=_COAST_SILVER_BGR,
             thickness=2,
             lineType=cv2.LINE_AA,
         )
 
-    # Concentric SpaceX LZ-1 range exclusion rings
-    ring_radii_m = (80.0, 250.0, 500.0, 900.0) if is_local else (2500.0, 6000.0, 12000.0, 20000.0)
+    # Concentric NASA/SpaceX LZ-1 range rings (clean Sapphire & Neon Blue)
+    ring_radii_m = (80.0, 250.0, 500.0, 900.0) if is_local else (2500.0, 7500.0, 15000.0, 22000.0)
     for r_idx, radius_m in enumerate(ring_radii_m):
         r_px = round(radius_m * ppm)
         ring_color = _NEON_BGR if r_idx == 0 else _SAPPHIRE_BGR
         cv2.circle(overlay, (center, center), r_px, ring_color, thickness=2, lineType=cv2.LINE_AA)
-        label = f"{int(radius_m)}M" if radius_m < 1000.0 else f"{radius_m / 1000.0:.0f}KM"
+        label = f"{int(radius_m)}M" if radius_m < 1000.0 else f"{radius_m / 1000.0:.1f}KM"
         cv2.putText(
             overlay,
             label,
             (center + r_px + 8, center - 8),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.58,
+            0.55,
             _TEXT_DIM_BGR,
             1,
             cv2.LINE_AA,
         )
 
-    # Blend tactical grid & rings smoothly onto the dark basemap
-    out = cv2.addWeighted(overlay, 0.48, canvas, 0.52, 0.0)
+    # NASA/SpaceX Atlantic Reentry Ground-Track Arcs (Neon Blue + Crisp White thin orbital arcs)
+    if not is_local:
+        arc_blue_pts = []
+        arc_white_pts = []
+        for step in range(41):
+            t = step / 40.0
+            # Reentry approach coming from NE Atlantic curving cleanly into LZ-1 (0, 0)
+            e_m = (1.0 - t) * 23500.0
+            n_m = (1.0 - t) * 14500.0 + math.sin(t * math.pi) * 4200.0
+            arc_blue_pts.append(_enu_to_pixel(e_m, n_m, extent_m, size_px))
 
-    # Space Coast landmark pads & LZ-2 apron
+            e_w = (1.0 - t) * 23500.0
+            n_w = (1.0 - t) * 8500.0 + math.sin(t * math.pi) * 2400.0
+            arc_white_pts.append(_enu_to_pixel(e_w, n_w, extent_m, size_px))
+
+        cv2.polylines(
+            overlay,
+            [np.array(arc_blue_pts, dtype=np.int32)],
+            isClosed=False,
+            color=_NEON_BGR,
+            thickness=4,
+            lineType=cv2.LINE_AA,
+        )
+        cv2.polylines(
+            overlay,
+            [np.array(arc_white_pts, dtype=np.int32)],
+            isClosed=False,
+            color=(225, 225, 225),
+            thickness=2,
+            lineType=cv2.LINE_AA,
+        )
+
+    # Blend tactical arcs/rings lightly over crisp monochrome satellite terrain
+    out = cv2.addWeighted(overlay, 0.58, canvas, 0.42, 0.0)
+
+    # NASA/SpaceX white double-ring waypoint markers (◉) for Kennedy Space Center landmarks
     for label, lat, lon, local_only in _SPACE_COAST_SITES:
         if is_local and not local_only:
             continue
-        if not is_local and local_only and label != "LZ-2":
+        if not is_local and local_only:
             continue
         em, nm = latlon_to_local_enu_m(lat, lon, olat, olon)
         if abs(em) > half_m * 0.92 or abs(nm) > half_m * 0.92:
             continue
         px, py = _enu_to_pixel(em, nm, extent_m, size_px)
         if label == "LZ-2" and is_local:
-            r_lz2 = max(12, round(18.0 * ppm))
-            cv2.circle(out, (px, py), r_lz2, (46, 32, 22), thickness=-1)
-            cv2.circle(out, (px, py), r_lz2, _SAPPHIRE_BGR, thickness=2, lineType=cv2.LINE_AA)
+            r_lz2 = max(14, round(30.0 * ppm))
+            cv2.circle(out, (px, py), r_lz2, _NEON_BGR, thickness=2, lineType=cv2.LINE_AA)
         else:
-            cv2.circle(out, (px, py), 6, _NEON_BGR, thickness=2, lineType=cv2.LINE_AA)
+            cv2.circle(out, (px, py), 9, (12, 12, 12), thickness=-1)
+            cv2.circle(out, (px, py), 8, _TEXT_BRIGHT_BGR, thickness=2, lineType=cv2.LINE_AA)
+            cv2.circle(out, (px, py), 3, _TEXT_BRIGHT_BGR, thickness=-1, lineType=cv2.LINE_AA)
         cv2.putText(
             out,
             label,
-            (px + 14, py + 5),
+            (px + 15, py + 5),
             cv2.FONT_HERSHEY_SIMPLEX,
-            0.65,
+            0.62,
+            (10, 10, 10),
+            4,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            out,
+            label,
+            (px + 15, py + 5),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.62,
+            _TEXT_BRIGHT_BGR,
+            1,
+            cv2.LINE_AA,
+        )
+
+    if not is_local:
+        # Highlight LC-13 / LZ-1 primary landing hub at center of regional map
+        cv2.circle(out, (center, center), 11, (10, 10, 10), thickness=-1)
+        cv2.circle(out, (center, center), 10, _TEXT_BRIGHT_BGR, thickness=2, lineType=cv2.LINE_AA)
+        cv2.circle(out, (center, center), 4, _NEON_BGR, thickness=-1, lineType=cv2.LINE_AA)
+        cv2.putText(
+            out,
+            "LC-13 / LZ-1",
+            (center + 16, center + 6),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.68,
+            (8, 8, 8),
+            4,
+            cv2.LINE_AA,
+        )
+        cv2.putText(
+            out,
+            "LC-13 / LZ-1",
+            (center + 16, center + 6),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.68,
             _TEXT_BRIGHT_BGR,
             2,
             cv2.LINE_AA,

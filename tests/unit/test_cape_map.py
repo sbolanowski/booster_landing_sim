@@ -28,11 +28,11 @@ def test_web_mercator_and_enu_projection_centered_on_lz1() -> None:
     assert e0 == pytest.approx(0.0, abs=1e-6)
     assert n0 == pytest.approx(0.0, abs=1e-6)
 
-    # SpaceX LZ-2 (~28.4879 N, -80.5466 W) sits ~215 m West and ~233 m North of LZ-1
+    # SpaceX LZ-2 (~28.4878 N, -80.5449 W) sits ~205 m West and ~233 m North of LZ-1
     e_lz2, n_lz2 = latlon_to_local_enu_m(
-        28.4879, -80.5466, emap.origin_lat_deg, emap.origin_lon_deg
+        28.4878, -80.5449, emap.origin_lat_deg, emap.origin_lon_deg
     )
-    assert -260.0 < e_lz2 < -180.0
+    assert -250.0 < e_lz2 < -160.0
     assert 190.0 < n_lz2 < 270.0
 
     # Web Mercator tile indices and ground resolution at Cape Canaveral latitude
