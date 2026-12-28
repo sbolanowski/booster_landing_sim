@@ -99,9 +99,10 @@ def build_booster_mjcf_xml(
     config: AppConfig,
     pad_texture_path: Path,
     local_map_texture_path: Path | None = None,
+    mid_map_texture_path: Path | None = None,
     regional_map_texture_path: Path | None = None,
 ) -> str:
-    """Generate the Falcon-class Booster, Cape Canaveral Earth map & circular LZ-1 MJCF XML."""
+    """Generate the Falcon-class Booster, multi-LOD KSC Earth map & circular LZ-1 MJCF XML."""
     sim = config.simulation
     booster = config.booster
     sensors = config.sensors
@@ -136,6 +137,7 @@ def build_booster_mjcf_xml(
 
     ground_half = lz.ground.half_extent_m
     local_map_half = lz.earth_map.local_extent_m * 0.5
+    mid_map_half = lz.earth_map.mid_extent_m * 0.5
     regional_map_half = lz.earth_map.regional_extent_m * 0.5
     pad_half = lz.landing_pad.radius_m
     pad_half_thick = lz.landing_pad.thickness_m * 0.5
@@ -216,9 +218,21 @@ def build_booster_mjcf_xml(
             'texuniform="false" texrepeat="1 1" reflectance="0" specular="0"/>\n'
         )
         map_geoms_xml += (
-            f'    <geom name="cape_regional_map" type="box" pos="0 0 -0.14" '
+            f'    <geom name="cape_regional_map" type="box" pos="0 0 -0.24" '
             f'size="{regional_map_half:.2f} {regional_map_half:.2f} 0.04" '
             'material="cape_regional_mat" contype="0" conaffinity="0"/>\n'
+        )
+    if mid_map_texture_path is not None:
+        mid_posix = mid_map_texture_path.as_posix()
+        map_assets_xml += (
+            f'    <texture name="cape_mid_tex" type="2d" file="{mid_posix}"/>\n'
+            '    <material name="cape_mid_mat" texture="cape_mid_tex" '
+            'texuniform="false" texrepeat="1 1" reflectance="0" specular="0"/>\n'
+        )
+        map_geoms_xml += (
+            f'    <geom name="cape_mid_map" type="box" pos="0 0 -0.14" '
+            f'size="{mid_map_half:.2f} {mid_map_half:.2f} 0.04" '
+            'material="cape_mid_mat" contype="0" conaffinity="0"/>\n'
         )
     if local_map_texture_path is not None:
         loc_posix = local_map_texture_path.as_posix()
@@ -266,8 +280,8 @@ def build_booster_mjcf_xml(
         "  <worldbody>\n"
         '    <light name="sun_light" directional="true" pos="40 30 120" dir="-0.30 -0.22 -1" '
         'diffuse="0.90 0.92 0.96" specular="0 0 0" castshadow="false"/>\n'
-        f'    <geom name="ground" type="plane" pos="0 0 -0.22" '
-        f'size="{ground_half:.2f} {ground_half:.2f} 0.1" rgba="0.01 0.03 0.08 1.0" '
+        f'    <geom name="ground" type="plane" pos="0 0 -0.35" '
+        f'size="{ground_half:.2f} {ground_half:.2f} 0.1" rgba="0.01 0.03 0.07 1.0" '
         'contype="1" conaffinity="3"/>\n'
         f"{map_geoms_xml}\n"
         f'    <body name="landing_pad" pos="{pad_cx:.4f} {pad_cy:.4f} {pad_cz:.4f}">\n'

@@ -70,6 +70,7 @@ export interface PublicConfig {
     origin_lat_deg: number;
     origin_lon_deg: number;
     local_extent_m: number;
+    mid_extent_m?: number;
     regional_extent_m: number;
   };
   landing_pad: {

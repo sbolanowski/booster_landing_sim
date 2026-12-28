@@ -74,6 +74,7 @@ class MuJoCoPhysicsEngine:
             config=config,
             pad_texture_path=texture_path,
             local_map_texture_path=cape_maps.local_path,
+            mid_map_texture_path=cape_maps.mid_path,
             regional_map_texture_path=cape_maps.regional_path,
         )
         self._model = mujoco.MjModel.from_xml_string(xml_content)

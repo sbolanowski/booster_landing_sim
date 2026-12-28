@@ -1,15 +1,20 @@
-"""Hybrid SpaceX dark-theme georeferenced Cape Canaveral Earth map generator.
+"""Multi-LOD NASA/SpaceX monochrome satellite Earth & Kennedy Space Center map generator.
 
-Combines Option A (CARTO Dark Matter Web Mercator tiles, API-key free) with Option C
-(georeferenced SpaceX tactical vector overlay & full offline Florida Space Coast fallback)
-centered precisely on SpaceX Landing Zone 1 (LC-13 / LZ-1: 28.4858 N, 80.5444 W).
-Both MuJoCo (`interstage_cam`/`belly_cam`) and Three.js (`BoosterViewport3D`) consume
-the exact same local (2.4 km) and regional (48 km) textures for 1-to-1 visual alignment.
+Generates four seamless, clean, line-free monochrome satellite layers centered on SpaceX
+Landing Zone 1 (LC-13 / LZ-1: 28.4857 N, 80.5428 W):
+  1. `local`    (1.8 km x 1.8 km, Web Mercator z=17, ~0.88 m/px): ultra-sharp LZ-1/LZ-2 pads
+  2. `mid`      (11 km x 11 km, Web Mercator z=14, ~5.4 m/px): Cape Canaveral headland & port
+  3. `regional` (58 km x 58 km, Web Mercator z=12, ~28 m/px): Kennedy Space Center & Space Coast
+  4. `globe`    (2048x1024 WGS84 equirectangular full planet Earth, z=3 global satellite mosaic)
+
+All ground textures are strictly free of baked grid lines, fake ground curves, or clipped labels
+so LOD transitions and vector 3D range rings render cleanly without visual artifacts.
 """
 
 from __future__ import annotations
 
 import math
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
@@ -24,24 +29,20 @@ _EARTH_EQUATORIAL_CIRCUMFERENCE_M: Final[float] = 40_075_016.68557849
 _METERS_PER_DEG_LAT: Final[float] = 111_132.954
 _METERS_PER_DEG_LON_EQ: Final[float] = 111_319.491
 _HTTP_TIMEOUT_S: Final[float] = 4.0
-_MAX_TILE_GRID_SPAN: Final[int] = 9
-_USER_AGENT: Final[str] = "BoosterLanding-Sim/0.1 (CapeCanaveral-LZ1-Map)"
+_MAX_TILE_GRID_SPAN: Final[int] = 12
+_USER_AGENT: Final[str] = "BoosterLanding-Sim/0.1 (KSC-Planet-Earth-Map)"
+_REPO_SHARED_GENERATED_DIR: Final[Path] = (
+    Path(__file__).resolve().parents[4] / "artifacts" / "generated"
+)
 
-# BGR colors matching NASA/SpaceX monochrome graphite-silver Earth + abyssal ocean
-# accented strictly by Neon Blue (#1F51FF), Sapphire Blue (#0F52BA), and crisp white callouts.
-_OCEAN_BGR: Final[tuple[int, int, int]] = (18, 10, 5)
-_RIVER_BGR: Final[tuple[int, int, int]] = (24, 14, 8)
-_LAND_MAIN_BGR: Final[tuple[int, int, int]] = (86, 78, 72)
-_LAND_CAPE_BGR: Final[tuple[int, int, int]] = (104, 96, 88)
-_COAST_SILVER_BGR: Final[tuple[int, int, int]] = (165, 158, 150)
-_SAPPHIRE_BGR: Final[tuple[int, int, int]] = (186, 82, 15)
-_NEON_BGR: Final[tuple[int, int, int]] = (255, 81, 31)
-_ROAD_BGR: Final[tuple[int, int, int]] = (146, 140, 134)
-_GRID_BGR: Final[tuple[int, int, int]] = (42, 30, 22)
-_TEXT_DIM_BGR: Final[tuple[int, int, int]] = (158, 146, 136)
-_TEXT_BRIGHT_BGR: Final[tuple[int, int, int]] = (248, 248, 248)
+_OCEAN_BGR: Final[tuple[int, int, int]] = (18, 9, 4)
+_LAND_MAIN_BGR: Final[tuple[int, int, int]] = (84, 78, 72)
+_LAND_CAPE_BGR: Final[tuple[int, int, int]] = (102, 95, 88)
+_COAST_SILVER_BGR: Final[tuple[int, int, int]] = (156, 150, 142)
+_ROAD_BGR: Final[tuple[int, int, int]] = (138, 132, 126)
+_ICE_BGR: Final[tuple[int, int, int]] = (176, 170, 162)
 
-# Georeferenced Cape Canaveral SFS & Florida Space Coast polygons in (lat_deg, lon_deg)
+# Offline vector fallback polygons for Cape Canaveral & Florida Space Coast (lat, lon)
 _CAPE_PENINSULA_POLY: Final[tuple[tuple[float, float], ...]] = (
     (28.695, -80.665),
     (28.645, -80.625),
@@ -51,13 +52,13 @@ _CAPE_PENINSULA_POLY: Final[tuple[tuple[float, float], ...]] = (
     (28.525, -80.556),
     (28.500, -80.545),
     (28.489, -80.5405),
-    (28.4858, -80.5401),  # Atlantic beach ~415 m East of LZ-1
+    (28.4857, -80.5390),
     (28.478, -80.534),
-    (28.466, -80.526),    # Cape Canaveral easternmost tip
+    (28.466, -80.526),
     (28.452, -80.532),
     (28.430, -80.555),
     (28.414, -80.585),
-    (28.411, -80.605),    # Port Canaveral channel north edge
+    (28.411, -80.605),
     (28.418, -80.616),
     (28.445, -80.606),
     (28.474, -80.595),
@@ -109,7 +110,6 @@ _MAINLAND_FLORIDA_POLY: Final[tuple[tuple[float, float], ...]] = (
     (28.240, -80.950),
 )
 
-# Cape Canaveral roads & pads (lat, lon)
 _ICBM_ROAD_LINE: Final[tuple[tuple[float, float], ...]] = (
     (28.580, -80.588),
     (28.540, -80.572),
@@ -120,47 +120,52 @@ _ICBM_ROAD_LINE: Final[tuple[tuple[float, float], ...]] = (
     (28.416, -80.592),
 )
 
-_LZ1_ACCESS_ROAD_LINE: Final[tuple[tuple[float, float], ...]] = (
-    (28.4858, -80.5500),
-    (28.4858, -80.5468),
-    (28.4858, -80.5444),
-)
-
-_LZ2_ACCESS_ROAD_LINE: Final[tuple[tuple[float, float], ...]] = (
-    (28.4879, -80.5505),
-    (28.4879, -80.5466),
-)
-
-_SKID_STRIP_LINE: Final[tuple[tuple[float, float], ...]] = (
-    (28.4610, -80.5785),
-    (28.4745, -80.5560),
-)
-
-_SLF_RUNWAY_LINE: Final[tuple[tuple[float, float], ...]] = (
-    (28.5970, -80.6860),
-    (28.6330, -80.7030),
-)
-
-_SPACE_COAST_SITES: Final[tuple[tuple[str, float, float, bool], ...]] = (
-    ("LZ-2", 28.4878, -80.5449, True),
-    ("LC-14", 28.4910, -80.5469, True),
-    ("LC-40", 28.5620, -80.5772, False),
-    ("KSC VAB", 28.5861, -80.6514, False),
-    ("LC-39A", 28.6084, -80.6043, False),
-    ("LC-39B", 28.6272, -80.6208, False),
-    ("SLF RUNWAY", 28.6150, -80.6945, False),
-    ("PORT CANAVERAL", 28.4105, -80.6020, False),
+# Simplified world continent silhouettes (lat, lon) for offline 3D globe fallback
+_WORLD_CONTINENTS_OFFLINE: Final[tuple[tuple[tuple[float, float], ...], ...]] = (
+    # North America (with Florida peninsula)
+    (
+        (70, -165), (71, -130), (62, -95), (55, -60), (44, -66), (35, -75),
+        (30, -81), (25, -80.3), (28, -82.8), (30, -89), (26, -97), (19, -96),
+        (15, -85), (9, -79), (16, -99), (24, -110), (34, -120), (49, -125), (60, -145),
+    ),
+    # South America
+    (
+        (11, -75), (8, -61), (0, -50), (-7, -35), (-23, -43), (-38, -58),
+        (-54, -68), (-46, -75), (-18, -71), (-5, -81), (5, -77),
+    ),
+    # Eurasia
+    (
+        (36, -9), (44, -9), (48, -4), (58, -5), (62, 5), (71, 28), (73, 80),
+        (70, 140), (65, 175), (52, 158), (38, 140), (31, 122), (22, 114),
+        (9, 105), (1, 104), (16, 96), (22, 88), (8, 77), (24, 67), (26, 56),
+        (13, 45), (30, 33), (32, 35), (37, 26), (41, 15), (37, 10),
+    ),
+    # Africa
+    (
+        (36, -6), (37, 10), (32, 32), (12, 51), (-2, 41), (-15, 40), (-26, 33),
+        (-35, 20), (-18, 12), (4, 9), (5, -8), (15, -17), (28, -13),
+    ),
+    # Australia
+    (
+        (-12, 131), (-12, 142), (-25, 153), (-38, 146), (-35, 136), (-34, 115), (-21, 114),
+    ),
+    # Greenland
+    ((60, -44), (70, -22), (82, -30), (78, -72), (66, -53)),
 )
 
 
 @dataclass(frozen=True)
 class CapeMapArtifacts:
-    """Paths and provenance metadata for the generated local and regional Cape Canaveral maps."""
+    """Paths and provenance metadata for the 4-tier Cape Canaveral & spherical Earth maps."""
 
     local_path: Path
+    mid_path: Path
     regional_path: Path
+    globe_path: Path
     local_source: str
+    mid_source: str
     regional_source: str
+    globe_source: str
 
 
 def latlon_to_tile_xy(lat_deg: float, lon_deg: float, zoom: int) -> tuple[float, float]:
@@ -172,7 +177,7 @@ def latlon_to_tile_xy(lat_deg: float, lon_deg: float, zoom: int) -> tuple[float,
     return (x_tile, y_tile)
 
 
-def meters_per_pixel_mercator(lat_deg: float, zoom: int, tile_px: int = 512) -> float:
+def meters_per_pixel_mercator(lat_deg: float, zoom: int, tile_px: int = 256) -> float:
     """Return ground meters per pixel at `(lat_deg, zoom)` for a Web Mercator tile."""
     cos_lat = math.cos(math.radians(lat_deg))
     return (_EARTH_EQUATORIAL_CIRCUMFERENCE_M * cos_lat) / (float(2**zoom) * float(tile_px))
@@ -226,36 +231,26 @@ def _poly_latlon_to_cv2(
     return np.array(pts, dtype=np.int32)
 
 
-def _apply_spacex_dark_blue_grade(bgr_image: np.ndarray) -> np.ndarray:
-    """Grade real satellite imagery into NASA/SpaceX monochrome silver-graphite + abyssal ocean.
-
-    Darkens ocean and river water pixels to near-black abyssal navy (`#050a14`), while
-    preserving crisp high-contrast silver/charcoal satellite terrain details across
-    Kennedy Space Center, Merritt Island, and Cape Canaveral.
-    """
+def _apply_nasa_monochrome_satellite_grade(bgr_image: np.ndarray) -> np.ndarray:
+    """Grade satellite RGB imagery into NASA/SpaceX monochrome charcoal-silver + abyssal ocean."""
     b = bgr_image[:, :, 0].astype(np.float32) / 255.0
     g = bgr_image[:, :, 1].astype(np.float32) / 255.0
     r = bgr_image[:, :, 2].astype(np.float32) / 255.0
 
-    # Perceptual luminance + local adaptive contrast (CLAHE) for sharp terrain texture
     luma_u8 = np.clip((0.114 * b + 0.587 * g + 0.299 * r) * 255.0, 0, 255).astype(np.uint8)
-    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(16, 16))
+    clahe = cv2.createCLAHE(clipLimit=2.1, tileGridSize=(16, 16))
     enhanced_luma = clahe.apply(luma_u8).astype(np.float32) / 255.0
 
-    # Smooth water likelihood mask: ocean/river pixels are dark and cool (blue >= red, low r)
-    # Bright concrete/beaches/clouds have high red+green so they remain land/bright silver.
     blue_excess = np.clip((b - r + 0.04) / 0.14, 0.0, 1.0)
     darkness = np.clip((0.40 - np.maximum(r, g)) / 0.22, 0.0, 1.0)
     water_raw = blue_excess * darkness
     water_mask = cv2.GaussianBlur(water_raw, (9, 9), 2.5)
 
-    # Land palette: dark NASA Mission Control charcoal-graphite -> crisp silver highlights
-    land_val = np.clip(0.08 + 0.56 * (enhanced_luma**1.05), 0.0, 0.84)
-    land_r = land_val * 222.0
-    land_g = land_val * 230.0
+    land_val = np.clip(0.08 + 0.58 * (enhanced_luma**1.02), 0.0, 0.86)
+    land_r = land_val * 224.0
+    land_g = land_val * 232.0
     land_b = land_val * 244.0
 
-    # Ocean palette: ultra-deep abyssal navy-black with subtle coastal bathymetry
     water_val = np.clip(enhanced_luma * 0.28, 0.0, 1.0)
     water_r = 3.0 + 8.0 * water_val
     water_g = 7.0 + 14.0 * water_val
@@ -268,19 +263,18 @@ def _apply_spacex_dark_blue_grade(bgr_image: np.ndarray) -> np.ndarray:
     return np.stack([out_b, out_g, out_r], axis=-1).astype(np.uint8)
 
 
-def _fetch_carto_basemap(
+def _fetch_satellite_patch(
     map_config: EarthMapConfig,
     extent_m: float,
     zoom: int,
 ) -> np.ndarray | None:
-    """Download & stitch CARTO Dark Matter tiles centered on `(origin_lat, origin_lon)`."""
+    """Download & stitch Esri World Imagery tiles centered on `(origin_lat, origin_lon)`."""
     if not map_config.enable_remote_tiles:
         return None
 
     cx_tile, cy_tile = latlon_to_tile_xy(
         map_config.origin_lat_deg, map_config.origin_lon_deg, zoom
     )
-    # Auto-detect tile size (256 px standard Web Mercator / Esri; 512 px for @2x retina tiles)
     tile_px = 512 if "@2x" in map_config.tile_url_template else 256
     mpp = meters_per_pixel_mercator(map_config.origin_lat_deg, zoom, tile_px=tile_px)
     half_crop_px = (extent_m * 0.5) / mpp
@@ -334,7 +328,6 @@ def _fetch_carto_basemap(
     if downloaded < max(1, (cols * rows) // 2):
         return None
 
-    # Exact sub-tile crop centered on (origin_lat_deg, origin_lon_deg)
     rel_cx = center_px_x - min_tx * tile_px
     rel_cy = center_px_y - min_ty * tile_px
     x0 = max(0, round(rel_cx - half_crop_px))
@@ -348,27 +341,21 @@ def _fetch_carto_basemap(
     resized = cv2.resize(
         cropped,
         (map_config.texture_size_px, map_config.texture_size_px),
-        interpolation=cv2.INTER_CUBIC,
+        interpolation=cv2.INTER_LANCZOS4,
     )
-    return _apply_spacex_dark_blue_grade(resized)
+    return _apply_nasa_monochrome_satellite_grade(resized)
 
 
 def _render_vector_cape_base(
     map_config: EarthMapConfig,
     extent_m: float,
 ) -> np.ndarray:
-    """Render an offline georeferenced dark-theme Cape Canaveral basemap from WGS84 polygons."""
+    """Render an offline line-free monochrome Cape Canaveral terrain basemap."""
     size_px = map_config.texture_size_px
     olat = map_config.origin_lat_deg
     olon = map_config.origin_lon_deg
     canvas = np.full((size_px, size_px, 3), _OCEAN_BGR, dtype=np.uint8)
 
-    # Subtle bathymetric gradient toward eastern Atlantic
-    grad = np.linspace(1.0, 0.65, size_px, dtype=np.float32)[None, :, None]
-    graded: np.ndarray = np.clip(canvas.astype(np.float32) * grad, 0, 255).astype(np.uint8)
-    canvas = graded
-
-    # Fill mainland Florida, Merritt Island, barrier island, and Cape Canaveral peninsula
     for poly, fill_bgr in (
         (_MAINLAND_FLORIDA_POLY, _LAND_MAIN_BGR),
         (_MERRITT_ISLAND_POLY, _LAND_MAIN_BGR),
@@ -379,214 +366,107 @@ def _render_vector_cape_base(
         cv2.fillPoly(canvas, [pts], fill_bgr)
         cv2.polylines(canvas, [pts], isClosed=True, color=_COAST_SILVER_BGR, thickness=2)
 
-    # Service roads, Cape Skid Strip & Shuttle Landing Facility runway
-    for road, width in (
-        (_ICBM_ROAD_LINE, 3),
-        (_LZ1_ACCESS_ROAD_LINE, 4),
-        (_LZ2_ACCESS_ROAD_LINE, 3),
-        (_SKID_STRIP_LINE, 6),
-        (_SLF_RUNWAY_LINE, 5),
-    ):
-        pts = _poly_latlon_to_cv2(road, olat, olon, extent_m, size_px)
-        cv2.polylines(canvas, [pts], isClosed=False, color=_ROAD_BGR, thickness=width)
-
+    pts_road = _poly_latlon_to_cv2(_ICBM_ROAD_LINE, olat, olon, extent_m, size_px)
+    cv2.polylines(canvas, [pts_road], isClosed=False, color=_ROAD_BGR, thickness=2)
     return canvas
 
 
-def _draw_spacex_tactical_overlay(
-    canvas: np.ndarray,
-    map_config: EarthMapConfig,
-    extent_m: float,
-    is_local: bool,
-    draw_vector_coast: bool = False,
-) -> np.ndarray:
-    """Composite crisp SpaceX telemetry grid, coastal accent, exclusion rings, and pad callouts."""
-    size_px = map_config.texture_size_px
-    olat = map_config.origin_lat_deg
-    olon = map_config.origin_lon_deg
-    center = size_px // 2
-    ppm = size_px / extent_m
+def _fetch_equirectangular_globe(map_config: EarthMapConfig) -> np.ndarray | None:
+    """Fetch full-planet Web Mercator tiles at `globe_zoom` and reproject to equirectangular."""
+    if not map_config.enable_remote_tiles:
+        return None
 
-    overlay = canvas.copy()
+    zoom = map_config.globe_zoom
+    n_tiles = 2**zoom
+    tile_px = 512 if "@2x" in map_config.tile_url_template else 256
+    merc_size = n_tiles * tile_px
+    stitched = np.full((merc_size, merc_size, 3), _OCEAN_BGR, dtype=np.uint8)
+    downloaded = 0
 
-    # Subtle ENU metric grid (kept very faint so monochrome satellite terrain leads)
-    grid_step_m = 400.0 if is_local else 8000.0
-    half_m = extent_m * 0.5
-    steps = int(half_m // grid_step_m)
-    for idx in range(-steps, steps + 1):
-        offset_m = idx * grid_step_m
-        px_x, _ = _enu_to_pixel(offset_m, 0.0, extent_m, size_px)
-        _, px_y = _enu_to_pixel(0.0, offset_m, extent_m, size_px)
-        is_axis = idx == 0
-        color = _SAPPHIRE_BGR if is_axis else _GRID_BGR
-        thick = 1
-        cv2.line(overlay, (px_x, 0), (px_x, size_px), color, thick, cv2.LINE_AA)
-        cv2.line(overlay, (0, px_y), (size_px, px_y), color, thick, cv2.LINE_AA)
+    try:
+        with httpx.Client(
+            timeout=_HTTP_TIMEOUT_S,
+            headers={"User-Agent": _USER_AGENT},
+            follow_redirects=True,
+        ) as client:
+            for ty in range(n_tiles):
+                for tx in range(n_tiles):
+                    url = map_config.tile_url_template.format(z=zoom, x=tx, y=ty)
+                    resp = client.get(url)
+                    if resp.status_code != 200 or len(resp.content) < 200:
+                        continue
+                    arr = np.frombuffer(resp.content, dtype=np.uint8)
+                    tile_img = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+                    if tile_img is None:
+                        continue
+                    if tile_img.shape[0] != tile_px or tile_img.shape[1] != tile_px:
+                        tile_img = cv2.resize(
+                            tile_img, (tile_px, tile_px), interpolation=cv2.INTER_AREA
+                        )
+                    oy = ty * tile_px
+                    ox = tx * tile_px
+                    stitched[oy : oy + tile_px, ox : ox + tile_px] = tile_img
+                    downloaded += 1
+    except httpx.HTTPError:
+        return None
 
-    # Reinforce vector coastline only when using offline procedural polygons
-    if draw_vector_coast:
-        cape_pts = _poly_latlon_to_cv2(_CAPE_PENINSULA_POLY, olat, olon, extent_m, size_px)
-        cv2.polylines(
-            overlay,
-            [cape_pts],
-            isClosed=True,
-            color=_COAST_SILVER_BGR,
-            thickness=2,
-            lineType=cv2.LINE_AA,
-        )
+    if downloaded < (n_tiles * n_tiles) // 2:
+        return None
 
-    # Concentric NASA/SpaceX LZ-1 range rings (clean Sapphire & Neon Blue)
-    ring_radii_m = (80.0, 250.0, 500.0, 900.0) if is_local else (2500.0, 7500.0, 15000.0, 22000.0)
-    for r_idx, radius_m in enumerate(ring_radii_m):
-        r_px = round(radius_m * ppm)
-        ring_color = _NEON_BGR if r_idx == 0 else _SAPPHIRE_BGR
-        cv2.circle(overlay, (center, center), r_px, ring_color, thickness=2, lineType=cv2.LINE_AA)
-        label = f"{int(radius_m)}M" if radius_m < 1000.0 else f"{radius_m / 1000.0:.1f}KM"
-        cv2.putText(
-            overlay,
-            label,
-            (center + r_px + 8, center - 8),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.55,
-            _TEXT_DIM_BGR,
-            1,
-            cv2.LINE_AA,
-        )
+    graded_merc = _apply_nasa_monochrome_satellite_grade(stitched)
 
-    # NASA/SpaceX Atlantic Reentry Ground-Track Arcs (Neon Blue + Crisp White thin orbital arcs)
-    if not is_local:
-        arc_blue_pts = []
-        arc_white_pts = []
-        for step in range(41):
-            t = step / 40.0
-            # Reentry approach coming from NE Atlantic curving cleanly into LZ-1 (0, 0)
-            e_m = (1.0 - t) * 23500.0
-            n_m = (1.0 - t) * 14500.0 + math.sin(t * math.pi) * 4200.0
-            arc_blue_pts.append(_enu_to_pixel(e_m, n_m, extent_m, size_px))
+    # Reproject Web Mercator square [±85.0511°] to exact WGS84 Equirectangular (W x W/2)
+    eq_w = map_config.texture_size_px
+    eq_h = max(256, eq_w // 2)
 
-            e_w = (1.0 - t) * 23500.0
-            n_w = (1.0 - t) * 8500.0 + math.sin(t * math.pi) * 2400.0
-            arc_white_pts.append(_enu_to_pixel(e_w, n_w, extent_m, size_px))
+    xs = (np.arange(eq_w, dtype=np.float32) + 0.5) / eq_w * (merc_size - 1)
+    lats_rad = (0.5 - (np.arange(eq_h, dtype=np.float32) + 0.5) / eq_h) * math.pi
+    max_merc_rad = math.radians(85.05112878)
+    clamped_lats = np.clip(lats_rad, -max_merc_rad, max_merc_rad)
+    ys = (1.0 - np.arcsinh(np.tan(clamped_lats)) / math.pi) * 0.5 * (merc_size - 1)
 
-        cv2.polylines(
-            overlay,
-            [np.array(arc_blue_pts, dtype=np.int32)],
-            isClosed=False,
-            color=_NEON_BGR,
-            thickness=4,
-            lineType=cv2.LINE_AA,
-        )
-        cv2.polylines(
-            overlay,
-            [np.array(arc_white_pts, dtype=np.int32)],
-            isClosed=False,
-            color=(225, 225, 225),
-            thickness=2,
-            lineType=cv2.LINE_AA,
-        )
-
-    # Blend tactical arcs/rings lightly over crisp monochrome satellite terrain
-    out = cv2.addWeighted(overlay, 0.58, canvas, 0.42, 0.0)
-
-    # NASA/SpaceX white double-ring waypoint markers (◉) for Kennedy Space Center landmarks
-    for label, lat, lon, local_only in _SPACE_COAST_SITES:
-        if is_local and not local_only:
-            continue
-        if not is_local and local_only:
-            continue
-        em, nm = latlon_to_local_enu_m(lat, lon, olat, olon)
-        if abs(em) > half_m * 0.92 or abs(nm) > half_m * 0.92:
-            continue
-        px, py = _enu_to_pixel(em, nm, extent_m, size_px)
-        if label == "LZ-2" and is_local:
-            r_lz2 = max(14, round(30.0 * ppm))
-            cv2.circle(out, (px, py), r_lz2, _NEON_BGR, thickness=2, lineType=cv2.LINE_AA)
-        else:
-            cv2.circle(out, (px, py), 9, (12, 12, 12), thickness=-1)
-            cv2.circle(out, (px, py), 8, _TEXT_BRIGHT_BGR, thickness=2, lineType=cv2.LINE_AA)
-            cv2.circle(out, (px, py), 3, _TEXT_BRIGHT_BGR, thickness=-1, lineType=cv2.LINE_AA)
-        cv2.putText(
-            out,
-            label,
-            (px + 15, py + 5),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.62,
-            (10, 10, 10),
-            4,
-            cv2.LINE_AA,
-        )
-        cv2.putText(
-            out,
-            label,
-            (px + 15, py + 5),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.62,
-            _TEXT_BRIGHT_BGR,
-            1,
-            cv2.LINE_AA,
-        )
-
-    if not is_local:
-        # Highlight LC-13 / LZ-1 primary landing hub at center of regional map
-        cv2.circle(out, (center, center), 11, (10, 10, 10), thickness=-1)
-        cv2.circle(out, (center, center), 10, _TEXT_BRIGHT_BGR, thickness=2, lineType=cv2.LINE_AA)
-        cv2.circle(out, (center, center), 4, _NEON_BGR, thickness=-1, lineType=cv2.LINE_AA)
-        cv2.putText(
-            out,
-            "LC-13 / LZ-1",
-            (center + 16, center + 6),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.68,
-            (8, 8, 8),
-            4,
-            cv2.LINE_AA,
-        )
-        cv2.putText(
-            out,
-            "LC-13 / LZ-1",
-            (center + 16, center + 6),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.68,
-            _TEXT_BRIGHT_BGR,
-            2,
-            cv2.LINE_AA,
-        )
-
-    # Ocean / site watermarks
-    water_e = 750.0 if is_local else 13500.0
-    water_n = 260.0 if is_local else 4000.0
-    wx, wy = _enu_to_pixel(water_e, water_n, extent_m, size_px)
-    cv2.putText(
-        out,
-        "ATLANTIC OCEAN",
-        (max(20, wx - 120), max(40, wy)),
-        cv2.FONT_HERSHEY_SIMPLEX,
-        0.95 if is_local else 1.2,
-        _TEXT_DIM_BGR,
-        2,
-        cv2.LINE_AA,
+    map_x, map_y = np.meshgrid(xs, ys.astype(np.float32))
+    equirect: np.ndarray = cv2.remap(
+        graded_merc,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_LINEAR,
+        borderMode=cv2.BORDER_WRAP,
     )
 
-    if not is_local:
-        bx, by = _enu_to_pixel(-6800.0, 2200.0, extent_m, size_px)
-        cv2.putText(
-            out,
-            "BANANA RIVER",
-            (max(20, bx - 100), max(40, by)),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            0.85,
-            _TEXT_DIM_BGR,
-            2,
-            cv2.LINE_AA,
+    # Clean polar caps beyond ±85.05°
+    north_cap_rows = round(((90.0 - 85.05) / 180.0) * eq_h)
+    if north_cap_rows > 0:
+        equirect[:north_cap_rows, :] = _OCEAN_BGR
+        equirect[-north_cap_rows:, :] = _ICE_BGR
+
+    return equirect
+
+
+def _render_offline_equirectangular_globe(map_config: EarthMapConfig) -> np.ndarray:
+    """Render an offline WGS84 equirectangular monochrome world map for 3D Earth sphere."""
+    eq_w = map_config.texture_size_px
+    eq_h = max(256, eq_w // 2)
+    canvas = np.full((eq_h, eq_w, 3), _OCEAN_BGR, dtype=np.uint8)
+
+    for poly in _WORLD_CONTINENTS_OFFLINE:
+        pts = np.array(
+            [
+                (
+                    round(((lon + 180.0) / 360.0) * eq_w),
+                    round(((90.0 - lat) / 180.0) * eq_h),
+                )
+                for lat, lon in poly
+            ],
+            dtype=np.int32,
         )
+        cv2.fillPoly(canvas, [pts], _LAND_MAIN_BGR)
+        cv2.polylines(canvas, [pts], isClosed=True, color=_COAST_SILVER_BGR, thickness=2)
 
-    # Dark concrete apron pad collar directly beneath the 30 m LZ-1 deck
-    if is_local:
-        apron_r = max(16, round(32.0 * ppm))
-        cv2.circle(out, (center, center), apron_r, (28, 22, 16), thickness=-1)
-        cv2.circle(out, (center, center), apron_r, _NEON_BGR, thickness=2, lineType=cv2.LINE_AA)
-
-    return out
+    # Antarctica south polar ice shelf
+    ant_y = round(((90.0 - (-72.0)) / 180.0) * eq_h)
+    canvas[ant_y:, :] = _ICE_BGR
+    return canvas
 
 
 def generate_cape_canaveral_layer(
@@ -594,28 +474,38 @@ def generate_cape_canaveral_layer(
     output_path: Path,
     layer: str,
 ) -> tuple[Path, str]:
-    """Generate a georeferenced SpaceX dark-theme Cape Canaveral PNG (`local` or `regional`)."""
-    is_local = layer == "local"
-    extent_m = map_config.local_extent_m if is_local else map_config.regional_extent_m
-    zoom = map_config.local_zoom if is_local else map_config.regional_zoom
+    """Generate one line-free monochrome satellite layer (`local`, `mid`, `regional`, `globe`)."""
+    output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    basemap = _fetch_carto_basemap(map_config, extent_m=extent_m, zoom=zoom)
-    if basemap is not None:
-        source = "dark_tiles_hybrid"
+    if layer == "globe":
+        globe_img = _fetch_equirectangular_globe(map_config)
+        if globe_img is not None:
+            source = "satellite_equirect_globe"
+        else:
+            globe_img = _render_offline_equirectangular_globe(map_config)
+            source = "vector_offline_globe"
+        if not cv2.imwrite(str(output_path), globe_img):
+            raise RuntimeError(f"Failed to write Earth globe map to {output_path}")
+        return (output_path, source)
+
+    if layer == "local":
+        extent_m, zoom = map_config.local_extent_m, map_config.local_zoom
+    elif layer == "mid":
+        extent_m, zoom = map_config.mid_extent_m, map_config.mid_zoom
+    elif layer == "regional":
+        extent_m, zoom = map_config.regional_extent_m, map_config.regional_zoom
     else:
-        basemap = _render_vector_cape_base(map_config, extent_m=extent_m)
+        raise ValueError(f"Unsupported Cape Canaveral map layer: {layer}")
+
+    patch_img = _fetch_satellite_patch(map_config, extent_m=extent_m, zoom=zoom)
+    if patch_img is not None:
+        source = "satellite_monochrome"
+    else:
+        patch_img = _render_vector_cape_base(map_config, extent_m=extent_m)
         source = "vector_offline"
 
-    final_img = _draw_spacex_tactical_overlay(
-        basemap,
-        map_config=map_config,
-        extent_m=extent_m,
-        is_local=is_local,
-        draw_vector_coast=(source == "vector_offline"),
-    )
-    output_path.parent.mkdir(parents=True, exist_ok=True)
-    if not cv2.imwrite(str(output_path), final_img):
-        raise RuntimeError(f"Failed to write Cape Canaveral {layer} map to {output_path}")
+    if not cv2.imwrite(str(output_path), patch_img):
+        raise RuntimeError(f"Failed to write Cape Canaveral '{layer}' map to {output_path}")
     return (output_path, source)
 
 
@@ -624,26 +514,43 @@ def ensure_cape_canaveral_maps(
     artifacts_dir: Path,
     force: bool = False,
 ) -> CapeMapArtifacts:
-    """Ensure local (`2.4 km`) and regional (`48 km`) Cape Canaveral dark maps exist on disk."""
+    """Ensure `local`, `mid`, `regional`, and `globe` Earth textures exist on disk."""
     gen_dir = artifacts_dir / "generated"
-    local_path = gen_dir / "cape_canaveral_local.png"
-    regional_path = gen_dir / "cape_canaveral_regional.png"
+    gen_dir.mkdir(parents=True, exist_ok=True)
 
-    if force or not local_path.exists():
-        _, local_src = generate_cape_canaveral_layer(map_config, local_path, layer="local")
-    else:
-        local_src = "cached"
+    paths: dict[str, Path] = {
+        layer: gen_dir / f"cape_canaveral_{layer}.png"
+        for layer in ("local", "mid", "regional", "globe")
+    }
+    sources: dict[str, str] = {}
 
-    if force or not regional_path.exists():
-        _, regional_src = generate_cape_canaveral_layer(
-            map_config, regional_path, layer="regional"
-        )
-    else:
-        regional_src = "cached"
+    for layer, target_path in paths.items():
+        if not force and target_path.exists():
+            sources[layer] = "cached"
+            continue
+
+        # Fast reuse from repo `artifacts/generated/` during ephemeral tmp_path integration tests
+        shared_candidate = _REPO_SHARED_GENERATED_DIR / f"cape_canaveral_{layer}.png"
+        if (
+            not force
+            and map_config.enable_remote_tiles
+            and shared_candidate.exists()
+            and shared_candidate.resolve() != target_path.resolve()
+        ):
+            shutil.copy2(shared_candidate, target_path)
+            sources[layer] = "shared_cache"
+            continue
+
+        _, src = generate_cape_canaveral_layer(map_config, target_path, layer=layer)
+        sources[layer] = src
 
     return CapeMapArtifacts(
-        local_path=local_path,
-        regional_path=regional_path,
-        local_source=local_src,
-        regional_source=regional_src,
+        local_path=paths["local"],
+        mid_path=paths["mid"],
+        regional_path=paths["regional"],
+        globe_path=paths["globe"],
+        local_source=sources["local"],
+        mid_source=sources["mid"],
+        regional_source=sources["regional"],
+        globe_source=sources["globe"],
     )

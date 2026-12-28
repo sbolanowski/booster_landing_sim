@@ -538,10 +538,15 @@ def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
                 _require_field(map_raw, "local_extent_m", "landing_zone.earth_map")
             ),
             local_zoom=int(_require_field(map_raw, "local_zoom", "landing_zone.earth_map")),
+            mid_extent_m=float(
+                _require_field(map_raw, "mid_extent_m", "landing_zone.earth_map")
+            ),
+            mid_zoom=int(_require_field(map_raw, "mid_zoom", "landing_zone.earth_map")),
             regional_extent_m=float(
                 _require_field(map_raw, "regional_extent_m", "landing_zone.earth_map")
             ),
             regional_zoom=int(_require_field(map_raw, "regional_zoom", "landing_zone.earth_map")),
+            globe_zoom=int(_require_field(map_raw, "globe_zoom", "landing_zone.earth_map")),
             texture_size_px=int(
                 _require_field(map_raw, "texture_size_px", "landing_zone.earth_map")
             ),
