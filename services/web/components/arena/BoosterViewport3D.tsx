@@ -5,17 +5,24 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import { DigitalTwinCamPip } from "@/components/cameras/DigitalTwinCamPip";
-import { enuQuaternionToThree, enuToLatLon, enuToThreeCoords } from "@/lib/avionics";
+import {
+  enuQuaternionToThree,
+  enuToLatLon,
+  enuToThreeCoords,
+  predictBallisticArcEnu,
+} from "@/lib/avionics";
 import {
   DEFAULT_API_BASE_URL,
   DEG_TO_RAD,
+  EARTH_RADIUS_M,
+  PREDICTED_ARC_MAX_POINTS,
   THEME_COLORS,
   TRAIL_MAX_POINTS,
   VIEWPORT_DEFAULTS,
 } from "@/lib/constants";
 import type { CameraBundle, PublicConfig, TelemetryFrame } from "@/lib/contracts";
 
-export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast";
+export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
 
 interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
@@ -33,6 +40,137 @@ function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
   return new THREE.Vector3(tx, ty, tz);
 }
 
+/** Compute spherical Earth surface Y coordinate at horizontal `(x, z)` around LZ-1 tangent `(0,0,0)`. */
+function earthSurfaceYAt(xM: number, zM: number, offsetM = 0): number {
+  const rHorizSq = xM * xM + zM * zM;
+  const rSq = EARTH_RADIUS_M * EARTH_RADIUS_M;
+  if (rHorizSq >= rSq * 0.95) {
+    return -EARTH_RADIUS_M + offsetM;
+  }
+  return Math.sqrt(rSq - rHorizSq) - EARTH_RADIUS_M + offsetM;
+}
+
+/**
+ * Build a subdivided terrain patch whose vertices conform to Earth's exact spherical curvature
+ * around `(0, -EARTH_RADIUS_M, 0)` so LOD patches hug the 3D Earth globe without gaps.
+ */
+function createCurvedEarthPatchGeometry(
+  extentM: number,
+  segments: number,
+  elevationOffsetM: number
+): THREE.PlaneGeometry {
+  const geom = new THREE.PlaneGeometry(extentM, extentM, segments, segments);
+  geom.rotateX(-Math.PI / 2);
+  const pos = geom.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < pos.count; i++) {
+    const vx = pos.getX(i);
+    const vz = pos.getZ(i);
+    pos.setY(i, earthSurfaceYAt(vx, vz, elevationOffsetM));
+  }
+  pos.needsUpdate = true;
+  geom.computeVertexNormals();
+  return geom;
+}
+
+/**
+ * Create a smooth cosine radial alpha-feather mask (`1.0` inside `r <= 0.64`, `0.0` at `r >= 0.98`)
+ * eliminating all square borders between `local -> mid -> regional -> 3D Earth Sphere`.
+ */
+function createRadialFeatherAlphaTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+  if (ctx) {
+    const img = ctx.createImageData(size, size);
+    const half = size / 2;
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const dx = (x + 0.5 - half) / half;
+        const dy = (y + 0.5 - half) / half;
+        const r = Math.hypot(dx, dy);
+        let alpha = 1.0;
+        if (r >= 0.98) {
+          alpha = 0.0;
+        } else if (r > 0.64) {
+          const t = (r - 0.64) / (0.98 - 0.64);
+          alpha = 0.5 * (1 + Math.cos(Math.PI * t));
+        }
+        const v = Math.round(alpha * 255);
+        const idx = (y * size + x) * 4;
+        img.data[idx] = v;
+        img.data[idx + 1] = v;
+        img.data[idx + 2] = v;
+        img.data[idx + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  return tex;
+}
+
+/**
+ * Compute the exact orthonormal rotation matrix orienting a Three.js equirectangular
+ * `SphereGeometry` so `(latDeg, lonDeg)` sits at `(0, +R, 0)` (tangent to `(0,0,0)` LZ-1)
+ * with local East aligned to `+X` and local North aligned to `-Z`.
+ */
+function buildEarthGlobeOrientation(latDeg: number, lonDeg: number): THREE.Quaternion {
+  const phi = latDeg * DEG_TO_RAD;
+  const lam = lonDeg * DEG_TO_RAD;
+  const cosPhi = Math.cos(phi);
+  const sinPhi = Math.sin(phi);
+  const cosLam = Math.cos(lam);
+  const sinLam = Math.sin(lam);
+
+  // Unit basis vectors on unrotated Three.js SphereGeometry at (lat, lon)
+  const ex = -sinLam;
+  const ey = 0;
+  const ez = -cosLam;
+
+  const ux = cosPhi * cosLam;
+  const uy = sinPhi;
+  const uz = -cosPhi * sinLam;
+
+  const sx = sinPhi * cosLam; // South = -North -> maps to +Z_Three
+  const sy = -cosPhi;
+  const sz = -sinPhi * sinLam;
+
+  const rotMat = new THREE.Matrix4().set(
+    ex, ey, ez, 0,
+    ux, uy, uz, 0,
+    sx, sy, sz, 0,
+    0, 0, 0, 1
+  );
+  return new THREE.Quaternion().setFromRotationMatrix(rotMat);
+}
+
+/** Build a curvature-conforming 3D vector range ring around LZ-1 `(0, 0, 0)`. */
+function createCurvedRangeRing(
+  radiusM: number,
+  colorHex: string,
+  opacity: number,
+  segments = 128
+): THREE.LineLoop {
+  const pts: THREE.Vector3[] = [];
+  const yRing = earthSurfaceYAt(radiusM, 0, 0.45);
+  for (let i = 0; i < segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    pts.push(new THREE.Vector3(Math.cos(a) * radiusM, yRing, Math.sin(a) * radiusM));
+  }
+  const geom = new THREE.BufferGeometry().setFromPoints(pts);
+  const mat = new THREE.LineBasicMaterial({
+    color: colorHex,
+    transparent: true,
+    opacity,
+    depthWrite: false,
+  });
+  return new THREE.LineLoop(geom, mat);
+}
+
 /** Render a high-contrast circular SpaceX-style LZ-1 concrete landing pad canvas texture. */
 function createLz1CanvasTexture(
   padCfg: PublicConfig["landing_pad"] | undefined
@@ -48,7 +186,6 @@ function createLz1CanvasTexture(
     const cy = size / 2;
     const half = size / 2;
 
-    // Circular weathered aerospace concrete deck
     ctx.fillStyle = "#161d29";
     ctx.fillRect(0, 0, size, size);
     ctx.beginPath();
@@ -56,7 +193,6 @@ function createLz1CanvasTexture(
     ctx.fillStyle = "#dce3ec";
     ctx.fill();
 
-    // Outer Sapphire Blue ring & inner Neon Blue ring
     const outerRatio = padCfg?.outer_ring_radius_ratio ?? 0.9;
     const innerRatio = padCfg?.inner_ring_radius_ratio ?? 0.38;
     ctx.strokeStyle = THEME_COLORS.sapphireBlue;
@@ -71,7 +207,6 @@ function createLz1CanvasTexture(
     ctx.arc(cx, cy, half * innerRatio, 0, Math.PI * 2);
     ctx.stroke();
 
-    // SpaceX-style central 'X' landing bullseye
     const xSpan = half * (padCfg?.x_emblem_half_ratio ?? 0.085) * 0.45;
     ctx.lineWidth = Math.max(5, size * 0.011);
     ctx.strokeStyle = THEME_COLORS.sapphireBlue;
@@ -86,7 +221,6 @@ function createLz1CanvasTexture(
     ctx.lineTo(cx + xSpan, cy - xSpan);
     ctx.stroke();
 
-    // Stamp 4 Macro (IDs 0-3) and 4 Micro (IDs 4-7) nested fiducial squares
     const signs: ReadonlyArray<readonly [number, number]> = [
       [-1, -1],
       [1, -1],
@@ -131,7 +265,7 @@ function createLz1CanvasTexture(
     );
     stampRing(
       padCfg?.micro_marker_ids ?? [4, 5, 6, 7],
-      padCfg?.micro_marker_offset_ratio ?? 0.048,
+      padCfg?.macro_marker_offset_ratio ?? 0.048,
       padCfg?.micro_marker_size_ratio ?? 0.032,
       "#facc15"
     );
@@ -143,9 +277,10 @@ function createLz1CanvasTexture(
 }
 
 /**
- * Interactive Three.js 3D Digital Twin of the Falcon 9 Block 5 First-Stage Booster
- * (gimbaled Merlin TVC + Mach-diamond flame plume, reentry plasma bow-shock sheath,
- * 4 articulated titanium Grid Fins, 4 deploying shock-absorbing Landing Legs) over LZ-1.
+ * Planet-scale Three.js 3D Digital Twin of the Falcon 9 Block 5 First-Stage Booster
+ * over georeferenced Kennedy Space Center / Cape Canaveral (`LZ-1`) and the full 3D
+ * Spherical Earth (`R = 6,371 km`), featuring logarithmic depth precision, alpha-feathered
+ * multi-LOD satellite terrain, crisp vector range rings, and live flown + predicted orbit curves.
  */
 export function BoosterViewport3D({
   telemetry,
@@ -162,16 +297,61 @@ export function BoosterViewport3D({
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const trailRef = useRef<TelemetryFrame[]>([]);
 
+  // Persistent episode trajectory accumulator (retains full flight path from liftoff)
+  const persistentTrailRef = useRef<{
+    runId: string;
+    lastSimTime: number;
+    points: Array<[number, number, number]>;
+  }>({ runId: "", lastSimTime: -1, points: [] });
+
   useEffect(() => {
     cameraModeRef.current = cameraMode;
   }, [cameraMode]);
 
   useEffect(() => {
     telemetryRef.current = telemetry;
+    if (!telemetry) return;
+
+    const acc = persistentTrailRef.current;
+    if (
+      telemetry.run_id !== acc.runId ||
+      telemetry.sim_time_s < acc.lastSimTime - 0.5 ||
+      (telemetry.sim_time_s < 0.15 && acc.points.length > 5)
+    ) {
+      acc.runId = telemetry.run_id;
+      acc.lastSimTime = telemetry.sim_time_s;
+      acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]];
+      return;
+    }
+
+    acc.lastSimTime = telemetry.sim_time_s;
+    const pts = acc.points;
+    const last = pts[pts.length - 1];
+    const dist = last
+      ? Math.hypot(
+          telemetry.pose.x - last[0],
+          telemetry.pose.y - last[1],
+          telemetry.pose.z - last[2]
+        )
+      : Infinity;
+    if (dist >= 1.2 && pts.length < TRAIL_MAX_POINTS) {
+      pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]);
+    }
   }, [telemetry]);
 
   useEffect(() => {
     trailRef.current = trail;
+    // Seed persistent trail when switching into Replay tab or after remount
+    if (trail.length > 1 && persistentTrailRef.current.points.length <= 1) {
+      const first = trail[0];
+      persistentTrailRef.current = {
+        runId: first.run_id,
+        lastSimTime: trail[trail.length - 1].sim_time_s,
+        points: trail
+          .slice(-TRAIL_MAX_POINTS)
+          .map((f) => [f.pose.x, f.pose.y, f.pose.z] as [number, number, number]),
+      };
+    }
   }, [trail]);
 
   useEffect(() => {
@@ -179,8 +359,7 @@ export function BoosterViewport3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#010510");
-    scene.fog = new THREE.FogExp2("#010510", 0.000038);
+    scene.background = new THREE.Color("#01040a");
 
     const camera = new THREE.PerspectiveCamera(
       VIEWPORT_DEFAULTS.fovDeg,
@@ -190,7 +369,11 @@ export function BoosterViewport3D({
     );
     camera.position.set(...VIEWPORT_DEFAULTS.initialCameraPos);
 
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    // Logarithmic depth buffer eliminates z-fighting across 0.35 m -> 65,000 km planet scale
+    const renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      logarithmicDepthBuffer: true,
+    });
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     renderer.setSize(container.clientWidth, container.clientHeight);
     container.innerHTML = "";
@@ -199,72 +382,145 @@ export function BoosterViewport3D({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.maxDistance = 24000;
+    controls.minDistance = 6;
+    controls.maxDistance = 28_000_000;
+    controls.zoomSpeed = 1.55;
     controls.target.set(0, 18, 0);
 
-    // Aerospace launch-range lighting
-    scene.add(new THREE.HemisphereLight("#93c5fd", "#0a1326", 1.15));
-    const sun = new THREE.DirectionalLight("#f8fafc", 1.4);
-    sun.position.set(140, 260, 110);
+    // Release preset camera lerp when operator manually orbits or scrolls the wheel
+    const onUserControlStart = () => {
+      if (cameraModeRef.current !== "follow" && cameraModeRef.current !== "orbit") {
+        cameraModeRef.current = "orbit";
+        setCameraMode("orbit");
+      }
+    };
+    controls.addEventListener("start", onUserControlStart);
+
+    // Deep-space starfield shell (48,000 km radius)
+    const starCount = 2200;
+    const starPositions = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      // Deterministic golden-angle Fibonacci distribution
+      const u = (i + 0.5) / starCount;
+      const phi = Math.acos(1 - 2 * u);
+      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      const rStar = 48_000_000;
+      starPositions[i * 3] = rStar * Math.sin(phi) * Math.cos(theta);
+      starPositions[i * 3 + 1] = rStar * Math.cos(phi);
+      starPositions[i * 3 + 2] = rStar * Math.sin(phi) * Math.sin(theta);
+    }
+    const starGeom = new THREE.BufferGeometry();
+    starGeom.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
+    const starMat = new THREE.PointsMaterial({
+      color: "#cbd5e1",
+      size: 2.0,
+      sizeAttenuation: false,
+      transparent: true,
+      opacity: 0.72,
+    });
+    scene.add(new THREE.Points(starGeom, starMat));
+
+    // Launch-range + orbital sunlight
+    scene.add(new THREE.HemisphereLight("#b8d4fe", "#0a1326", 1.15));
+    const sun = new THREE.DirectionalLight("#f8fafc", 1.45);
+    sun.position.set(1_200_000, 2_400_000, 950_000);
     scene.add(sun);
 
-    // Dual-LOD Georeferenced SpaceX Dark-Theme Cape Canaveral Earth Map (LC-13 / LZ-1)
-    const localExtentM = config?.earth_map?.local_extent_m ?? 2400;
-    const regionalExtentM = config?.earth_map?.regional_extent_m ?? 48000;
+    // -------------------------------------------------------------------------
+    // Full 3D Spherical Earth (`R = 6,371 km`) + Seamless 3-Tier KSC LOD Patches
+    // -------------------------------------------------------------------------
+    const originLat = config?.earth_map?.origin_lat_deg ?? 28.4857;
+    const originLon = config?.earth_map?.origin_lon_deg ?? -80.5428;
+    const localExtentM = config?.earth_map?.local_extent_m ?? 1800;
+    const midExtentM = config?.earth_map?.mid_extent_m ?? 11000;
+    const regionalExtentM = config?.earth_map?.regional_extent_m ?? 58000;
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const texLoader = new THREE.TextureLoader();
     texLoader.setCrossOrigin("anonymous");
+    const featherAlphaTex = createRadialFeatherAlphaTexture();
 
+    // 1. 3D Planet Earth Globe (`R = 6,371,000 m`) tangent at `(0, 0, 0)` LZ-1
+    const earthGeom = new THREE.SphereGeometry(EARTH_RADIUS_M, 128, 96);
+    const earthMat = new THREE.MeshBasicMaterial({ color: "#050b16" });
+    const earthMesh = new THREE.Mesh(earthGeom, earthMat);
+    earthMesh.position.set(0, -EARTH_RADIUS_M - 8.0, 0);
+    earthMesh.quaternion.copy(buildEarthGlobeOrientation(originLat, originLon));
+    scene.add(earthMesh);
+
+    // Subtle Sapphire/Neon Blue planetary atmosphere limb halo
+    const atmoGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.014, 96, 64);
+    const atmoMat = new THREE.MeshBasicMaterial({
+      color: THEME_COLORS.sapphireBlue,
+      side: THREE.BackSide,
+      transparent: true,
+      opacity: 0.20,
+      depthWrite: false,
+    });
+    const atmoMesh = new THREE.Mesh(atmoGeom, atmoMat);
+    atmoMesh.position.copy(earthMesh.position);
+    scene.add(atmoMesh);
+
+    // 2. Curvature-conformed, alpha-feathered Regional (58 km), Mid (11 km) & Local (1.8 km)
+    const regionalGeom = createCurvedEarthPatchGeometry(regionalExtentM, 48, -2.2);
     const regionalMat = new THREE.MeshBasicMaterial({
-      color: "#030917",
-      polygonOffset: true,
-      polygonOffsetFactor: 2,
-      polygonOffsetUnits: 2,
+      color: "#050b16",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
     });
+    const regionalMesh = new THREE.Mesh(regionalGeom, regionalMat);
+    regionalMesh.renderOrder = 1;
+    scene.add(regionalMesh);
+
+    const midGeom = createCurvedEarthPatchGeometry(midExtentM, 36, -0.6);
+    const midMat = new THREE.MeshBasicMaterial({
+      color: "#050b16",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const midMesh = new THREE.Mesh(midGeom, midMat);
+    midMesh.renderOrder = 2;
+    scene.add(midMesh);
+
+    const localGeom = createCurvedEarthPatchGeometry(localExtentM, 24, -0.06);
     const localMat = new THREE.MeshBasicMaterial({
-      color: "#040c1f",
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
+      color: "#050b16",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
     });
+    const localMesh = new THREE.Mesh(localGeom, localMat);
+    localMesh.renderOrder = 3;
+    scene.add(localMesh);
 
-    const regionalTex = texLoader.load(
-      `${DEFAULT_API_BASE_URL}/api/v1/maps/regional`,
-      (tex) => {
+    const bindMapTexture = (layer: string, mat: THREE.MeshBasicMaterial) =>
+      texLoader.load(`${DEFAULT_API_BASE_URL}/api/v1/maps/${layer}`, (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
         tex.anisotropy = maxAniso;
-        regionalMat.color.set("#ffffff");
-        regionalMat.map = tex;
-        regionalMat.needsUpdate = true;
-      }
-    );
-    const localTex = texLoader.load(
-      `${DEFAULT_API_BASE_URL}/api/v1/maps/local`,
-      (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = maxAniso;
-        localMat.color.set("#ffffff");
-        localMat.map = tex;
-        localMat.needsUpdate = true;
-      }
-    );
+        mat.color.set("#ffffff");
+        mat.map = tex;
+        mat.needsUpdate = true;
+      });
 
-    const regionalPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(regionalExtentM, regionalExtentM),
-      regionalMat
-    );
-    regionalPlane.rotation.x = -Math.PI / 2;
-    regionalPlane.position.y = -0.35;
-    scene.add(regionalPlane);
+    const globeTex = bindMapTexture("globe", earthMat);
+    const regionalTex = bindMapTexture("regional", regionalMat);
+    const midTex = bindMapTexture("mid", midMat);
+    const localTex = bindMapTexture("local", localMat);
 
-    const localPlane = new THREE.Mesh(
-      new THREE.PlaneGeometry(localExtentM, localExtentM),
-      localMat
-    );
-    localPlane.rotation.x = -Math.PI / 2;
-    localPlane.position.y = -0.04;
-    scene.add(localPlane);
+    // 3. Crisp 3D Vector Range Rings ONLY (No grid lines, no ground clutter)
+    const rangeRingsGroup = new THREE.Group();
+    VIEWPORT_DEFAULTS.rangeRingRadiiM.forEach((rM, idx) => {
+      const ring = createCurvedRangeRing(
+        rM,
+        idx === 0 ? THEME_COLORS.neonBlue : THEME_COLORS.sapphireBlue,
+        idx === 0 ? 0.72 : 0.42
+      );
+      ring.renderOrder = 4;
+      rangeRingsGroup.add(ring);
+    });
+    scene.add(rangeRingsGroup);
 
     // Circular concrete LZ-1 landing pad
     const padRadius = config?.landing_pad.radius_m ?? 18.0;
@@ -277,32 +533,11 @@ export function BoosterViewport3D({
       [padSideMat, padTopMat, padSideMat]
     );
     padMesh.position.set(0, padThick / 2, 0);
+    padMesh.renderOrder = 5;
     scene.add(padMesh);
 
-    // Range-corridor geofence wireframe box
-    let gfLineMat: THREE.LineBasicMaterial | null = null;
-    const gf = config?.corridor_geofence;
-    if (gf) {
-      const gfW = gf.max_x_m - gf.min_x_m;
-      const gfH = Math.min(220, gf.max_z_m - gf.min_z_m);
-      const gfD = gf.max_y_m - gf.min_y_m;
-      const gfEdges = new THREE.EdgesGeometry(new THREE.BoxGeometry(gfW, gfH, gfD));
-      gfLineMat = new THREE.LineBasicMaterial({
-        color: THEME_COLORS.sapphireBlue,
-        transparent: true,
-        opacity: 0.28,
-      });
-      const gfLines = new THREE.LineSegments(gfEdges, gfLineMat);
-      gfLines.position.set(
-        (gf.min_x_m + gf.max_x_m) / 2,
-        gfH / 2,
-        -(gf.min_y_m + gf.max_y_m) / 2
-      );
-      scene.add(gfLines);
-    }
-
     // -------------------------------------------------------------------------
-    // Articulated Falcon 9 Block 5 First-Stage Booster Assembly (Y-Up in Three.js)
+    // Articulated Falcon 9 Block 5 First-Stage Booster Assembly
     // -------------------------------------------------------------------------
     const bCfg = config?.booster;
     const totalH = bCfg?.total_height_m ?? 41.2;
@@ -341,7 +576,6 @@ export function BoosterViewport3D({
       roughness: 0.35,
     });
 
-    // Octaweb base, LOX/RP-1 white fuselage, dorsal raceway, and carbon Interstage
     const octaMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 1.02, radius * 1.04, octaH, 32),
       carbonMat
@@ -370,7 +604,6 @@ export function BoosterViewport3D({
     interstageMesh.position.y = interBotY + interH / 2;
     boosterGroup.add(interstageMesh);
 
-    // 2-Axis Gimbaled Merlin-1D Nozzle + Supersonic Mach-Diamond Exhaust Plume
     const nozzleLen = bCfg?.nozzle_length_m ?? 1.45;
     const nozzleR = bCfg?.nozzle_exit_radius_m ?? 0.54;
     const tvcPivot = new THREE.Group();
@@ -413,7 +646,6 @@ export function BoosterViewport3D({
 
     boosterGroup.add(tvcPivot);
 
-    // Reentry Ionized Plasma Bow-Shock Sheath (activates when `plasma_index > 0`)
     const plasmaMat = new THREE.MeshBasicMaterial({
       color: "#f97316",
       transparent: true,
@@ -422,13 +654,20 @@ export function BoosterViewport3D({
       depthWrite: false,
     });
     const plasmaSheath = new THREE.Mesh(
-      new THREE.SphereGeometry(radius * 2.15, 28, 20, 0, Math.PI * 2, Math.PI * 0.45, Math.PI * 0.55),
+      new THREE.SphereGeometry(
+        radius * 2.15,
+        28,
+        20,
+        0,
+        Math.PI * 2,
+        Math.PI * 0.45,
+        Math.PI * 0.55
+      ),
       plasmaMat
     );
     plasmaSheath.position.y = baseY + 1.2;
     boosterGroup.add(plasmaSheath);
 
-    // 4 Articulated Titanium Waffle Grid Fins (+X, +Y_ENU/-Z_Three, -X, -Y_ENU/+Z_Three)
     const finY = bCfg?.grid_fin_z_from_com_m ?? 18.2;
     const finSpan = bCfg?.grid_fin_span_m ?? 1.58;
     const finChord = bCfg?.grid_fin_chord_m ?? 1.24;
@@ -464,7 +703,6 @@ export function BoosterViewport3D({
       finPivots.push(finHinge);
     });
 
-    // 4 Articulated Deployable Carbon-Fiber Landing Legs + Contact Footpads
     const legHingeY = bCfg?.leg_hinge_z_from_com_m ?? -19.2;
     const legHingeR = bCfg?.leg_hinge_radial_offset_m ?? 1.8;
     const legLen = bCfg?.leg_length_m ?? 7.6;
@@ -485,7 +723,6 @@ export function BoosterViewport3D({
       legMount.rotation.y = az;
 
       const legHinge = new THREE.Group();
-      // Local strut runs down `-Y` when angle = 0; positive Z rotation swings outward `+X`!
       const mainStrut = new THREE.Mesh(
         new THREE.CylinderGeometry(0.16, 0.22, legLen, 14),
         carbonMat
@@ -521,7 +758,22 @@ export function BoosterViewport3D({
 
     scene.add(boosterGroup);
 
-    // 3D Flight Trajectory Ribbon (Neon Blue)
+    // Macro Orbital Beacon Sphere around Booster (auto-scales when zoomed out > 800 m)
+    const orbitalBeaconGeom = new THREE.SphereGeometry(1, 18, 14);
+    const orbitalBeaconMat = new THREE.MeshBasicMaterial({
+      color: "#60a5fa",
+      transparent: true,
+      opacity: 0.9,
+    });
+    const orbitalBeacon = new THREE.Mesh(orbitalBeaconGeom, orbitalBeaconMat);
+    orbitalBeacon.visible = false;
+    scene.add(orbitalBeacon);
+
+    // -------------------------------------------------------------------------
+    // 1. Full Flown Trajectory Curve (Glowing Neon Blue #1F51FF)
+    // 2. Live Predicted Suborbital / Orbital Trajectory Arc (Cyan-White #38bdf8)
+    //    + Apogee (`AP`) Beacon + Predicted Earth Touchdown Ring
+    // -------------------------------------------------------------------------
     const trailGeometry = new THREE.BufferGeometry();
     const trailPositions = new Float32Array(TRAIL_MAX_POINTS * 3);
     trailGeometry.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
@@ -531,10 +783,44 @@ export function BoosterViewport3D({
       new THREE.LineBasicMaterial({
         color: THEME_COLORS.neonBlue,
         transparent: true,
-        opacity: 0.92,
+        opacity: 0.96,
       })
     );
+    trailLine.frustumCulled = false;
+    trailLine.renderOrder = 10;
     scene.add(trailLine);
+
+    const predArcGeometry = new THREE.BufferGeometry();
+    const predArcPositions = new Float32Array((PREDICTED_ARC_MAX_POINTS + 2) * 3);
+    predArcGeometry.setAttribute("position", new THREE.BufferAttribute(predArcPositions, 3));
+    predArcGeometry.setDrawRange(0, 0);
+    const predArcMaterial = new THREE.LineBasicMaterial({
+      color: "#7dd3fc",
+      transparent: true,
+      opacity: 0.88,
+    });
+    const predArcLine = new THREE.Line(predArcGeometry, predArcMaterial);
+    predArcLine.frustumCulled = false;
+    predArcLine.renderOrder = 11;
+    scene.add(predArcLine);
+
+    const apogeeMarkerGeom = new THREE.SphereGeometry(1, 16, 12);
+    const apogeeMarkerMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
+    const apogeeMarker = new THREE.Mesh(apogeeMarkerGeom, apogeeMarkerMat);
+    apogeeMarker.visible = false;
+    scene.add(apogeeMarker);
+
+    const impactRingGeom = new THREE.RingGeometry(0.75, 1.0, 48);
+    const impactRingMat = new THREE.MeshBasicMaterial({
+      color: "#38bdf8",
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.9,
+    });
+    const impactRing = new THREE.Mesh(impactRingGeom, impactRingMat);
+    impactRing.rotation.x = -Math.PI / 2;
+    impactRing.visible = false;
+    scene.add(impactRing);
 
     // Vertical Drop-Line & Ground Target Footprint Ring on LZ-1
     const dropLineGeometry = new THREE.BufferGeometry();
@@ -550,6 +836,7 @@ export function BoosterViewport3D({
       opacity: 0.85,
     });
     const dropLine = new THREE.Line(dropLineGeometry, dropLineMaterial);
+    dropLine.frustumCulled = false;
     dropLine.computeLineDistances();
     scene.add(dropLine);
 
@@ -596,7 +883,6 @@ export function BoosterViewport3D({
         );
         boosterGroup.quaternion.set(tx, ty, tz, tw).normalize();
 
-        // 2-axis TVC nozzle gimbal + live throttle exhaust flame animation
         tvcPivot.rotation.z = -latest.propulsion.tvc_pitch_deg * DEG_TO_RAD;
         tvcPivot.rotation.x = latest.propulsion.tvc_yaw_deg * DEG_TO_RAD;
 
@@ -617,17 +903,14 @@ export function BoosterViewport3D({
           corePlumeMat.opacity = 0;
         }
 
-        // Reentry plasma bow-shock sheath intensity
         const pIdx = latest.aerothermal.plasma_index;
         plasmaMat.opacity = pIdx > 0.01 ? Math.min(0.78, pIdx * 0.82) : 0.0;
 
-        // 4 Titanium Grid-Fin rotations
         finPivots.forEach((finPivot, idx) => {
           const deg = latest.surfaces.grid_fins_deg[idx] ?? 0;
           finPivot.rotation.x = deg * DEG_TO_RAD;
         });
 
-        // 4 Landing-Leg hinge angle + Neon-Blue touchdown contact highlight
         const prog = latest.surfaces.legs_deploy_progress;
         const legAngle = stowedAngleRad + prog * (deployedAngleRad - stowedAngleRad);
         legHinges.forEach((hinge, idx) => {
@@ -636,26 +919,85 @@ export function BoosterViewport3D({
           legFootMats[idx].emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
         });
 
-        // Update vertical drop-line & ground footprint ring onto LZ-1
-        const deckY = padThick + 0.04;
+        // Scale orbital beacon smoothly when camera zooms far out (> 800 m)
+        const camDistToBooster = camera.position.distanceTo(pos);
+        if (camDistToBooster > 800) {
+          orbitalBeacon.visible = true;
+          orbitalBeacon.position.copy(pos);
+          const bScale = Math.min(180_000, camDistToBooster * 0.009);
+          orbitalBeacon.scale.setScalar(bScale);
+        } else {
+          orbitalBeacon.visible = false;
+        }
+
+        // Update vertical drop-line & ground footprint ring onto curved Earth / LZ-1
+        const groundY = Math.max(
+          earthSurfaceYAt(pos.x, pos.z, 0.35),
+          Math.hypot(pos.x, pos.z) <= padRadius ? padThick + 0.04 : -1e9
+        );
         const dropAttr = dropLineGeometry.getAttribute("position") as THREE.BufferAttribute;
-        dropAttr.setXYZ(0, pos.x, Math.max(deckY, pos.y + baseY), pos.z);
-        dropAttr.setXYZ(1, pos.x, deckY, pos.z);
+        dropAttr.setXYZ(0, pos.x, Math.max(groundY, pos.y + baseY), pos.z);
+        dropAttr.setXYZ(1, pos.x, groundY, pos.z);
         dropAttr.needsUpdate = true;
         dropLine.computeLineDistances();
 
-        dropRing.position.set(pos.x, deckY, pos.z);
+        dropRing.position.set(pos.x, groundY, pos.z);
         const overPad =
           Math.hypot(latest.pose.x - padCenterX, latest.pose.y - padCenterY) <= padTolRadius;
         const dropColor = overPad ? THEME_COLORS.neonBlue : "#facc15";
         dropLineMaterial.color.set(dropColor);
         dropRingMaterial.color.set(dropColor);
 
-        if (gfLineMat) {
-          gfLineMat.color.set(
-            latest.safety.corridor_clamped ? "#ef4444" : THEME_COLORS.sapphireBlue
+        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve
+        const speed = Math.hypot(latest.velocity.vx, latest.velocity.vy, latest.velocity.vz);
+        if (latest.pose.agl_m > 1.2 || speed > 1.5) {
+          const pred = predictBallisticArcEnu(
+            latest.pose.x,
+            latest.pose.y,
+            latest.pose.z,
+            latest.velocity.vx,
+            latest.velocity.vy,
+            latest.velocity.vz,
+            PREDICTED_ARC_MAX_POINTS
           );
-          gfLineMat.opacity = latest.safety.corridor_clamped ? 0.8 : 0.28;
+          const pAttr = predArcGeometry.getAttribute("position") as THREE.BufferAttribute;
+          const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
+          for (let i = 0; i < pCount; i++) {
+            const [ex, ey, ez] = pred.pointsEnu[i];
+            const tv = enuToThree(ex, ey, ez);
+            pAttr.setXYZ(i, tv.x, tv.y, tv.z);
+          }
+          pAttr.needsUpdate = true;
+          predArcGeometry.setDrawRange(0, pCount);
+          predArcLine.visible = true;
+
+          // Apogee marker (scaled cleanly with camera distance)
+          const apThree = enuToThree(...pred.apogeeEnu);
+          apogeeMarker.position.copy(apThree);
+          const apScale = Math.max(1.8, Math.min(140_000, camera.position.distanceTo(apThree) * 0.007));
+          apogeeMarker.scale.setScalar(apScale);
+          apogeeMarker.visible = pred.apogeeAltM > latest.pose.z + 4.0;
+
+          if (pred.impactEnu) {
+            const impThree = enuToThree(...pred.impactEnu);
+            impactRing.position.set(
+              impThree.x,
+              earthSurfaceYAt(impThree.x, impThree.z, 0.6),
+              impThree.z
+            );
+            const impScale = Math.max(
+              4.0,
+              Math.min(220_000, camera.position.distanceTo(impThree) * 0.014)
+            );
+            impactRing.scale.setScalar(impScale);
+            impactRing.visible = true;
+          } else {
+            impactRing.visible = false;
+          }
+        } else {
+          predArcLine.visible = false;
+          apogeeMarker.visible = false;
+          impactRing.visible = false;
         }
 
         if (cameraModeRef.current === "follow") {
@@ -671,16 +1013,19 @@ export function BoosterViewport3D({
         } else if (cameraModeRef.current === "coast") {
           camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.coastCameraPos), 0.07);
           controls.target.lerp(new THREE.Vector3(0, 12, 0), 0.10);
+        } else if (cameraModeRef.current === "globe") {
+          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.globeCameraPos), 0.06);
+          controls.target.lerp(new THREE.Vector3(0, -EARTH_RADIUS_M, 0), 0.08);
         }
       }
 
-      const history = trailRef.current;
-      const count = Math.min(history.length, TRAIL_MAX_POINTS);
-      const startIdx = Math.max(0, history.length - count);
+      // Render persistent entire-flight flown trajectory curve
+      const persistedPts = persistentTrailRef.current.points;
+      const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
       const attr = trailGeometry.getAttribute("position") as THREE.BufferAttribute;
       for (let i = 0; i < count; i++) {
-        const pt = history[startIdx + i];
-        const v = enuToThree(pt.pose.x, pt.pose.y, pt.pose.z);
+        const [px, py, pz] = persistedPts[i];
+        const v = enuToThree(px, py, pz);
         attr.setXYZ(i, v.x, v.y, v.z);
       }
       attr.needsUpdate = true;
@@ -693,32 +1038,55 @@ export function BoosterViewport3D({
 
     return () => {
       window.cancelAnimationFrame(animId);
+      controls.removeEventListener("start", onUserControlStart);
       resizeObserver.disconnect();
       controls.dispose();
-      padTex.dispose();
-      localTex.dispose();
-      regionalTex.dispose();
-      localMat.dispose();
+      starGeom.dispose();
+      starMat.dispose();
+      earthGeom.dispose();
+      earthMat.dispose();
+      atmoGeom.dispose();
+      atmoMat.dispose();
+      regionalGeom.dispose();
       regionalMat.dispose();
+      midGeom.dispose();
+      midMat.dispose();
+      localGeom.dispose();
+      localMat.dispose();
+      featherAlphaTex.dispose();
+      globeTex.dispose();
+      regionalTex.dispose();
+      midTex.dispose();
+      localTex.dispose();
+      padTex.dispose();
+      trailGeometry.dispose();
+      predArcGeometry.dispose();
+      predArcMaterial.dispose();
+      apogeeMarkerGeom.dispose();
+      apogeeMarkerMat.dispose();
+      impactRingGeom.dispose();
+      impactRingMat.dispose();
+      orbitalBeaconGeom.dispose();
+      orbitalBeaconMat.dispose();
       dropLineGeometry.dispose();
       dropLineMaterial.dispose();
       dropRingGeometry.dispose();
       dropRingMaterial.dispose();
-      gfLineMat?.dispose();
       renderer.dispose();
     };
   }, [config]);
 
   const modes: ReadonlyArray<{ id: CameraMode; label: string }> = [
     { id: "orbit", label: "Free Orbit" },
-    { id: "follow", label: "Follow Booster" },
-    { id: "pad", label: "LZ-1 Tower" },
+    { id: "follow", label: "Follow" },
+    { id: "pad", label: "LZ-1 Pad" },
     { id: "top", label: "Top-Down" },
-    { id: "coast", label: "Cape Coast" },
+    { id: "coast", label: "KSC Coast" },
+    { id: "globe", label: "Full Earth" },
   ];
 
-  const originLat = config?.earth_map?.origin_lat_deg ?? 28.4858;
-  const originLon = config?.earth_map?.origin_lon_deg ?? -80.5444;
+  const originLat = config?.earth_map?.origin_lat_deg ?? 28.4857;
+  const originLon = config?.earth_map?.origin_lon_deg ?? -80.5428;
   const gps = enuToLatLon(
     telemetry?.pose.x ?? 0,
     telemetry?.pose.y ?? 0,
@@ -726,23 +1094,47 @@ export function BoosterViewport3D({
     originLon
   );
 
+  // Live predicted apogee readout for orbital awareness
+  const livePred =
+    telemetry && (telemetry.pose.agl_m > 1.2 || Math.abs(telemetry.velocity.vz) > 1.0)
+      ? predictBallisticArcEnu(
+          telemetry.pose.x,
+          telemetry.pose.y,
+          telemetry.pose.z,
+          telemetry.velocity.vx,
+          telemetry.velocity.vy,
+          telemetry.velocity.vz,
+          120
+        )
+      : null;
+
   return (
     <section
       className={`relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-sapphire/45 bg-black ${className}`}
     >
-      <div className="z-10 flex items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5">
+      <div className="z-10 flex flex-wrap items-center justify-between gap-1.5 border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5">
         <div className="flex items-center gap-2.5">
           <h2 className="text-[11px] font-bold uppercase tracking-wider text-neon">
-            3D Falcon Booster Digital Twin
+            3D Planet-Scale Booster Twin
           </h2>
           {telemetry && (
-            <span className="flex items-center gap-2 text-[10.5px] font-bold">
+            <span className="flex items-center gap-2 font-mono text-[10px] font-bold">
               <span className="text-red-400">X {telemetry.pose.x.toFixed(1)}</span>
               <span className="text-green-400">Y {telemetry.pose.y.toFixed(1)}</span>
-              <span className="text-sky-400">AGL {telemetry.pose.agl_m.toFixed(1)}m</span>
-              <span className="text-neon-bright">
-                T {telemetry.propulsion.thrust_kn.toFixed(0)}kN
+              <span className="text-sky-400">
+                AGL{" "}
+                {telemetry.pose.agl_m >= 1000
+                  ? `${(telemetry.pose.agl_m / 1000).toFixed(2)}km`
+                  : `${telemetry.pose.agl_m.toFixed(1)}m`}
               </span>
+              {livePred && (
+                <span className="text-amber-300">
+                  AP{" "}
+                  {livePred.apogeeAltM >= 1000
+                    ? `${(livePred.apogeeAltM / 1000).toFixed(2)}km`
+                    : `${Math.max(0, livePred.apogeeAltM - 24.6).toFixed(0)}m`}
+                </span>
+              )}
             </span>
           )}
         </div>
@@ -765,25 +1157,33 @@ export function BoosterViewport3D({
       </div>
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
-        {/* Cape Canaveral LC-13 / LZ-1 Live Geodetic Telemetry Badge */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold text-slate-200 ring-1 ring-sapphire/60">
-          <span className="text-neon-bright">
-            {config?.earth_map?.site_label ?? "Cape Canaveral SFS • LC-13 / LZ-1"}
-          </span>{" "}
-          • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W
+
+        {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
+          <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+            </span>
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+            </span>
+          </div>
+          <div className="rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold text-slate-200 ring-1 ring-sapphire/60">
+            <span className="text-neon-bright">
+              {config?.earth_map?.site_label ?? "Kennedy Space Center • LC-13 / LZ-1"}
+            </span>{" "}
+            • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W • Scroll out for Full Earth
+          </div>
         </div>
-        {(telemetry?.aerothermal.plasma_blackout || telemetry?.safety.corridor_clamped) && (
+
+        {telemetry?.aerothermal.plasma_blackout && (
           <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2">
-            {telemetry.aerothermal.plasma_blackout && (
-              <span className="rounded bg-orange-600/90 px-2.5 py-0.5 text-[10px] font-extrabold tracking-widest text-white shadow">
-                PLASMA SHEATH GPS BLACKOUT
-              </span>
-            )}
-            {telemetry.safety.corridor_clamped && (
-              <span className="rounded bg-amber-500/90 px-2.5 py-0.5 text-[10px] font-bold tracking-wider text-black shadow">
-                RANGE CORRIDOR CLAMP
-              </span>
-            )}
+            <span className="rounded bg-orange-600/90 px-2.5 py-0.5 text-[10px] font-extrabold tracking-widest text-white shadow">
+              PLASMA SHEATH GPS BLACKOUT
+            </span>
           </div>
         )}
         {showCameraPipControls && (

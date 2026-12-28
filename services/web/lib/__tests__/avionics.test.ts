@@ -10,6 +10,7 @@ import {
   enuToLatLon,
   enuToThreeCoords,
   normalizeHeadingDeg,
+  predictBallisticArcEnu,
   wrapSignedAngleDeg,
 } from "@/lib/avionics";
 import { replayRowToTelemetryFrame, type ReplayRow } from "@/lib/contracts";
@@ -93,6 +94,15 @@ describe("aerospace avionics coordinate and heading math", () => {
     const moved = enuToLatLon(1000, 1000);
     expect(moved.latDeg).toBeGreaterThan(28.494);
     expect(moved.lonDeg).toBeGreaterThan(-80.534);
+  });
+
+  it("predicts suborbital ballistic apogee and spherical Earth impact curve", () => {
+    const arc = predictBallisticArcEnu(0, 0, 100, 60, 0, 120, 180);
+    expect(arc.pointsEnu.length).toBeGreaterThan(15);
+    expect(arc.apogeeAltM).toBeGreaterThan(650);
+    expect(arc.apogeeAltM).toBeLessThan(840);
+    expect(arc.impactEnu).not.toBeNull();
+    expect(arc.impactEnu![0]).toBeGreaterThan(800);
   });
 });
 

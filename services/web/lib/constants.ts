@@ -25,7 +25,9 @@ export const THEME_COLORS = {
 export const WS_RECONNECT_DELAY_MS = 1000;
 export const COMMAND_HEARTBEAT_INTERVAL_MS = 40;
 export const TELEMETRY_HISTORY_MAX_POINTS = 240;
-export const TRAIL_MAX_POINTS = 800;
+export const TRAIL_MAX_POINTS = 10000;
+export const PREDICTED_ARC_MAX_POINTS = 220;
+export const EARTH_RADIUS_M = 6_371_000;
 export const RAD_TO_DEG = 180 / Math.PI;
 export const DEG_TO_RAD = Math.PI / 180;
 export const FULL_CIRCLE_DEG = 360;
@@ -45,14 +47,14 @@ export const HUD_CONSTANTS = {
 
 export const VIEWPORT_DEFAULTS = {
   fovDeg: 50,
-  nearPlaneM: 0.4,
-  farPlaneM: 68000,
+  nearPlaneM: 0.35,
+  farPlaneM: 65_000_000,
   initialCameraPos: [48, 34, 54] as const,
   followOffset: [-34, 14, 36] as const,
   snapPadCameraPos: [30, 18, 30] as const,
   topDownCameraPos: [0.1, 130, 0.1] as const,
-  coastCameraPos: [560, 420, 560] as const,
-  groundSizeM: 640,
-  groundDivisions: 32,
+  coastCameraPos: [720, 540, 720] as const,
+  globeCameraPos: [2_400_000, 13_800_000, 7_800_000] as const,
+  rangeRingRadiiM: [80, 250, 500, 1200, 3000, 8000, 18000] as const,
   padTexturePx: 1024,
 } as const;

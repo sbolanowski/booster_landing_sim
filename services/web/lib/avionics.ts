@@ -3,7 +3,7 @@
  * Digital Twin 3D rendering, and Vitest unit tests.
  */
 
-import { FULL_CIRCLE_DEG, RAD_TO_DEG } from "@/lib/constants";
+import { EARTH_RADIUS_M, FULL_CIRCLE_DEG, RAD_TO_DEG } from "@/lib/constants";
 
 const HALF_CIRCLE_DEG = 180;
 const NORTH_ENU_OFFSET_DEG = 90;
@@ -207,4 +207,100 @@ export function enuToLatLon(
   const lonDeg =
     originLonDeg + xM / (METERS_PER_DEG_LON_EQ * Math.cos((originLatDeg * Math.PI) / 180));
   return { latDeg, lonDeg };
+}
+
+export interface BallisticArcPrediction {
+  /** Predicted future trajectory samples in World ENU `(x, y, z)` meters. */
+  pointsEnu: Array<[number, number, number]>;
+  /** Predicted peak altitude point `(x, y, z)` in World ENU meters. */
+  apogeeEnu: [number, number, number];
+  /** Predicted peak altitude above spherical Earth surface in meters. */
+  apogeeAltM: number;
+  /** Predicted touchdown/impact point `(x, y, z)` on spherical Earth surface, if reached. */
+  impactEnu: [number, number, number] | null;
+}
+
+const ISA_RHO_SL = 1.225;
+const ISA_SCALE_HEIGHT_M = 8500;
+const BALLISTIC_DRAG_COEFF_OVER_MASS = 0.00022;
+
+/**
+ * Predict the booster's instantaneous ballistic / suborbital trajectory curve under
+ * 3D inverse-square spherical Earth gravity (centered at `(0, 0, -EARTH_RADIUS_M)`)
+ * and exponential ISA atmospheric drag.
+ */
+export function predictBallisticArcEnu(
+  xM: number,
+  yM: number,
+  zM: number,
+  vxMps: number,
+  vyMps: number,
+  vzMps: number,
+  maxSteps = 200
+): BallisticArcPrediction {
+  let rx = xM;
+  let ry = yM;
+  let rz = zM + EARTH_RADIUS_M;
+  let vx = vxMps;
+  let vy = vyMps;
+  let vz = vzMps;
+
+  const pointsEnu: Array<[number, number, number]> = [[xM, yM, zM]];
+  let apogeeAltM = Math.hypot(rx, ry, rz) - EARTH_RADIUS_M;
+  let apogeeEnu: [number, number, number] = [xM, yM, zM];
+  let impactEnu: [number, number, number] | null = null;
+
+  for (let step = 0; step < maxSteps; step++) {
+    const r = Math.hypot(rx, ry, rz);
+    const alt = r - EARTH_RADIUS_M;
+    const speed = Math.hypot(vx, vy, vz);
+
+    if (alt > apogeeAltM) {
+      apogeeAltM = alt;
+      apogeeEnu = [rx, ry, rz - EARTH_RADIUS_M];
+    }
+
+    if (step > 0 && alt <= 0.3) {
+      const surfaceScale = EARTH_RADIUS_M / Math.max(1, r);
+      const ix = rx * surfaceScale;
+      const iy = ry * surfaceScale;
+      const iz = rz * surfaceScale - EARTH_RADIUS_M;
+      impactEnu = [ix, iy, iz];
+      pointsEnu.push(impactEnu);
+      break;
+    }
+
+    // Adaptive timestep scales smoothly from sub-second hops up to multi-minute space arcs
+    const dt = Math.max(0.25, Math.min(8.0, 0.28 + Math.max(0, alt) * 0.0008 + speed * 0.0025));
+
+    const gMag = STANDARD_GRAVITY_MPS2 * (EARTH_RADIUS_M / r) * (EARTH_RADIUS_M / r);
+    let ax = -gMag * (rx / r);
+    let ay = -gMag * (ry / r);
+    let az = -gMag * (rz / r);
+
+    if (alt < 90000 && speed > 0.1) {
+      const rho = ISA_RHO_SL * Math.exp(-Math.max(0, alt) / ISA_SCALE_HEIGHT_M);
+      const dragFactor = 0.5 * rho * speed * BALLISTIC_DRAG_COEFF_OVER_MASS;
+      ax -= dragFactor * vx;
+      ay -= dragFactor * vy;
+      az -= dragFactor * vz;
+    }
+
+    // Symplectic Euler integration preserves orbital energy accurately
+    vx += ax * dt;
+    vy += ay * dt;
+    vz += az * dt;
+    rx += vx * dt;
+    ry += vy * dt;
+    rz += vz * dt;
+
+    pointsEnu.push([rx, ry, rz - EARTH_RADIUS_M]);
+  }
+
+  return {
+    pointsEnu,
+    apogeeEnu,
+    apogeeAltM,
+    impactEnu,
+  };
 }
