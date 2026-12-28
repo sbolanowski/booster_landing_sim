@@ -1,6 +1,6 @@
 # booster_landing_sim
 
-![Status: Architecture & Scaffold Ready](https://img.shields.io/badge/Status-Architecture%20%26%20Scaffold%20Ready-f59e0b?style=flat-square)
+![Status: Phase 0 Complete](https://img.shields.io/badge/Status-Phase%200%20Complete-1F51FF?style=flat-square)
 ![MuJoCo](https://img.shields.io/badge/MuJoCo-3.2+%206--DOF-0ea5e9?style=flat-square)
 ![Python](https://img.shields.io/badge/Python-3.12+-3776ab?style=flat-square&logo=python&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688?style=flat-square&logo=fastapi&logoColor=white)
@@ -13,8 +13,8 @@
 ![MLflow](https://img.shields.io/badge/MLflow-Experiment%20Studio-0194e2?style=flat-square&logo=mlflow&logoColor=white)
 
 > [!IMPORTANT]
-> **Project Status — Architectural Blueprint & Reusable Base Scaffolded**
-> `booster_landing_sim` (**BoosterLanding-Sim**) reuses and extends the proven decoupled Clean Architecture, headless MuJoCo + OSMesa dual-camera runtime, FastAPI WebSocket gateway, Next.js + Three.js Digital Twin cockpit, and zero-MuJoCo Parquet/JSONL replay stack from `orchard_uav_sim` (isolated on dedicated ports **`8200` / `3200`**). Complete technical specifications, 8 ADRs, and a 6-phase / 36-task engineering roadmap are ready under [`docs/`](./docs/README.md).
+> **Project Status — Phase 0 Complete (Falcon 9 Booster Testbench, Dual-Cam SpaceX Cockpit & Replay)**
+> `booster_landing_sim` (**BoosterLanding-Sim**) runs a full 6-DOF Falcon 9 Block 5 first-stage booster inside headless MuJoCo + OSMesa over circular concrete Landing Zone **`LZ-1`** with 2-axis gimbaled Merlin TVC, 4 actuated grid fins, 4 deployable landing legs, dual onboard cameras (`interstage_cam` + `belly_cam`), multi-scale 8-marker `LZ-1` vision, FastAPI WebSocket gateway (`:8200`), Next.js + Three.js Neon/Sapphire Blue cockpit (`:3200`), and zero-MuJoCo Parquet/JSONL replay. Complete technical specifications, 8 ADRs, and the 6-phase / 36-task engineering roadmap live under [`docs/`](./docs/README.md).
 
 An OS-agnostic, reproducible **6-DOF autonomous orbital rocket booster atmospheric reentry, plasma aerothermodynamics, multi-scale computer-vision pad recognition, convex trajectory optimization (`G-FOLD`), and Reinforcement Learning (`PPO` / `SAC` / `Residual RL`)** simulation platform inspired by the **SpaceX Falcon 9 Block 5 first-stage booster**.
 
@@ -82,7 +82,7 @@ All architectural guides, mathematical physics specifications, ADRs, and atomic 
   - [ADR-0007](./docs/adr/0007-variable-mass-tvc-gridfins-and-hoverslam-in-mujoco.md): Variable-Mass Depletion, Deep-Throttle Hoverslam & Articulated TVC/Fins/Legs
   - [ADR-0008](./docs/adr/0008-multiscale-pad-vision-and-convex-vs-curriculum-rl.md): Multi-Scale Visual Pad Recognition & Convex G-FOLD vs. Curriculum/Residual RL
 - **Milestone Plans ([36 Tasks Overview](./docs/milestones/roadmap.md)):**
-  - [ ] **[Phase 0 — Foundation, Booster Testbench, Dual-Cam SpaceX Cockpit & Replay](./docs/milestones/phase-0-foundation.md)** *(6 tasks)*
+  - [x] **[Phase 0 — Foundation, Booster Testbench, Dual-Cam SpaceX Cockpit & Replay](./docs/milestones/phase-0-foundation.md)** *(6/6 tasks complete)*
   - [ ] **[Phase 1 — Multi-Regime Atmosphere, Compressible Drag, Aerothermal Heating & Plasma Sheath](./docs/milestones/phase-1-aerothermodynamics-plasma.md)** *(6 tasks)*
   - [ ] **[Phase 2 — Aerospace GNC, Convex Trajectory Optimization (G-FOLD) & Hoverslam Autopilot](./docs/milestones/phase-2-gnc-convex-hoverslam.md)** *(6 tasks)*
   - [ ] **[Phase 3 — Error-State EKF, Plasma RF/GPS Blackout & Multi-Scale Visual Pad Recognition](./docs/milestones/phase-3-vision-ekf-blackout.md)** *(6 tasks)*

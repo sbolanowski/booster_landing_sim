@@ -1,4 +1,4 @@
-"""CitrusGuard-Sim core package implementing Clean Architecture layers."""
+"""BoosterLanding-Sim core package implementing Clean Architecture layers."""
 
 from __future__ import annotations
 

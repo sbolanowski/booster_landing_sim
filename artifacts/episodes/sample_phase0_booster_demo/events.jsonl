@@ -1,0 +1,8 @@
+{"sim_time_s": 0.0, "wall_time_ms": 1798473955009, "event_type": "EPISODE_STARTED", "message": "Booster Flight Data Recorder started.", "payload": {"seed": 42, "mission": "phase0_testbench"}}
+{"sim_time_s": 0.0, "wall_time_ms": 1798473955009, "event_type": "PROPULSION_ARMED", "message": "Merlin propulsion & TVC hydraulics armed.", "payload": {"propellant_kg": 4800.0}}
+{"sim_time_s": 0.005, "wall_time_ms": 1798473955102, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 2}}
+{"sim_time_s": 3.199999999999954, "wall_time_ms": 1798473955251, "event_type": "LEGS_STOWED", "message": "4 landing legs commanded to STOW upward.", "payload": {"deployed": false}}
+{"sim_time_s": 6.799999999999877, "wall_time_ms": 1798473955416, "event_type": "LEGS_DEPLOYED", "message": "4 landing legs commanded to DEPLOY.", "payload": {"deployed": true}}
+{"sim_time_s": 15.845, "wall_time_ms": 1798473955816, "event_type": "SOFT_LANDING", "message": "SOFT_LANDING (on LZ-1): vz=1.38 m/s, tilt=0.0 deg, err=3.06 m.", "payload": {"classification": "SOFT_LANDING", "impact_vz_mps": 1.375, "tilt_deg": 0.01, "landing_error_m": 3.065, "on_pad": true}}
+{"sim_time_s": 16.20500000000106, "wall_time_ms": 1798473955829, "event_type": "CORRIDOR_CLAMPED", "message": "Booster command clamped by range-corridor geofence.", "payload": {"x": 2.56, "y": 1.69, "agl_m": 0.03}}
+{"sim_time_s": 18.800000000000544, "wall_time_ms": 1798473955943, "event_type": "PROPULSION_DISARMED", "message": "Merlin propulsion disarmed.", "payload": {"propellant_kg": 3120.65}}

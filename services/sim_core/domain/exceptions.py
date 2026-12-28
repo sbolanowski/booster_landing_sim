@@ -1,4 +1,4 @@
-"""Domain-level exception hierarchy for CitrusGuard-Sim."""
+"""Domain-level exception hierarchy for BoosterLanding-Sim."""
 
 from __future__ import annotations
 

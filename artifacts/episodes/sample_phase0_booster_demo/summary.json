@@ -1,0 +1,22 @@
+{
+  "run_id": "sample_phase0_booster_demo",
+  "schema_version": "1.0.0",
+  "mission_name": "phase0_testbench",
+  "seed": 42,
+  "config_hash": "8cda06dbe0c0bb10e5d615caef2942576cf8b07a4b39ae3beef2a6680802b862",
+  "created_at_utc": "2026-12-28T16:05:55Z",
+  "duration_s": 19.28,
+  "sample_count": 483,
+  "event_count": 8,
+  "max_altitude_m": 52.9869,
+  "peak_mach": 0.0249,
+  "max_q_kpa": 0.044,
+  "peak_heat_flux_kwpm2": 0.0,
+  "propellant_remaining_kg": 3120.65,
+  "fts_triggered": false,
+  "vision_frames_with_lock": 483,
+  "landing_classification": "SOFT_LANDING",
+  "landing_impact_vz_mps": 1.375,
+  "landing_error_m": 3.065,
+  "landed_on_pad": true
+}
