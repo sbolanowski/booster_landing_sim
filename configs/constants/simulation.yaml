@@ -1,4 +1,4 @@
-# Core simulation timing, drone physical parameters, teleop limits, and safety bounds.
+# Core simulation timing, testbench guidance bounds, range-corridor geofence, and touchdown thresholds.
 # All physical quantities use strict SI units unless suffixed otherwise.
 
 schema_version: "1.0.0"
@@ -7,67 +7,41 @@ timing:
   physics_dt_s: 0.005
   telemetry_rate_hz: 30.0
   camera_rate_hz: 12.0
-  downward_camera_stride: 2
-  autonomy_budget_s: 60.0
-  teleop_deadman_timeout_s: 0.5
+  belly_camera_stride: 2
+  max_episode_duration_s: 180.0
+  command_deadman_timeout_s: 0.5
   max_catchup_substeps: 4
 
-drone:
-  mass_kg: 1.35
-  arm_length_m: 0.22
-  body_half_size_m: [0.10, 0.10, 0.04]
-  collider_half_size_m: [0.18, 0.18, 0.055]
-  collider_z_offset_m: -0.045
-  rotor_radius_m: 0.09
-  rotor_height_m: 0.012
-  spawn_position_m: [0.0, 0.0, 0.15]
-  gravity_mps2: 9.81
-  velocity_kp_xy: 2.2
-  velocity_kp_z: 4.5
-  attitude_kp_rp: 3.8
-  attitude_kd_rp: 0.85
-  yaw_rate_kp: 1.6
-  max_tilt_rad: 0.42
-  linear_damping: 0.55
-  angular_damping: 0.28
-  thrust_tau_s: 0.14
-
-teleop:
-  max_linear_vel_xy_mps: 3.8
-  max_linear_vel_z_mps: 2.2
-  max_yaw_rate_radps: 2.0
-  default_speed_scale: 0.75
+testbench_control:
+  max_horizontal_vel_mps: 14.0
+  max_vertical_vel_mps: 10.0
+  max_yaw_rate_radps: 0.85
+  default_speed_scale: 0.65
   min_speed_scale: 0.15
   max_speed_scale: 1.0
+  velocity_kp_xy: 1.15
+  velocity_kp_z: 2.40
+  attitude_kp_rp: 16.5
+  attitude_kd_rp: 6.8
+  yaw_rate_kp: 4.2
+  max_tilt_rad: 0.24
 
-geofence:
-  min_x_m: -8.0
-  max_x_m: 8.0
-  min_y_m: -8.0
-  max_y_m: 8.0
+corridor_geofence:
+  min_x_m: -140.0
+  max_x_m: 140.0
+  min_y_m: -140.0
+  max_y_m: 140.0
   min_z_m: 0.05
-  max_z_m: 6.0
-  soft_margin_m: 0.35
+  max_z_m: 450.0
+  soft_margin_m: 6.0
 
 transport:
   ws_client_queue_size: 2
   jpeg_quality: 86
-  max_replay_points_per_request: 10000
+  max_replay_points_per_request: 12000
 
 landing:
-  airborne_altitude_m: 0.35
-  touchdown_altitude_m: 0.19
-  soft_landing_max_vz_mps: 0.65
-
-acrobatics:
-  min_altitude_m: 1.0
-  pop_duration_s: 0.16
-  pop_thrust_ratio: 1.85
-  flip_rate_radps: 11.5
-  flip_target_rad: 5.55
-  flip_thrust_ratio: 0.12
-  max_flip_duration_s: 0.68
-  recover_duration_s: 0.36
-  recover_vz_mps: 0.45
-  rate_kp: 0.36
-  stabilize_kd: 0.22
+  airborne_agl_m: 3.5
+  touchdown_agl_m: 0.55
+  soft_landing_max_vz_mps: 2.20
+  max_safe_tilt_deg: 6.0

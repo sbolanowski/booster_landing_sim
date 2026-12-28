@@ -1,4 +1,4 @@
-"""Named constant definitions preventing magic numbers across CitrusGuard-Sim."""
+"""Named constant definitions preventing magic numbers across BoosterLanding-Sim."""
 
 from __future__ import annotations
 
@@ -11,18 +11,21 @@ DEFAULT_SIM_MODE_ENV: Final[str] = "SIM_MODE"
 DEFAULT_SIM_CORE_URL_ENV: Final[str] = "SIM_CORE_URL"
 
 SIMULATION_YAML_RELPATH: Final[str] = "constants/simulation.yaml"
+BOOSTER_YAML_RELPATH: Final[str] = "constants/booster.yaml"
+ATMOSPHERE_YAML_RELPATH: Final[str] = "constants/atmosphere.yaml"
 SENSORS_YAML_RELPATH: Final[str] = "constants/sensors.yaml"
-ORCHARD_YAML_RELPATH: Final[str] = "constants/orchard.yaml"
-DEFAULT_MISSION_RELPATH: Final[str] = "missions/phase0_teleop.yaml"
+LANDING_ZONE_YAML_RELPATH: Final[str] = "constants/landing_zone.yaml"
+DEFAULT_MISSION_RELPATH: Final[str] = "missions/phase0_testbench.yaml"
 
 EPISODES_SUBDIR: Final[str] = "episodes"
 GENERATED_SUBDIR: Final[str] = "generated"
 TELEMETRY_FILENAME: Final[str] = "telemetry.parquet"
 EVENTS_FILENAME: Final[str] = "events.jsonl"
 SUMMARY_FILENAME: Final[str] = "summary.json"
-PAD_TEXTURE_FILENAME: Final[str] = "aruco_landing_pad.png"
+PAD_TEXTURE_FILENAME: Final[str] = "lz1_landing_pad.png"
 
-REQUIRED_ARUCO_MARKER_COUNT: Final[int] = 4
+QUADRANT_MARKER_COUNT: Final[int] = 4
+VECTOR2_LENGTH: Final[int] = 2
 VECTOR3_LENGTH: Final[int] = 3
 MIN_JPEG_QUALITY: Final[int] = 10
 MAX_JPEG_QUALITY: Final[int] = 100

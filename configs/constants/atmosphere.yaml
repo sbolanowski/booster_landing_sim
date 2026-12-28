@@ -1,0 +1,31 @@
+# 1976 US Standard Atmosphere reference constants, compressible aerodynamic baseline coefficients,
+# Sutton-Graves aerothermal heating parameters, and plasma sheath RF/GPS blackout thresholds.
+
+isa_reference:
+  sea_level_pressure_pa: 101325.0
+  sea_level_temperature_k: 288.15
+  sea_level_density_kgpm3: 1.225
+  scale_height_m: 8500.0
+  specific_gas_constant_j_pkgk: 287.05287
+  heat_capacity_ratio_gamma: 1.4
+  earth_mean_radius_m: 6371000.0
+
+aerodynamics:
+  reference_area_m2: 10.5209
+  subsonic_axial_cd: 0.82
+  transonic_peak_axial_cd: 1.48
+  supersonic_axial_cd: 1.12
+  normal_force_cn_alpha_per_rad: 2.45
+
+aerothermal_plasma:
+  sutton_graves_k: 0.00017415
+  effective_blunt_radius_m: 2.15
+  srp_entry_burn_heat_attenuation: 0.58
+  tps_initial_temp_k: 293.15
+  tps_max_safe_temp_k: 1650.0
+  tps_thermal_mass_j_pk: 185000.0
+  tps_emissivity: 0.84
+  plasma_onset_heat_flux_kwpm2: 65.0
+  plasma_full_sheath_heat_flux_kwpm2: 420.0
+  gps_l1_carrier_freq_ghz: 1.57542
+  blackout_plasma_freq_threshold_ghz: 1.57542

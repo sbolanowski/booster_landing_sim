@@ -1,0 +1,58 @@
+# Falcon 9 Block 5 First-Stage Class Booster geometry, mass budget, Merlin TVC propulsion,
+# 4 actuated titanium grid fins, cold-gas RCS, and 4 deployable shock-absorbing landing legs.
+
+geometry:
+  total_height_m: 41.2
+  fuselage_radius_m: 1.83
+  octaweb_height_m: 2.8
+  interstage_height_m: 4.6
+  nozzle_length_m: 1.45
+  nozzle_exit_radius_m: 0.54
+  com_z_dry_from_base_m: 17.8
+  com_z_wet_from_base_m: 19.6
+
+mass:
+  dry_mass_kg: 22200.0
+  max_reentry_propellant_kg: 18500.0
+  testbench_propellant_kg: 4800.0
+  dry_inertia_ixx_iyy_kgm2: 3150000.0
+  dry_inertia_izz_kgm2: 52000.0
+  wet_inertia_ixx_iyy_kgm2: 5480000.0
+  wet_inertia_izz_kgm2: 88000.0
+
+propulsion:
+  max_thrust_sl_n: 845000.0
+  max_thrust_vac_n: 914000.0
+  isp_sl_s: 282.0
+  isp_vac_s: 311.0
+  min_active_throttle: 0.40
+  max_throttle: 1.00
+  tvc_max_gimbal_deg: 7.0
+  tvc_servo_tau_s: 0.045
+  thrust_spool_tau_s: 0.085
+  standard_gravity_mps2: 9.80665
+
+aerodynamics_surfaces:
+  grid_fin_z_from_com_m: 18.2
+  grid_fin_span_m: 1.58
+  grid_fin_chord_m: 1.24
+  grid_fin_max_deflection_deg: 35.0
+  grid_fin_servo_tau_s: 0.05
+  rcs_max_pitch_yaw_torque_nm: 145000.0
+  rcs_max_roll_torque_nm: 38000.0
+  passive_linear_damping_ns_pm: 420.0
+  passive_angular_damping_nms_prad: 65000.0
+
+landing_legs:
+  leg_count: 4
+  hinge_z_from_com_m: -19.2
+  hinge_radial_offset_m: 1.80
+  leg_length_m: 7.60
+  stowed_angle_from_vertical_deg: 4.0
+  deployed_angle_from_vertical_deg: 52.0
+  deploy_duration_s: 2.0
+  footpad_radius_m: 0.45
+
+spawn:
+  testbench_com_z_m: 24.68
+  testbench_xy_m: [0.0, 0.0]

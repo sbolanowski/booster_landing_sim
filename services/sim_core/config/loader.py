@@ -11,51 +11,50 @@ from typing import Any
 import yaml
 
 from sim_core.config.constants import (
+    ATMOSPHERE_YAML_RELPATH,
+    BOOSTER_YAML_RELPATH,
     DEFAULT_CONFIG_DIR_ENV,
     DEFAULT_MISSION_CONFIG_ENV,
     DEFAULT_MISSION_RELPATH,
-    ORCHARD_YAML_RELPATH,
+    LANDING_ZONE_YAML_RELPATH,
     SENSORS_YAML_RELPATH,
     SIMULATION_YAML_RELPATH,
 )
 from sim_core.config.models import (
-    AcrobaticsConfig,
+    AeroCoefficientsConfig,
+    AeroThermalPlasmaConfig,
     AppConfig,
-    ArUcoConfig,
-    BatterySensorConfig,
+    AtmosphereConfig,
+    AvionicsBusConfig,
+    BoosterConfig,
+    BoosterControlSurfacesConfig,
+    BoosterGeometryConfig,
+    BoosterLandingLegsConfig,
+    BoosterMassConfig,
+    BoosterPropulsionConfig,
+    BoosterSpawnConfig,
     CameraSpecConfig,
     ConfigurationError,
-    DroneConfig,
-    GeofenceConfig,
+    CorridorGeofenceConfig,
     GroundConfig,
     ImuSensorConfig,
+    IsaReferenceConfig,
     LandingPadConfig,
     LandingQualityConfig,
+    LandingZoneConfig,
     MissionPresetConfig,
-    OrchardSpecConfig,
-    RangefinderConfig,
+    PadFiducialsConfig,
+    RadarAltimeterConfig,
     SensorsConfig,
     SimulationConfig,
-    TeleopConfig,
+    TestbenchControlConfig,
     TimingConfig,
     TransportConfig,
-    TreePlacementConfig,
-    WorldConfig,
 )
 
 
 def _read_yaml_mapping(file_path: Path) -> dict[str, Any]:
-    """Read a YAML file and guarantee its root object is a mapping.
-
-    Args:
-        file_path: Path to the YAML file to load.
-
-    Returns:
-        Parsed dictionary representation of the YAML file.
-
-    Raises:
-        ConfigurationError: If the file does not exist or its root is not a mapping.
-    """
+    """Read a YAML file and guarantee its root object is a mapping."""
     if not file_path.is_file():
         raise ConfigurationError(f"Configuration file not found: {file_path}")
     with file_path.open("r", encoding="utf-8") as handle:
@@ -66,19 +65,7 @@ def _read_yaml_mapping(file_path: Path) -> dict[str, Any]:
 
 
 def _require_section(mapping: dict[str, Any], key: str, source: str) -> dict[str, Any]:
-    """Extract a required nested mapping from a parsed YAML document.
-
-    Args:
-        mapping: Parent dictionary.
-        key: Required child section key.
-        source: Human-readable context path for error reporting.
-
-    Returns:
-        The nested dictionary.
-
-    Raises:
-        ConfigurationError: If the key is missing or not a dictionary.
-    """
+    """Extract a required nested mapping from a parsed YAML document."""
     value = mapping.get(key)
     if not isinstance(value, dict):
         raise ConfigurationError(f"Missing or invalid section '{source}.{key}'.")
@@ -86,37 +73,21 @@ def _require_section(mapping: dict[str, Any], key: str, source: str) -> dict[str
 
 
 def _require_field(mapping: dict[str, Any], key: str, source: str) -> Any:
-    """Extract a required scalar or sequence field from a parsed YAML mapping.
-
-    Args:
-        mapping: Parent dictionary.
-        key: Required field key.
-        source: Human-readable context path for error reporting.
-
-    Returns:
-        The raw field value.
-
-    Raises:
-        ConfigurationError: If the key is missing or None.
-    """
+    """Extract a required scalar or sequence field from a parsed YAML mapping."""
     if key not in mapping or mapping[key] is None:
         raise ConfigurationError(f"Missing required field '{source}.{key}'.")
     return mapping[key]
 
 
+def _as_vec2(value: Any, source: str) -> tuple[float, float]:
+    """Convert a 2-element YAML sequence into a float 2-tuple."""
+    if not isinstance(value, list | tuple) or len(value) != 2:
+        raise ConfigurationError(f"Field '{source}' must be a 2-element numeric sequence.")
+    return (float(value[0]), float(value[1]))
+
+
 def _as_vec3(value: Any, source: str) -> tuple[float, float, float]:
-    """Convert a 3-element YAML sequence into a float 3-tuple.
-
-    Args:
-        value: Raw sequence from YAML.
-        source: Field identifier for error messages.
-
-    Returns:
-        Tuple of three floats.
-
-    Raises:
-        ConfigurationError: If the input is not a 3-element numeric list/tuple.
-    """
+    """Convert a 3-element YAML sequence into a float 3-tuple."""
     if not isinstance(value, list | tuple) or len(value) != 3:
         raise ConfigurationError(f"Field '{source}' must be a 3-element numeric sequence.")
     return (float(value[0]), float(value[1]), float(value[2]))
@@ -125,12 +96,10 @@ def _as_vec3(value: Any, source: str) -> tuple[float, float, float]:
 def _parse_simulation_config(raw: dict[str, Any]) -> SimulationConfig:
     """Parse and validate `simulation.yaml` into a `SimulationConfig`."""
     timing_raw = _require_section(raw, "timing", "simulation")
-    drone_raw = _require_section(raw, "drone", "simulation")
-    teleop_raw = _require_section(raw, "teleop", "simulation")
-    geofence_raw = _require_section(raw, "geofence", "simulation")
-    transport_raw = _require_section(raw, "transport", "simulation")
-    landing_raw = _require_section(raw, "landing", "simulation")
-    acro_raw = _require_section(raw, "acrobatics", "simulation")
+    tb_raw = _require_section(raw, "testbench_control", "simulation")
+    gf_raw = _require_section(raw, "corridor_geofence", "simulation")
+    tr_raw = _require_section(raw, "transport", "simulation")
+    ld_raw = _require_section(raw, "landing", "simulation")
 
     return SimulationConfig(
         schema_version=str(_require_field(raw, "schema_version", "simulation")),
@@ -138,109 +107,317 @@ def _parse_simulation_config(raw: dict[str, Any]) -> SimulationConfig:
             physics_dt_s=float(_require_field(timing_raw, "physics_dt_s", "timing")),
             telemetry_rate_hz=float(_require_field(timing_raw, "telemetry_rate_hz", "timing")),
             camera_rate_hz=float(_require_field(timing_raw, "camera_rate_hz", "timing")),
-            autonomy_budget_s=float(_require_field(timing_raw, "autonomy_budget_s", "timing")),
-            teleop_deadman_timeout_s=float(
-                _require_field(timing_raw, "teleop_deadman_timeout_s", "timing")
+            max_episode_duration_s=float(
+                _require_field(timing_raw, "max_episode_duration_s", "timing")
+            ),
+            command_deadman_timeout_s=float(
+                _require_field(timing_raw, "command_deadman_timeout_s", "timing")
             ),
             max_catchup_substeps=int(
                 _require_field(timing_raw, "max_catchup_substeps", "timing")
             ),
-            downward_camera_stride=int(
-                _require_field(timing_raw, "downward_camera_stride", "timing")
+            belly_camera_stride=int(
+                _require_field(timing_raw, "belly_camera_stride", "timing")
             ),
         ),
-        drone=DroneConfig(
-            mass_kg=float(_require_field(drone_raw, "mass_kg", "drone")),
-            arm_length_m=float(_require_field(drone_raw, "arm_length_m", "drone")),
-            body_half_size_m=_as_vec3(
-                _require_field(drone_raw, "body_half_size_m", "drone"), "drone.body_half_size_m"
+        testbench_control=TestbenchControlConfig(
+            max_horizontal_vel_mps=float(
+                _require_field(tb_raw, "max_horizontal_vel_mps", "testbench_control")
             ),
-            rotor_radius_m=float(_require_field(drone_raw, "rotor_radius_m", "drone")),
-            rotor_height_m=float(_require_field(drone_raw, "rotor_height_m", "drone")),
-            spawn_position_m=_as_vec3(
-                _require_field(drone_raw, "spawn_position_m", "drone"), "drone.spawn_position_m"
+            max_vertical_vel_mps=float(
+                _require_field(tb_raw, "max_vertical_vel_mps", "testbench_control")
             ),
-            gravity_mps2=float(_require_field(drone_raw, "gravity_mps2", "drone")),
-            velocity_kp_xy=float(_require_field(drone_raw, "velocity_kp_xy", "drone")),
-            velocity_kp_z=float(_require_field(drone_raw, "velocity_kp_z", "drone")),
-            attitude_kp_rp=float(_require_field(drone_raw, "attitude_kp_rp", "drone")),
-            attitude_kd_rp=float(_require_field(drone_raw, "attitude_kd_rp", "drone")),
-            yaw_rate_kp=float(_require_field(drone_raw, "yaw_rate_kp", "drone")),
-            max_tilt_rad=float(_require_field(drone_raw, "max_tilt_rad", "drone")),
-            linear_damping=float(_require_field(drone_raw, "linear_damping", "drone")),
-            angular_damping=float(_require_field(drone_raw, "angular_damping", "drone")),
-            thrust_tau_s=float(_require_field(drone_raw, "thrust_tau_s", "drone")),
-            collider_half_size_m=_as_vec3(
-                _require_field(drone_raw, "collider_half_size_m", "drone"),
-                "drone.collider_half_size_m",
+            max_yaw_rate_radps=float(
+                _require_field(tb_raw, "max_yaw_rate_radps", "testbench_control")
             ),
-            collider_z_offset_m=float(
-                _require_field(drone_raw, "collider_z_offset_m", "drone")
+            default_speed_scale=float(
+                _require_field(tb_raw, "default_speed_scale", "testbench_control")
             ),
+            min_speed_scale=float(_require_field(tb_raw, "min_speed_scale", "testbench_control")),
+            max_speed_scale=float(_require_field(tb_raw, "max_speed_scale", "testbench_control")),
+            velocity_kp_xy=float(_require_field(tb_raw, "velocity_kp_xy", "testbench_control")),
+            velocity_kp_z=float(_require_field(tb_raw, "velocity_kp_z", "testbench_control")),
+            attitude_kp_rp=float(_require_field(tb_raw, "attitude_kp_rp", "testbench_control")),
+            attitude_kd_rp=float(_require_field(tb_raw, "attitude_kd_rp", "testbench_control")),
+            yaw_rate_kp=float(_require_field(tb_raw, "yaw_rate_kp", "testbench_control")),
+            max_tilt_rad=float(_require_field(tb_raw, "max_tilt_rad", "testbench_control")),
         ),
-        teleop=TeleopConfig(
-            max_linear_vel_xy_mps=float(
-                _require_field(teleop_raw, "max_linear_vel_xy_mps", "teleop")
-            ),
-            max_linear_vel_z_mps=float(
-                _require_field(teleop_raw, "max_linear_vel_z_mps", "teleop")
-            ),
-            max_yaw_rate_radps=float(_require_field(teleop_raw, "max_yaw_rate_radps", "teleop")),
-            default_speed_scale=float(_require_field(teleop_raw, "default_speed_scale", "teleop")),
-            min_speed_scale=float(_require_field(teleop_raw, "min_speed_scale", "teleop")),
-            max_speed_scale=float(_require_field(teleop_raw, "max_speed_scale", "teleop")),
-        ),
-        geofence=GeofenceConfig(
-            min_x_m=float(_require_field(geofence_raw, "min_x_m", "geofence")),
-            max_x_m=float(_require_field(geofence_raw, "max_x_m", "geofence")),
-            min_y_m=float(_require_field(geofence_raw, "min_y_m", "geofence")),
-            max_y_m=float(_require_field(geofence_raw, "max_y_m", "geofence")),
-            min_z_m=float(_require_field(geofence_raw, "min_z_m", "geofence")),
-            max_z_m=float(_require_field(geofence_raw, "max_z_m", "geofence")),
-            soft_margin_m=float(_require_field(geofence_raw, "soft_margin_m", "geofence")),
+        corridor_geofence=CorridorGeofenceConfig(
+            min_x_m=float(_require_field(gf_raw, "min_x_m", "corridor_geofence")),
+            max_x_m=float(_require_field(gf_raw, "max_x_m", "corridor_geofence")),
+            min_y_m=float(_require_field(gf_raw, "min_y_m", "corridor_geofence")),
+            max_y_m=float(_require_field(gf_raw, "max_y_m", "corridor_geofence")),
+            min_z_m=float(_require_field(gf_raw, "min_z_m", "corridor_geofence")),
+            max_z_m=float(_require_field(gf_raw, "max_z_m", "corridor_geofence")),
+            soft_margin_m=float(_require_field(gf_raw, "soft_margin_m", "corridor_geofence")),
         ),
         transport=TransportConfig(
             ws_client_queue_size=int(
-                _require_field(transport_raw, "ws_client_queue_size", "transport")
+                _require_field(tr_raw, "ws_client_queue_size", "transport")
             ),
-            jpeg_quality=int(_require_field(transport_raw, "jpeg_quality", "transport")),
+            jpeg_quality=int(_require_field(tr_raw, "jpeg_quality", "transport")),
             max_replay_points_per_request=int(
-                _require_field(transport_raw, "max_replay_points_per_request", "transport")
+                _require_field(tr_raw, "max_replay_points_per_request", "transport")
             ),
         ),
         landing=LandingQualityConfig(
-            airborne_altitude_m=float(
-                _require_field(landing_raw, "airborne_altitude_m", "landing")
-            ),
-            touchdown_altitude_m=float(
-                _require_field(landing_raw, "touchdown_altitude_m", "landing")
-            ),
+            airborne_agl_m=float(_require_field(ld_raw, "airborne_agl_m", "landing")),
+            touchdown_agl_m=float(_require_field(ld_raw, "touchdown_agl_m", "landing")),
             soft_landing_max_vz_mps=float(
-                _require_field(landing_raw, "soft_landing_max_vz_mps", "landing")
+                _require_field(ld_raw, "soft_landing_max_vz_mps", "landing")
+            ),
+            max_safe_tilt_deg=float(_require_field(ld_raw, "max_safe_tilt_deg", "landing")),
+        ),
+    )
+
+
+def _parse_booster_config(raw: dict[str, Any]) -> BoosterConfig:
+    """Parse and validate `booster.yaml` into a `BoosterConfig`."""
+    geom_raw = _require_section(raw, "geometry", "booster")
+    mass_raw = _require_section(raw, "mass", "booster")
+    prop_raw = _require_section(raw, "propulsion", "booster")
+    surf_raw = _require_section(raw, "aerodynamics_surfaces", "booster")
+    legs_raw = _require_section(raw, "landing_legs", "booster")
+    spawn_raw = _require_section(raw, "spawn", "booster")
+
+    return BoosterConfig(
+        geometry=BoosterGeometryConfig(
+            total_height_m=float(_require_field(geom_raw, "total_height_m", "booster.geometry")),
+            fuselage_radius_m=float(
+                _require_field(geom_raw, "fuselage_radius_m", "booster.geometry")
+            ),
+            octaweb_height_m=float(
+                _require_field(geom_raw, "octaweb_height_m", "booster.geometry")
+            ),
+            interstage_height_m=float(
+                _require_field(geom_raw, "interstage_height_m", "booster.geometry")
+            ),
+            nozzle_length_m=float(_require_field(geom_raw, "nozzle_length_m", "booster.geometry")),
+            nozzle_exit_radius_m=float(
+                _require_field(geom_raw, "nozzle_exit_radius_m", "booster.geometry")
+            ),
+            com_z_dry_from_base_m=float(
+                _require_field(geom_raw, "com_z_dry_from_base_m", "booster.geometry")
+            ),
+            com_z_wet_from_base_m=float(
+                _require_field(geom_raw, "com_z_wet_from_base_m", "booster.geometry")
             ),
         ),
-        acrobatics=AcrobaticsConfig(
-            min_altitude_m=float(_require_field(acro_raw, "min_altitude_m", "acrobatics")),
-            pop_duration_s=float(_require_field(acro_raw, "pop_duration_s", "acrobatics")),
-            pop_thrust_ratio=float(_require_field(acro_raw, "pop_thrust_ratio", "acrobatics")),
-            flip_rate_radps=float(_require_field(acro_raw, "flip_rate_radps", "acrobatics")),
-            flip_target_rad=float(_require_field(acro_raw, "flip_target_rad", "acrobatics")),
-            flip_thrust_ratio=float(_require_field(acro_raw, "flip_thrust_ratio", "acrobatics")),
-            max_flip_duration_s=float(
-                _require_field(acro_raw, "max_flip_duration_s", "acrobatics")
+        mass=BoosterMassConfig(
+            dry_mass_kg=float(_require_field(mass_raw, "dry_mass_kg", "booster.mass")),
+            max_reentry_propellant_kg=float(
+                _require_field(mass_raw, "max_reentry_propellant_kg", "booster.mass")
             ),
-            recover_duration_s=float(
-                _require_field(acro_raw, "recover_duration_s", "acrobatics")
+            testbench_propellant_kg=float(
+                _require_field(mass_raw, "testbench_propellant_kg", "booster.mass")
             ),
-            recover_vz_mps=float(_require_field(acro_raw, "recover_vz_mps", "acrobatics")),
-            rate_kp=float(_require_field(acro_raw, "rate_kp", "acrobatics")),
-            stabilize_kd=float(_require_field(acro_raw, "stabilize_kd", "acrobatics")),
+            dry_inertia_ixx_iyy_kgm2=float(
+                _require_field(mass_raw, "dry_inertia_ixx_iyy_kgm2", "booster.mass")
+            ),
+            dry_inertia_izz_kgm2=float(
+                _require_field(mass_raw, "dry_inertia_izz_kgm2", "booster.mass")
+            ),
+            wet_inertia_ixx_iyy_kgm2=float(
+                _require_field(mass_raw, "wet_inertia_ixx_iyy_kgm2", "booster.mass")
+            ),
+            wet_inertia_izz_kgm2=float(
+                _require_field(mass_raw, "wet_inertia_izz_kgm2", "booster.mass")
+            ),
+        ),
+        propulsion=BoosterPropulsionConfig(
+            max_thrust_sl_n=float(
+                _require_field(prop_raw, "max_thrust_sl_n", "booster.propulsion")
+            ),
+            max_thrust_vac_n=float(
+                _require_field(prop_raw, "max_thrust_vac_n", "booster.propulsion")
+            ),
+            isp_sl_s=float(_require_field(prop_raw, "isp_sl_s", "booster.propulsion")),
+            isp_vac_s=float(_require_field(prop_raw, "isp_vac_s", "booster.propulsion")),
+            min_active_throttle=float(
+                _require_field(prop_raw, "min_active_throttle", "booster.propulsion")
+            ),
+            max_throttle=float(_require_field(prop_raw, "max_throttle", "booster.propulsion")),
+            tvc_max_gimbal_deg=float(
+                _require_field(prop_raw, "tvc_max_gimbal_deg", "booster.propulsion")
+            ),
+            tvc_servo_tau_s=float(
+                _require_field(prop_raw, "tvc_servo_tau_s", "booster.propulsion")
+            ),
+            thrust_spool_tau_s=float(
+                _require_field(prop_raw, "thrust_spool_tau_s", "booster.propulsion")
+            ),
+            standard_gravity_mps2=float(
+                _require_field(prop_raw, "standard_gravity_mps2", "booster.propulsion")
+            ),
+        ),
+        surfaces=BoosterControlSurfacesConfig(
+            grid_fin_z_from_com_m=float(
+                _require_field(surf_raw, "grid_fin_z_from_com_m", "booster.aerodynamics_surfaces")
+            ),
+            grid_fin_span_m=float(
+                _require_field(surf_raw, "grid_fin_span_m", "booster.aerodynamics_surfaces")
+            ),
+            grid_fin_chord_m=float(
+                _require_field(surf_raw, "grid_fin_chord_m", "booster.aerodynamics_surfaces")
+            ),
+            grid_fin_max_deflection_deg=float(
+                _require_field(
+                    surf_raw, "grid_fin_max_deflection_deg", "booster.aerodynamics_surfaces"
+                )
+            ),
+            grid_fin_servo_tau_s=float(
+                _require_field(surf_raw, "grid_fin_servo_tau_s", "booster.aerodynamics_surfaces")
+            ),
+            rcs_max_pitch_yaw_torque_nm=float(
+                _require_field(
+                    surf_raw, "rcs_max_pitch_yaw_torque_nm", "booster.aerodynamics_surfaces"
+                )
+            ),
+            rcs_max_roll_torque_nm=float(
+                _require_field(surf_raw, "rcs_max_roll_torque_nm", "booster.aerodynamics_surfaces")
+            ),
+            passive_linear_damping_ns_pm=float(
+                _require_field(
+                    surf_raw, "passive_linear_damping_ns_pm", "booster.aerodynamics_surfaces"
+                )
+            ),
+            passive_angular_damping_nms_prad=float(
+                _require_field(
+                    surf_raw, "passive_angular_damping_nms_prad", "booster.aerodynamics_surfaces"
+                )
+            ),
+        ),
+        landing_legs=BoosterLandingLegsConfig(
+            leg_count=int(_require_field(legs_raw, "leg_count", "booster.landing_legs")),
+            hinge_z_from_com_m=float(
+                _require_field(legs_raw, "hinge_z_from_com_m", "booster.landing_legs")
+            ),
+            hinge_radial_offset_m=float(
+                _require_field(legs_raw, "hinge_radial_offset_m", "booster.landing_legs")
+            ),
+            leg_length_m=float(_require_field(legs_raw, "leg_length_m", "booster.landing_legs")),
+            stowed_angle_from_vertical_deg=float(
+                _require_field(legs_raw, "stowed_angle_from_vertical_deg", "booster.landing_legs")
+            ),
+            deployed_angle_from_vertical_deg=float(
+                _require_field(legs_raw, "deployed_angle_from_vertical_deg", "booster.landing_legs")
+            ),
+            deploy_duration_s=float(
+                _require_field(legs_raw, "deploy_duration_s", "booster.landing_legs")
+            ),
+            footpad_radius_m=float(
+                _require_field(legs_raw, "footpad_radius_m", "booster.landing_legs")
+            ),
+        ),
+        spawn=BoosterSpawnConfig(
+            testbench_com_z_m=float(
+                _require_field(spawn_raw, "testbench_com_z_m", "booster.spawn")
+            ),
+            testbench_xy_m=_as_vec2(
+                _require_field(spawn_raw, "testbench_xy_m", "booster.spawn"),
+                "booster.spawn.testbench_xy_m",
+            ),
+        ),
+    )
+
+
+def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
+    """Parse and validate `atmosphere.yaml` into an `AtmosphereConfig`."""
+    isa_raw = _require_section(raw, "isa_reference", "atmosphere")
+    aero_raw = _require_section(raw, "aerodynamics", "atmosphere")
+    atp_raw = _require_section(raw, "aerothermal_plasma", "atmosphere")
+
+    return AtmosphereConfig(
+        isa=IsaReferenceConfig(
+            sea_level_pressure_pa=float(
+                _require_field(isa_raw, "sea_level_pressure_pa", "atmosphere.isa_reference")
+            ),
+            sea_level_temperature_k=float(
+                _require_field(isa_raw, "sea_level_temperature_k", "atmosphere.isa_reference")
+            ),
+            sea_level_density_kgpm3=float(
+                _require_field(isa_raw, "sea_level_density_kgpm3", "atmosphere.isa_reference")
+            ),
+            scale_height_m=float(
+                _require_field(isa_raw, "scale_height_m", "atmosphere.isa_reference")
+            ),
+            specific_gas_constant_j_pkgk=float(
+                _require_field(isa_raw, "specific_gas_constant_j_pkgk", "atmosphere.isa_reference")
+            ),
+            heat_capacity_ratio_gamma=float(
+                _require_field(isa_raw, "heat_capacity_ratio_gamma", "atmosphere.isa_reference")
+            ),
+            earth_mean_radius_m=float(
+                _require_field(isa_raw, "earth_mean_radius_m", "atmosphere.isa_reference")
+            ),
+        ),
+        aerodynamics=AeroCoefficientsConfig(
+            reference_area_m2=float(
+                _require_field(aero_raw, "reference_area_m2", "atmosphere.aerodynamics")
+            ),
+            subsonic_axial_cd=float(
+                _require_field(aero_raw, "subsonic_axial_cd", "atmosphere.aerodynamics")
+            ),
+            transonic_peak_axial_cd=float(
+                _require_field(aero_raw, "transonic_peak_axial_cd", "atmosphere.aerodynamics")
+            ),
+            supersonic_axial_cd=float(
+                _require_field(aero_raw, "supersonic_axial_cd", "atmosphere.aerodynamics")
+            ),
+            normal_force_cn_alpha_per_rad=float(
+                _require_field(aero_raw, "normal_force_cn_alpha_per_rad", "atmosphere.aerodynamics")
+            ),
+        ),
+        aerothermal_plasma=AeroThermalPlasmaConfig(
+            sutton_graves_k=float(
+                _require_field(atp_raw, "sutton_graves_k", "atmosphere.aerothermal_plasma")
+            ),
+            effective_blunt_radius_m=float(
+                _require_field(atp_raw, "effective_blunt_radius_m", "atmosphere.aerothermal_plasma")
+            ),
+            srp_entry_burn_heat_attenuation=float(
+                _require_field(
+                    atp_raw, "srp_entry_burn_heat_attenuation", "atmosphere.aerothermal_plasma"
+                )
+            ),
+            tps_initial_temp_k=float(
+                _require_field(atp_raw, "tps_initial_temp_k", "atmosphere.aerothermal_plasma")
+            ),
+            tps_max_safe_temp_k=float(
+                _require_field(atp_raw, "tps_max_safe_temp_k", "atmosphere.aerothermal_plasma")
+            ),
+            tps_thermal_mass_j_pk=float(
+                _require_field(atp_raw, "tps_thermal_mass_j_pk", "atmosphere.aerothermal_plasma")
+            ),
+            tps_emissivity=float(
+                _require_field(atp_raw, "tps_emissivity", "atmosphere.aerothermal_plasma")
+            ),
+            plasma_onset_heat_flux_kwpm2=float(
+                _require_field(
+                    atp_raw, "plasma_onset_heat_flux_kwpm2", "atmosphere.aerothermal_plasma"
+                )
+            ),
+            plasma_full_sheath_heat_flux_kwpm2=float(
+                _require_field(
+                    atp_raw, "plasma_full_sheath_heat_flux_kwpm2", "atmosphere.aerothermal_plasma"
+                )
+            ),
+            gps_l1_carrier_freq_ghz=float(
+                _require_field(atp_raw, "gps_l1_carrier_freq_ghz", "atmosphere.aerothermal_plasma")
+            ),
+            blackout_plasma_freq_threshold_ghz=float(
+                _require_field(
+                    atp_raw,
+                    "blackout_plasma_freq_threshold_ghz",
+                    "atmosphere.aerothermal_plasma",
+                )
+            ),
         ),
     )
 
 
 def _parse_camera_spec(raw: dict[str, Any], source: str) -> CameraSpecConfig:
-    """Parse a single camera specification mapping."""
+    """Parse a single onboard camera specification mapping."""
     return CameraSpecConfig(
         name=str(_require_field(raw, "name", source)),
         width_px=int(_require_field(raw, "width_px", source)),
@@ -249,36 +426,39 @@ def _parse_camera_spec(raw: dict[str, Any], source: str) -> CameraSpecConfig:
         mount_position_m=_as_vec3(
             _require_field(raw, "mount_position_m", source), f"{source}.mount_position_m"
         ),
-        pitch_down_deg=float(raw.get("pitch_down_deg", 0.0)),
+        pitch_down_deg=float(raw.get("pitch_down_deg", 90.0)),
     )
 
 
 def _parse_sensors_config(raw: dict[str, Any]) -> SensorsConfig:
     """Parse and validate `sensors.yaml` into a `SensorsConfig`."""
     cameras_raw = _require_section(raw, "cameras", "sensors")
-    front_raw = _require_section(cameras_raw, "front", "sensors.cameras")
-    downward_raw = _require_section(cameras_raw, "downward", "sensors.cameras")
-    aruco_raw = _require_section(raw, "aruco", "sensors")
+    inter_raw = _require_section(cameras_raw, "interstage", "sensors.cameras")
+    belly_raw = _require_section(cameras_raw, "belly", "sensors.cameras")
+    fid_raw = _require_section(raw, "pad_fiducials", "sensors")
     imu_raw = _require_section(raw, "imu", "sensors")
-    rf_raw = _require_section(raw, "rangefinder", "sensors")
-    bat_raw = _require_section(raw, "battery", "sensors")
+    rad_raw = _require_section(raw, "radar_altimeter", "sensors")
+    bus_raw = _require_section(raw, "avionics_bus", "sensors")
 
-    marker_ids_raw = _require_field(aruco_raw, "marker_ids", "sensors.aruco")
-    if not isinstance(marker_ids_raw, list | tuple):
-        raise ConfigurationError("sensors.aruco.marker_ids must be a sequence of integers.")
+    macro_ids = _require_field(fid_raw, "macro_marker_ids", "sensors.pad_fiducials")
+    micro_ids = _require_field(fid_raw, "micro_marker_ids", "sensors.pad_fiducials")
+    if not isinstance(macro_ids, list | tuple) or not isinstance(micro_ids, list | tuple):
+        raise ConfigurationError("pad_fiducials marker ID lists must be integer sequences.")
 
     return SensorsConfig(
-        front_camera=_parse_camera_spec(front_raw, "sensors.cameras.front"),
-        downward_camera=_parse_camera_spec(downward_raw, "sensors.cameras.downward"),
-        aruco=ArUcoConfig(
-            dictionary_name=str(_require_field(aruco_raw, "dictionary_name", "sensors.aruco")),
-            marker_ids=tuple(int(item) for item in marker_ids_raw),
-            marker_size_m=float(_require_field(aruco_raw, "marker_size_m", "sensors.aruco")),
+        interstage_camera=_parse_camera_spec(inter_raw, "sensors.cameras.interstage"),
+        belly_camera=_parse_camera_spec(belly_raw, "sensors.cameras.belly"),
+        pad_fiducials=PadFiducialsConfig(
+            dictionary_name=str(
+                _require_field(fid_raw, "dictionary_name", "sensors.pad_fiducials")
+            ),
+            macro_marker_ids=tuple(int(item) for item in macro_ids),
+            micro_marker_ids=tuple(int(item) for item in micro_ids),
             overlay_box_thickness_px=int(
-                _require_field(aruco_raw, "overlay_box_thickness_px", "sensors.aruco")
+                _require_field(fid_raw, "overlay_box_thickness_px", "sensors.pad_fiducials")
             ),
             overlay_font_scale=float(
-                _require_field(aruco_raw, "overlay_font_scale", "sensors.aruco")
+                _require_field(fid_raw, "overlay_font_scale", "sensors.pad_fiducials")
             ),
         ),
         imu=ImuSensorConfig(
@@ -294,124 +474,95 @@ def _parse_sensors_config(raw: dict[str, Any]) -> SensorsConfig:
             ),
             gyro_bias_walk_std=float(_require_field(imu_raw, "gyro_bias_walk_std", "sensors.imu")),
         ),
-        rangefinder=RangefinderConfig(
-            site_name=str(_require_field(rf_raw, "site_name", "sensors.rangefinder")),
-            sensor_name=str(_require_field(rf_raw, "sensor_name", "sensors.rangefinder")),
-            min_range_m=float(_require_field(rf_raw, "min_range_m", "sensors.rangefinder")),
-            max_range_m=float(_require_field(rf_raw, "max_range_m", "sensors.rangefinder")),
-            noise_std_m=float(_require_field(rf_raw, "noise_std_m", "sensors.rangefinder")),
+        radar_altimeter=RadarAltimeterConfig(
+            site_name=str(_require_field(rad_raw, "site_name", "sensors.radar_altimeter")),
+            sensor_name=str(_require_field(rad_raw, "sensor_name", "sensors.radar_altimeter")),
+            min_range_m=float(_require_field(rad_raw, "min_range_m", "sensors.radar_altimeter")),
+            max_range_m=float(_require_field(rad_raw, "max_range_m", "sensors.radar_altimeter")),
+            noise_std_m=float(_require_field(rad_raw, "noise_std_m", "sensors.radar_altimeter")),
         ),
-        battery=BatterySensorConfig(
-            cell_count=int(_require_field(bat_raw, "cell_count", "sensors.battery")),
-            full_voltage_v=float(_require_field(bat_raw, "full_voltage_v", "sensors.battery")),
-            nominal_voltage_v=float(
-                _require_field(bat_raw, "nominal_voltage_v", "sensors.battery")
+        avionics_bus=AvionicsBusConfig(
+            nominal_bus_voltage_v=float(
+                _require_field(bus_raw, "nominal_bus_voltage_v", "sensors.avionics_bus")
             ),
-            empty_voltage_v=float(_require_field(bat_raw, "empty_voltage_v", "sensors.battery")),
-            low_battery_pct=float(_require_field(bat_raw, "low_battery_pct", "sensors.battery")),
-            critical_battery_pct=float(
-                _require_field(bat_raw, "critical_battery_pct", "sensors.battery")
+            full_bus_voltage_v=float(
+                _require_field(bus_raw, "full_bus_voltage_v", "sensors.avionics_bus")
             ),
-            idle_armed_current_a=float(
-                _require_field(bat_raw, "idle_armed_current_a", "sensors.battery")
+            min_bus_voltage_v=float(
+                _require_field(bus_raw, "min_bus_voltage_v", "sensors.avionics_bus")
             ),
-            hover_current_a=float(_require_field(bat_raw, "hover_current_a", "sensors.battery")),
-            max_load_extra_current_a=float(
-                _require_field(bat_raw, "max_load_extra_current_a", "sensors.battery")
+            low_propellant_warning_pct=float(
+                _require_field(bus_raw, "low_propellant_warning_pct", "sensors.avionics_bus")
+            ),
+            critical_propellant_pct=float(
+                _require_field(bus_raw, "critical_propellant_pct", "sensors.avionics_bus")
+            ),
+            idle_bus_current_a=float(
+                _require_field(bus_raw, "idle_bus_current_a", "sensors.avionics_bus")
+            ),
+            active_tvc_current_a=float(
+                _require_field(bus_raw, "active_tvc_current_a", "sensors.avionics_bus")
             ),
             load_voltage_sag_v=float(
-                _require_field(bat_raw, "load_voltage_sag_v", "sensors.battery")
+                _require_field(bus_raw, "load_voltage_sag_v", "sensors.avionics_bus")
             ),
         ),
     )
 
 
-def _parse_world_config(raw: dict[str, Any]) -> WorldConfig:
-    """Parse and validate `orchard.yaml` into a `WorldConfig`."""
-    ground_raw = _require_section(raw, "ground", "world")
-    pad_raw = _require_section(raw, "landing_pad", "world")
-    orchard_raw = _require_section(raw, "orchard", "world")
-    trees_raw = raw.get("phase0_trees", [])
-    if not isinstance(trees_raw, list):
-        raise ConfigurationError("world.phase0_trees must be a list of tree entries.")
+def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
+    """Parse and validate `landing_zone.yaml` into a `LandingZoneConfig`."""
+    ground_raw = _require_section(raw, "ground", "landing_zone")
+    pad_raw = _require_section(raw, "landing_pad", "landing_zone")
 
-    parsed_trees = tuple(
-        TreePlacementConfig(
-            tree_id=str(_require_field(item, "tree_id", f"world.phase0_trees[{idx}]")),
-            x_m=float(_require_field(item, "x_m", f"world.phase0_trees[{idx}]")),
-            y_m=float(_require_field(item, "y_m", f"world.phase0_trees[{idx}]")),
-            trunk_height_m=float(
-                _require_field(item, "trunk_height_m", f"world.phase0_trees[{idx}]")
-            ),
-            trunk_radius_m=float(
-                _require_field(item, "trunk_radius_m", f"world.phase0_trees[{idx}]")
-            ),
-            canopy_radius_m=float(
-                _require_field(item, "canopy_radius_m", f"world.phase0_trees[{idx}]")
-            ),
-            lemon_count=int(_require_field(item, "lemon_count", f"world.phase0_trees[{idx}]")),
-            rotation_rad=float(
-                _require_field(item, "rotation_rad", f"world.phase0_trees[{idx}]")
-            ),
-        )
-        for idx, item in enumerate(trees_raw)
-    )
-
-    return WorldConfig(
+    return LandingZoneConfig(
         ground=GroundConfig(
-            half_extent_m=float(_require_field(ground_raw, "half_extent_m", "world.ground")),
-            checker_repeat=int(_require_field(ground_raw, "checker_repeat", "world.ground")),
+            half_extent_m=float(
+                _require_field(ground_raw, "half_extent_m", "landing_zone.ground")
+            ),
+            checker_repeat=int(
+                _require_field(ground_raw, "checker_repeat", "landing_zone.ground")
+            ),
         ),
         landing_pad=LandingPadConfig(
-            size_m=float(_require_field(pad_raw, "size_m", "world.landing_pad")),
-            thickness_m=float(_require_field(pad_raw, "thickness_m", "world.landing_pad")),
+            name=str(_require_field(pad_raw, "name", "landing_zone.landing_pad")),
+            radius_m=float(_require_field(pad_raw, "radius_m", "landing_zone.landing_pad")),
+            thickness_m=float(_require_field(pad_raw, "thickness_m", "landing_zone.landing_pad")),
             center_m=_as_vec3(
-                _require_field(pad_raw, "center_m", "world.landing_pad"),
-                "world.landing_pad.center_m",
+                _require_field(pad_raw, "center_m", "landing_zone.landing_pad"),
+                "landing_zone.landing_pad.center_m",
             ),
-            texture_size_px=int(_require_field(pad_raw, "texture_size_px", "world.landing_pad")),
-            marker_offset_ratio=float(
-                _require_field(pad_raw, "marker_offset_ratio", "world.landing_pad")
+            texture_size_px=int(
+                _require_field(pad_raw, "texture_size_px", "landing_zone.landing_pad")
             ),
-            marker_size_ratio=float(
-                _require_field(pad_raw, "marker_size_ratio", "world.landing_pad")
+            outer_ring_radius_ratio=float(
+                _require_field(pad_raw, "outer_ring_radius_ratio", "landing_zone.landing_pad")
             ),
-            border_ratio=float(_require_field(pad_raw, "border_ratio", "world.landing_pad")),
-            crosshair_half_ratio=float(
-                _require_field(pad_raw, "crosshair_half_ratio", "world.landing_pad")
+            inner_ring_radius_ratio=float(
+                _require_field(pad_raw, "inner_ring_radius_ratio", "landing_zone.landing_pad")
             ),
-            crosshair_thickness_ratio=float(
-                _require_field(pad_raw, "crosshair_thickness_ratio", "world.landing_pad")
+            ring_stroke_ratio=float(
+                _require_field(pad_raw, "ring_stroke_ratio", "landing_zone.landing_pad")
+            ),
+            x_emblem_half_ratio=float(
+                _require_field(pad_raw, "x_emblem_half_ratio", "landing_zone.landing_pad")
+            ),
+            macro_marker_offset_ratio=float(
+                _require_field(pad_raw, "macro_marker_offset_ratio", "landing_zone.landing_pad")
+            ),
+            macro_marker_size_ratio=float(
+                _require_field(pad_raw, "macro_marker_size_ratio", "landing_zone.landing_pad")
+            ),
+            micro_marker_offset_ratio=float(
+                _require_field(pad_raw, "micro_marker_offset_ratio", "landing_zone.landing_pad")
+            ),
+            micro_marker_size_ratio=float(
+                _require_field(pad_raw, "micro_marker_size_ratio", "landing_zone.landing_pad")
             ),
             landing_tolerance_radius_m=float(
-                _require_field(pad_raw, "landing_tolerance_radius_m", "world.landing_pad")
+                _require_field(pad_raw, "landing_tolerance_radius_m", "landing_zone.landing_pad")
             ),
         ),
-        orchard=OrchardSpecConfig(
-            enabled=bool(_require_field(orchard_raw, "enabled", "world.orchard")),
-            min_trees=int(_require_field(orchard_raw, "min_trees", "world.orchard")),
-            max_trees=int(_require_field(orchard_raw, "max_trees", "world.orchard")),
-            min_lemons_per_tree=int(
-                _require_field(orchard_raw, "min_lemons_per_tree", "world.orchard")
-            ),
-            max_lemons_per_tree=int(
-                _require_field(orchard_raw, "max_lemons_per_tree", "world.orchard")
-            ),
-            pad_exclusion_radius_m=float(
-                _require_field(orchard_raw, "pad_exclusion_radius_m", "world.orchard")
-            ),
-            lemon_radius_m=float(_require_field(orchard_raw, "lemon_radius_m", "world.orchard")),
-            tree_collider_radius_ratio=float(
-                _require_field(orchard_raw, "tree_collider_radius_ratio", "world.orchard")
-            ),
-            tree_collider_height_ratio=float(
-                _require_field(orchard_raw, "tree_collider_height_ratio", "world.orchard")
-            ),
-            min_tree_gap_diameters=float(
-                _require_field(orchard_raw, "min_tree_gap_diameters", "world.orchard")
-            ),
-        ),
-        phase0_trees=parsed_trees,
     )
 
 
@@ -423,30 +574,24 @@ def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
         phase=int(_require_field(mission_raw, "phase", "mission")),
         default_seed=int(_require_field(mission_raw, "default_seed", "mission")),
         auto_record=bool(_require_field(mission_raw, "auto_record", "mission")),
-        enable_orchard=bool(_require_field(mission_raw, "enable_orchard", "mission")),
+        testbench_hover_assist=bool(
+            _require_field(mission_raw, "testbench_hover_assist", "mission")
+        ),
+        initial_legs_deployed=bool(
+            _require_field(mission_raw, "initial_legs_deployed", "mission")
+        ),
         enable_sensor_noise=bool(_require_field(mission_raw, "enable_sensor_noise", "mission")),
     )
 
 
 def _compute_config_hash(payloads: dict[str, dict[str, Any]]) -> str:
-    """Compute a deterministic SHA-256 hex digest for all loaded YAML dictionaries.
-
-    Args:
-        payloads: Mapping from logical config file name to parsed dict.
-
-    Returns:
-        64-character lowercase hexadecimal SHA-256 digest.
-    """
+    """Compute a deterministic SHA-256 hex digest across all loaded YAML dictionaries."""
     canonical = json.dumps(payloads, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(canonical).hexdigest()
 
 
 def resolve_default_config_dir() -> Path:
-    """Resolve the configuration directory from environment or repository root.
-
-    Returns:
-        Absolute path to the `configs/` directory.
-    """
+    """Resolve the configuration directory from environment or repository root."""
     env_dir = os.environ.get(DEFAULT_CONFIG_DIR_ENV)
     if env_dir:
         return Path(env_dir).resolve()
@@ -458,20 +603,7 @@ def load_app_config(
     config_dir: Path | str | None = None,
     mission_relpath: str | None = None,
 ) -> AppConfig:
-    """Load, validate, and hash the complete CitrusGuard-Sim configuration bundle.
-
-    Args:
-        config_dir: Optional path to the `configs/` directory. Defaults to `CONFIG_DIR`
-            environment variable or repository `configs/`.
-        mission_relpath: Optional mission YAML path relative to `config_dir`. Defaults
-            to `MISSION_CONFIG` environment variable or `missions/phase0_teleop.yaml`.
-
-    Returns:
-        Validated immutable `AppConfig` instance.
-
-    Raises:
-        ConfigurationError: If any YAML file is missing, invalid, or violates invariants.
-    """
+    """Load, validate, and hash the complete BoosterLanding-Sim configuration bundle."""
     base_dir = (
         Path(config_dir).resolve()
         if config_dir is not None
@@ -484,23 +616,29 @@ def load_app_config(
     )
 
     sim_raw = _read_yaml_mapping(base_dir / SIMULATION_YAML_RELPATH)
+    booster_raw = _read_yaml_mapping(base_dir / BOOSTER_YAML_RELPATH)
+    atmosphere_raw = _read_yaml_mapping(base_dir / ATMOSPHERE_YAML_RELPATH)
     sensors_raw = _read_yaml_mapping(base_dir / SENSORS_YAML_RELPATH)
-    world_raw = _read_yaml_mapping(base_dir / ORCHARD_YAML_RELPATH)
+    lz_raw = _read_yaml_mapping(base_dir / LANDING_ZONE_YAML_RELPATH)
     mission_raw = _read_yaml_mapping(base_dir / resolved_mission_rel)
 
     config_hash = _compute_config_hash(
         {
             "simulation": sim_raw,
+            "booster": booster_raw,
+            "atmosphere": atmosphere_raw,
             "sensors": sensors_raw,
-            "world": world_raw,
+            "landing_zone": lz_raw,
             "mission": mission_raw,
         }
     )
 
     return AppConfig(
         simulation=_parse_simulation_config(sim_raw),
+        booster=_parse_booster_config(booster_raw),
+        atmosphere=_parse_atmosphere_config(atmosphere_raw),
         sensors=_parse_sensors_config(sensors_raw),
-        world=_parse_world_config(world_raw),
+        landing_zone=_parse_landing_zone_config(lz_raw),
         mission=_parse_mission_config(mission_raw),
         config_hash=config_hash,
     )

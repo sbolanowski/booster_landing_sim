@@ -5,7 +5,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     CONFIG_DIR=/app/configs \
     ARTIFACTS_DIR=/app/artifacts \
-    MISSION_CONFIG=missions/phase0_teleop.yaml \
+    MISSION_CONFIG=missions/phase0_testbench.yaml \
     SIM_MODE=live \
     SIM_CORE_URL=http://sim_core:8001
 

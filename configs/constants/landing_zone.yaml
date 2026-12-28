@@ -1,0 +1,22 @@
+# Terrestrial Landing Zone LZ-1 geometry, SpaceX-style concentric target rings,
+# and nested macro/micro ArUco fiducial layout for uninterrupted high-to-zero-altitude vision lock.
+
+ground:
+  half_extent_m: 320.0
+  checker_repeat: 32
+
+landing_pad:
+  name: "LZ-1"
+  radius_m: 18.0
+  thickness_m: 0.30
+  center_m: [0.0, 0.0, 0.15]
+  texture_size_px: 2048
+  outer_ring_radius_ratio: 0.90
+  inner_ring_radius_ratio: 0.36
+  ring_stroke_ratio: 0.018
+  x_emblem_half_ratio: 0.11
+  macro_marker_offset_ratio: 0.52
+  macro_marker_size_ratio: 0.12
+  micro_marker_offset_ratio: 0.17
+  micro_marker_size_ratio: 0.055
+  landing_tolerance_radius_m: 4.5

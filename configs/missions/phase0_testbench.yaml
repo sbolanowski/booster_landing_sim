@@ -1,0 +1,10 @@
+# Phase 0 mission preset: Falcon 9 class booster testbench above concrete Landing Zone LZ-1.
+
+mission:
+  name: "phase0_testbench"
+  phase: 0
+  default_seed: 42
+  auto_record: false
+  testbench_hover_assist: true
+  initial_legs_deployed: true
+  enable_sensor_noise: false

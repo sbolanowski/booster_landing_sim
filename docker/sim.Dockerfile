@@ -6,7 +6,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     MUJOCO_GL=osmesa \
     CONFIG_DIR=/app/configs \
     ARTIFACTS_DIR=/app/artifacts \
-    MISSION_CONFIG=missions/phase0_teleop.yaml
+    MISSION_CONFIG=missions/phase0_testbench.yaml
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \

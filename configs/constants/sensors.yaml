@@ -1,49 +1,49 @@
-# Sensor specifications: dual cameras, 4-ArUco detection settings, IMU, and 1D rangefinder.
+# Onboard booster sensor suite: interstage downlink camera, downward belly landing-pad camera,
+# 8-marker nested multi-scale pad fiducials, tactical 6-axis IMU, radar altimeter, and 28V avionics bus.
 
 cameras:
-  front:
-    name: "front_cam"
+  interstage:
+    name: "interstage_cam"
     width_px: 720
     height_px: 450
-    fovy_deg: 68.0
-    mount_position_m: [0.11, 0.0, 0.01]
-    pitch_down_deg: 10.0
-  downward:
-    name: "downward_cam"
+    fovy_deg: 74.0
+    mount_position_m: [2.25, 0.0, 17.6]
+    pitch_down_deg: 82.0
+  belly:
+    name: "belly_cam"
     width_px: 480
     height_px: 360
-    fovy_deg: 72.0
-    mount_position_m: [0.0, 0.0, -0.045]
+    fovy_deg: 76.0
+    mount_position_m: [1.15, 0.0, -20.4]
+    pitch_down_deg: 90.0
 
-aruco:
+pad_fiducials:
   dictionary_name: "DICT_4X4_50"
-  marker_ids: [0, 1, 2, 3]
-  marker_size_m: 0.24
+  macro_marker_ids: [0, 1, 2, 3]
+  micro_marker_ids: [4, 5, 6, 7]
   overlay_box_thickness_px: 2
   overlay_font_scale: 0.55
 
 imu:
   noise_enabled: false
-  accel_noise_std_mps2: 0.04
-  gyro_noise_std_radps: 0.008
-  accel_bias_walk_std: 0.002
-  gyro_bias_walk_std: 0.0005
+  accel_noise_std_mps2: 0.035
+  gyro_noise_std_radps: 0.005
+  accel_bias_walk_std: 0.0015
+  gyro_bias_walk_std: 0.0004
 
-rangefinder:
-  site_name: "downward_rangefinder_site"
-  sensor_name: "downward_rangefinder"
-  min_range_m: 0.03
-  max_range_m: 10.0
-  noise_std_m: 0.015
+radar_altimeter:
+  site_name: "belly_radar_alt_site"
+  sensor_name: "belly_radar_alt"
+  min_range_m: 0.05
+  max_range_m: 1500.0
+  noise_std_m: 0.04
 
-battery:
-  cell_count: 3
-  full_voltage_v: 12.6
-  nominal_voltage_v: 11.1
-  empty_voltage_v: 9.9
-  low_battery_pct: 20.0
-  critical_battery_pct: 12.0
-  idle_armed_current_a: 4.5
-  hover_current_a: 12.0
-  max_load_extra_current_a: 8.0
-  load_voltage_sag_v: 0.35
+avionics_bus:
+  nominal_bus_voltage_v: 28.0
+  full_bus_voltage_v: 29.4
+  min_bus_voltage_v: 24.2
+  low_propellant_warning_pct: 20.0
+  critical_propellant_pct: 10.0
+  idle_bus_current_a: 6.5
+  active_tvc_current_a: 24.0
+  load_voltage_sag_v: 0.65

@@ -1,172 +1,86 @@
-"""Immutable typed configuration models validated at startup."""
+"""Immutable typed aerospace configuration models validated at startup."""
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
 from sim_core.config.constants import (
     MAX_JPEG_QUALITY,
     MIN_IMAGE_DIMENSION_PX,
     MIN_JPEG_QUALITY,
-    REQUIRED_ARUCO_MARKER_COUNT,
+    QUADRANT_MARKER_COUNT,
     SUPPORTED_ARUCO_DICTIONARIES,
+    VECTOR2_LENGTH,
     VECTOR3_LENGTH,
 )
 
 
 class ConfigurationError(ValueError):
-    """Raised when configuration files are missing, malformed, or violate invariants."""
+    """Raised when configuration files are missing, malformed, or violate physical invariants."""
 
 
 @dataclass(frozen=True)
 class TimingConfig:
-    """Simulation timing, streaming cadence, and flight budget configuration.
-
-    Attributes:
-        physics_dt_s: Fixed MuJoCo integration timestep in seconds.
-        telemetry_rate_hz: Target telemetry broadcast rate in Hz.
-        camera_rate_hz: Target dual-camera capture/broadcast rate in Hz.
-        autonomy_budget_s: Total flight autonomy cap in seconds.
-        teleop_deadman_timeout_s: Timeout after which stale teleop commands decay to zero.
-    """
+    """Simulation fixed-timestep, streaming cadence, and dead-man timeout settings."""
 
     physics_dt_s: float
     telemetry_rate_hz: float
     camera_rate_hz: float
-    autonomy_budget_s: float
-    teleop_deadman_timeout_s: float
+    max_episode_duration_s: float
+    command_deadman_timeout_s: float
     max_catchup_substeps: int = 4
-    downward_camera_stride: int = 2
+    belly_camera_stride: int = 2
 
     def __post_init__(self) -> None:
         """Validate timing invariants."""
         if self.physics_dt_s <= 0.0:
             raise ConfigurationError("timing.physics_dt_s must be positive.")
-        if self.telemetry_rate_hz <= 0.0:
-            raise ConfigurationError("timing.telemetry_rate_hz must be positive.")
-        if self.camera_rate_hz <= 0.0:
-            raise ConfigurationError("timing.camera_rate_hz must be positive.")
-        if self.autonomy_budget_s <= 0.0:
-            raise ConfigurationError("timing.autonomy_budget_s must be positive.")
-        if self.teleop_deadman_timeout_s <= 0.0:
-            raise ConfigurationError("timing.teleop_deadman_timeout_s must be positive.")
-        if self.max_catchup_substeps < 1:
-            raise ConfigurationError("timing.max_catchup_substeps must be at least 1.")
-        if self.downward_camera_stride < 1:
-            raise ConfigurationError("timing.downward_camera_stride must be at least 1.")
+        if self.telemetry_rate_hz <= 0.0 or self.camera_rate_hz <= 0.0:
+            raise ConfigurationError("timing telemetry/camera rates must be positive.")
+        if self.max_episode_duration_s <= 0.0:
+            raise ConfigurationError("timing.max_episode_duration_s must be positive.")
+        if self.command_deadman_timeout_s <= 0.0:
+            raise ConfigurationError("timing.command_deadman_timeout_s must be positive.")
+        if self.max_catchup_substeps < 1 or self.belly_camera_stride < 1:
+            raise ConfigurationError("timing substeps and camera stride must be >= 1.")
 
 
 @dataclass(frozen=True)
-class DroneConfig:
-    """Quadrotor physical geometry, inertia, and low-level stabilization gains.
+class TestbenchControlConfig:
+    """Phase 0 manual/assisted testbench velocity, attitude, and TVC tracking gains."""
 
-    Attributes:
-        mass_kg: Quadrotor total mass in kilograms.
-        arm_length_m: Distance from body center to each rotor hub in meters.
-        body_half_size_m: Half-extents `(hx, hy, hz)` of the central chassis box in meters.
-        rotor_radius_m: Visual/aerodynamic rotor disk radius in meters.
-        rotor_height_m: Visual rotor disk thickness in meters.
-        spawn_position_m: Initial spawn `(x, y, z)` position in world ENU meters.
-        gravity_mps2: Gravitational acceleration magnitude in m/s^2.
-        velocity_kp_xy: Horizontal velocity tracking gain (N/(m/s) per kg equivalent).
-        velocity_kp_z: Vertical velocity tracking gain.
-        attitude_kp_rp: Roll/pitch stabilizing proportional gain.
-        attitude_kd_rp: Roll/pitch stabilizing derivative damping gain.
-        yaw_rate_kp: Yaw rate tracking proportional gain.
-        max_tilt_rad: Maximum commanded roll/pitch tilt angle in radians.
-        linear_damping: Aerodynamic linear velocity damping factor.
-        angular_damping: Aerodynamic angular velocity damping factor.
-    """
-
-    mass_kg: float
-    arm_length_m: float
-    body_half_size_m: tuple[float, float, float]
-    rotor_radius_m: float
-    rotor_height_m: float
-    spawn_position_m: tuple[float, float, float]
-    gravity_mps2: float
+    max_horizontal_vel_mps: float
+    max_vertical_vel_mps: float
+    max_yaw_rate_radps: float
+    default_speed_scale: float
+    min_speed_scale: float
+    max_speed_scale: float
     velocity_kp_xy: float
     velocity_kp_z: float
     attitude_kp_rp: float
     attitude_kd_rp: float
     yaw_rate_kp: float
     max_tilt_rad: float
-    linear_damping: float
-    angular_damping: float
-    thrust_tau_s: float = 0.14
-    collider_half_size_m: tuple[float, float, float] = (0.18, 0.18, 0.055)
-    collider_z_offset_m: float = -0.045
 
     def __post_init__(self) -> None:
-        """Validate quadrotor physical invariants."""
-        if self.mass_kg <= 0.0:
-            raise ConfigurationError("drone.mass_kg must be positive.")
-        if self.arm_length_m <= 0.0:
-            raise ConfigurationError("drone.arm_length_m must be positive.")
-        if len(self.body_half_size_m) != VECTOR3_LENGTH or any(
-            v <= 0.0 for v in self.body_half_size_m
+        """Validate testbench control envelopes."""
+        if (
+            self.max_horizontal_vel_mps <= 0.0
+            or self.max_vertical_vel_mps <= 0.0
+            or self.max_yaw_rate_radps <= 0.0
         ):
-            raise ConfigurationError("drone.body_half_size_m must contain 3 positive values.")
-        if len(self.spawn_position_m) != VECTOR3_LENGTH:
-            raise ConfigurationError("drone.spawn_position_m must contain 3 coordinates.")
-        if self.gravity_mps2 <= 0.0:
-            raise ConfigurationError("drone.gravity_mps2 must be positive.")
-        if self.max_tilt_rad <= 0.0:
-            raise ConfigurationError("drone.max_tilt_rad must be positive.")
-        if self.thrust_tau_s <= 0.0:
-            raise ConfigurationError("drone.thrust_tau_s must be positive.")
-        if len(self.collider_half_size_m) != VECTOR3_LENGTH or any(
-            v <= 0.0 for v in self.collider_half_size_m
-        ):
-            raise ConfigurationError("drone.collider_half_size_m must contain 3 positive values.")
-
-
-@dataclass(frozen=True)
-class TeleopConfig:
-    """Manual teleoperation velocity bounds and speed-scaling settings.
-
-    Attributes:
-        max_linear_vel_xy_mps: Maximum horizontal body velocity in m/s.
-        max_linear_vel_z_mps: Maximum vertical velocity in m/s.
-        max_yaw_rate_radps: Maximum yaw angular rate in rad/s.
-        default_speed_scale: Initial UI speed multiplier.
-        min_speed_scale: Minimum permitted speed multiplier.
-        max_speed_scale: Maximum permitted speed multiplier.
-    """
-
-    max_linear_vel_xy_mps: float
-    max_linear_vel_z_mps: float
-    max_yaw_rate_radps: float
-    default_speed_scale: float
-    min_speed_scale: float
-    max_speed_scale: float
-
-    def __post_init__(self) -> None:
-        """Validate teleop bounds."""
-        if self.max_linear_vel_xy_mps <= 0.0:
-            raise ConfigurationError("teleop.max_linear_vel_xy_mps must be positive.")
-        if self.max_linear_vel_z_mps <= 0.0:
-            raise ConfigurationError("teleop.max_linear_vel_z_mps must be positive.")
-        if self.max_yaw_rate_radps <= 0.0:
-            raise ConfigurationError("teleop.max_yaw_rate_radps must be positive.")
+            raise ConfigurationError("testbench_control velocity/yaw limits must be positive.")
         if not (0.0 < self.min_speed_scale <= self.default_speed_scale <= self.max_speed_scale):
-            raise ConfigurationError("teleop speed scales must satisfy 0 < min <= default <= max.")
+            raise ConfigurationError(
+                "testbench_control speed scales must satisfy 0 < min <= default <= max."
+            )
+        if self.max_tilt_rad <= 0.0:
+            raise ConfigurationError("testbench_control.max_tilt_rad must be positive.")
 
 
 @dataclass(frozen=True)
-class GeofenceConfig:
-    """Axis-aligned world-frame flight safety boundary.
-
-    Attributes:
-        min_x_m: Minimum permitted X coordinate in world ENU meters.
-        max_x_m: Maximum permitted X coordinate in world ENU meters.
-        min_y_m: Minimum permitted Y coordinate in world ENU meters.
-        max_y_m: Maximum permitted Y coordinate in world ENU meters.
-        min_z_m: Minimum permitted Z coordinate in world ENU meters.
-        max_z_m: Maximum permitted Z coordinate in world ENU meters.
-        soft_margin_m: Margin before hard bounds where outward velocity is zeroed.
-    """
+class CorridorGeofenceConfig:
+    """Axis-aligned world-frame range-safety flight corridor."""
 
     min_x_m: float
     max_x_m: float
@@ -177,26 +91,20 @@ class GeofenceConfig:
     soft_margin_m: float
 
     def __post_init__(self) -> None:
-        """Validate geofence bounds ordering."""
+        """Validate flight corridor bounds ordering."""
         if self.min_x_m >= self.max_x_m:
-            raise ConfigurationError("geofence.min_x_m must be less than max_x_m.")
+            raise ConfigurationError("corridor_geofence.min_x_m must be less than max_x_m.")
         if self.min_y_m >= self.max_y_m:
-            raise ConfigurationError("geofence.min_y_m must be less than max_y_m.")
+            raise ConfigurationError("corridor_geofence.min_y_m must be less than max_y_m.")
         if self.min_z_m >= self.max_z_m:
-            raise ConfigurationError("geofence.min_z_m must be less than max_z_m.")
+            raise ConfigurationError("corridor_geofence.min_z_m must be less than max_z_m.")
         if self.soft_margin_m < 0.0:
-            raise ConfigurationError("geofence.soft_margin_m must be non-negative.")
+            raise ConfigurationError("corridor_geofence.soft_margin_m must be non-negative.")
 
 
 @dataclass(frozen=True)
 class TransportConfig:
-    """WebSocket queue, frame compression, and replay pagination settings.
-
-    Attributes:
-        ws_client_queue_size: Maximum queued frames per WebSocket subscriber before drop-oldest.
-        jpeg_quality: JPEG encoding quality percentage `[10, 100]`.
-        max_replay_points_per_request: Upper bound on telemetry rows returned in one replay call.
-    """
+    """WebSocket queue, frame compression, and replay pagination settings."""
 
     ws_client_queue_size: int
     jpeg_quality: int
@@ -216,50 +124,21 @@ class TransportConfig:
 
 @dataclass(frozen=True)
 class LandingQualityConfig:
-    """Touchdown detection and landing impact classification thresholds."""
+    """Booster 4-leg touchdown detection and structural impact thresholds."""
 
-    airborne_altitude_m: float = 0.35
-    touchdown_altitude_m: float = 0.19
-    soft_landing_max_vz_mps: float = 0.65
-
-    def __post_init__(self) -> None:
-        """Validate landing altitude hysteresis and impact threshold."""
-        if self.touchdown_altitude_m <= 0.0:
-            raise ConfigurationError("landing.touchdown_altitude_m must be positive.")
-        if self.airborne_altitude_m <= self.touchdown_altitude_m:
-            raise ConfigurationError(
-                "landing.airborne_altitude_m must exceed landing.touchdown_altitude_m."
-            )
-        if self.soft_landing_max_vz_mps <= 0.0:
-            raise ConfigurationError("landing.soft_landing_max_vz_mps must be positive.")
-
-
-@dataclass(frozen=True)
-class AcrobaticsConfig:
-    """Acrobatic 360-degree flip/roll maneuver tuning and safety parameters."""
-
-    min_altitude_m: float = 1.0
-    pop_duration_s: float = 0.16
-    pop_thrust_ratio: float = 1.85
-    flip_rate_radps: float = 11.5
-    flip_target_rad: float = 5.55
-    flip_thrust_ratio: float = 0.12
-    max_flip_duration_s: float = 0.68
-    recover_duration_s: float = 0.36
-    recover_vz_mps: float = 0.45
-    rate_kp: float = 0.36
-    stabilize_kd: float = 0.22
+    airborne_agl_m: float = 3.5
+    touchdown_agl_m: float = 0.55
+    soft_landing_max_vz_mps: float = 2.20
+    max_safe_tilt_deg: float = 6.0
 
     def __post_init__(self) -> None:
-        """Validate acrobatic maneuver physical bounds."""
-        if self.min_altitude_m <= 0.0:
-            raise ConfigurationError("acrobatics.min_altitude_m must be positive.")
-        if self.pop_duration_s < 0.0 or self.max_flip_duration_s <= 0.0:
-            raise ConfigurationError("acrobatics phase durations are invalid.")
-        if self.flip_rate_radps <= 0.0 or self.flip_target_rad <= 0.0:
-            raise ConfigurationError("acrobatics flip rate and target angle must be positive.")
-        if self.rate_kp <= 0.0 or self.stabilize_kd < 0.0:
-            raise ConfigurationError("acrobatics torque gains must be non-negative.")
+        """Validate touchdown AGL hysteresis and velocity/tilt bounds."""
+        if self.touchdown_agl_m <= 0.0:
+            raise ConfigurationError("landing.touchdown_agl_m must be positive.")
+        if self.airborne_agl_m <= self.touchdown_agl_m:
+            raise ConfigurationError("landing.airborne_agl_m must exceed touchdown_agl_m.")
+        if self.soft_landing_max_vz_mps <= 0.0 or self.max_safe_tilt_deg <= 0.0:
+            raise ConfigurationError("landing soft velocity and tilt limits must be positive.")
 
 
 @dataclass(frozen=True)
@@ -268,33 +147,251 @@ class SimulationConfig:
 
     schema_version: str
     timing: TimingConfig
-    drone: DroneConfig
-    teleop: TeleopConfig
-    geofence: GeofenceConfig
+    testbench_control: TestbenchControlConfig
+    corridor_geofence: CorridorGeofenceConfig
     transport: TransportConfig
-    landing: LandingQualityConfig = LandingQualityConfig()
-    acrobatics: AcrobaticsConfig = AcrobaticsConfig()
+    landing: LandingQualityConfig
+
+
+@dataclass(frozen=True)
+class BoosterGeometryConfig:
+    """Falcon-class first-stage booster structural dimensions in meters."""
+
+    total_height_m: float
+    fuselage_radius_m: float
+    octaweb_height_m: float
+    interstage_height_m: float
+    nozzle_length_m: float
+    nozzle_exit_radius_m: float
+    com_z_dry_from_base_m: float
+    com_z_wet_from_base_m: float
+
+    def __post_init__(self) -> None:
+        """Validate booster structural dimensions."""
+        if self.total_height_m <= 0.0 or self.fuselage_radius_m <= 0.0:
+            raise ConfigurationError("booster geometry height and radius must be positive.")
+        if self.octaweb_height_m <= 0.0 or self.interstage_height_m <= 0.0:
+            raise ConfigurationError("booster octaweb and interstage heights must be positive.")
+        if self.nozzle_length_m <= 0.0 or self.nozzle_exit_radius_m <= 0.0:
+            raise ConfigurationError("booster nozzle dimensions must be positive.")
+
+
+@dataclass(frozen=True)
+class BoosterMassConfig:
+    """Dry/propellant mass budget and dry-to-wet principal moments of inertia."""
+
+    dry_mass_kg: float
+    max_reentry_propellant_kg: float
+    testbench_propellant_kg: float
+    dry_inertia_ixx_iyy_kgm2: float
+    dry_inertia_izz_kgm2: float
+    wet_inertia_ixx_iyy_kgm2: float
+    wet_inertia_izz_kgm2: float
+
+    def __post_init__(self) -> None:
+        """Validate mass and inertia tensor invariants."""
+        if self.dry_mass_kg <= 0.0:
+            raise ConfigurationError("booster.mass.dry_mass_kg must be positive.")
+        if self.max_reentry_propellant_kg <= 0.0 or self.testbench_propellant_kg <= 0.0:
+            raise ConfigurationError("booster propellant masses must be positive.")
+        if self.testbench_propellant_kg > self.max_reentry_propellant_kg:
+            raise ConfigurationError(
+                "testbench_propellant_kg cannot exceed max_reentry_propellant_kg."
+            )
+        if (
+            self.dry_inertia_ixx_iyy_kgm2 <= 0.0
+            or self.dry_inertia_izz_kgm2 <= 0.0
+            or self.wet_inertia_ixx_iyy_kgm2 < self.dry_inertia_ixx_iyy_kgm2
+        ):
+            raise ConfigurationError("booster principal moments of inertia are invalid.")
+
+
+@dataclass(frozen=True)
+class BoosterPropulsionConfig:
+    """Merlin-class gimbaled landing engine thrust, Isp, throttle floor, and TVC specs."""
+
+    max_thrust_sl_n: float
+    max_thrust_vac_n: float
+    isp_sl_s: float
+    isp_vac_s: float
+    min_active_throttle: float
+    max_throttle: float
+    tvc_max_gimbal_deg: float
+    tvc_servo_tau_s: float
+    thrust_spool_tau_s: float
+    standard_gravity_mps2: float
+
+    def __post_init__(self) -> None:
+        """Validate propulsion and TVC limits."""
+        if not (0.0 < self.max_thrust_sl_n <= self.max_thrust_vac_n):
+            raise ConfigurationError("max_thrust_vac_n must be >= max_thrust_sl_n > 0.")
+        if not (0.0 < self.isp_sl_s <= self.isp_vac_s):
+            raise ConfigurationError("isp_vac_s must be >= isp_sl_s > 0.")
+        if not (0.0 < self.min_active_throttle < self.max_throttle <= 1.0):
+            raise ConfigurationError("throttle bounds must satisfy 0 < min < max <= 1.")
+        if self.tvc_max_gimbal_deg <= 0.0 or self.tvc_servo_tau_s <= 0.0:
+            raise ConfigurationError("TVC gimbal limit and servo time constant must be positive.")
+
+
+@dataclass(frozen=True)
+class BoosterControlSurfacesConfig:
+    """4 titanium Grid Fins, cold-gas RCS thrusters, and passive damping limits."""
+
+    grid_fin_z_from_com_m: float
+    grid_fin_span_m: float
+    grid_fin_chord_m: float
+    grid_fin_max_deflection_deg: float
+    grid_fin_servo_tau_s: float
+    rcs_max_pitch_yaw_torque_nm: float
+    rcs_max_roll_torque_nm: float
+    passive_linear_damping_ns_pm: float
+    passive_angular_damping_nms_prad: float
+
+    def __post_init__(self) -> None:
+        """Validate grid-fin and RCS parameters."""
+        if self.grid_fin_span_m <= 0.0 or self.grid_fin_chord_m <= 0.0:
+            raise ConfigurationError("grid fin dimensions must be positive.")
+        if self.grid_fin_max_deflection_deg <= 0.0 or self.grid_fin_servo_tau_s <= 0.0:
+            raise ConfigurationError("grid fin deflection limit and tau must be positive.")
+
+
+@dataclass(frozen=True)
+class BoosterLandingLegsConfig:
+    """4 hinged deployable carbon-fiber landing legs and compliant footpad geometry."""
+
+    leg_count: int
+    hinge_z_from_com_m: float
+    hinge_radial_offset_m: float
+    leg_length_m: float
+    stowed_angle_from_vertical_deg: float
+    deployed_angle_from_vertical_deg: float
+    deploy_duration_s: float
+    footpad_radius_m: float
+
+    def __post_init__(self) -> None:
+        """Validate 4-leg deployment kinematics."""
+        if self.leg_count != 4:
+            raise ConfigurationError("landing_legs.leg_count must be 4.")
+        if self.leg_length_m <= 0.0 or self.footpad_radius_m <= 0.0:
+            raise ConfigurationError("leg_length_m and footpad_radius_m must be positive.")
+        if not (
+            0.0
+            <= self.stowed_angle_from_vertical_deg
+            < self.deployed_angle_from_vertical_deg
+            < 85.0
+        ):
+            raise ConfigurationError("leg stowed/deployed angles are out of valid range.")
+        if self.deploy_duration_s <= 0.0:
+            raise ConfigurationError("landing_legs.deploy_duration_s must be positive.")
+
+
+@dataclass(frozen=True)
+class BoosterSpawnConfig:
+    """Initial spawn coordinates in World ENU meters."""
+
+    testbench_com_z_m: float
+    testbench_xy_m: tuple[float, float]
+
+    def __post_init__(self) -> None:
+        """Validate spawn coordinates."""
+        if self.testbench_com_z_m <= 0.0 or len(self.testbench_xy_m) != VECTOR2_LENGTH:
+            raise ConfigurationError("booster spawn coordinates are invalid.")
+
+
+@dataclass(frozen=True)
+class BoosterConfig:
+    """Root configuration parsed from `configs/constants/booster.yaml`."""
+
+    geometry: BoosterGeometryConfig
+    mass: BoosterMassConfig
+    propulsion: BoosterPropulsionConfig
+    surfaces: BoosterControlSurfacesConfig
+    landing_legs: BoosterLandingLegsConfig
+    spawn: BoosterSpawnConfig
+
+
+@dataclass(frozen=True)
+class IsaReferenceConfig:
+    """1976 US Standard Atmosphere reference constants."""
+
+    sea_level_pressure_pa: float
+    sea_level_temperature_k: float
+    sea_level_density_kgpm3: float
+    scale_height_m: float
+    specific_gas_constant_j_pkgk: float
+    heat_capacity_ratio_gamma: float
+    earth_mean_radius_m: float
+
+    def __post_init__(self) -> None:
+        """Validate atmospheric gas constants."""
+        if (
+            self.sea_level_pressure_pa <= 0.0
+            or self.sea_level_temperature_k <= 0.0
+            or self.sea_level_density_kgpm3 <= 0.0
+            or self.scale_height_m <= 0.0
+        ):
+            raise ConfigurationError("ISA reference sea-level constants must be positive.")
+
+
+@dataclass(frozen=True)
+class AeroCoefficientsConfig:
+    """Baseline compressible drag and normal-force coefficients."""
+
+    reference_area_m2: float
+    subsonic_axial_cd: float
+    transonic_peak_axial_cd: float
+    supersonic_axial_cd: float
+    normal_force_cn_alpha_per_rad: float
+
+    def __post_init__(self) -> None:
+        """Validate aerodynamic reference area and drag coefficients."""
+        if self.reference_area_m2 <= 0.0 or self.subsonic_axial_cd <= 0.0:
+            raise ConfigurationError("aerodynamics reference area and drag must be positive.")
+
+
+@dataclass(frozen=True)
+class AeroThermalPlasmaConfig:
+    """Sutton-Graves convective heating, TPS thermal shield, and plasma blackout thresholds."""
+
+    sutton_graves_k: float
+    effective_blunt_radius_m: float
+    srp_entry_burn_heat_attenuation: float
+    tps_initial_temp_k: float
+    tps_max_safe_temp_k: float
+    tps_thermal_mass_j_pk: float
+    tps_emissivity: float
+    plasma_onset_heat_flux_kwpm2: float
+    plasma_full_sheath_heat_flux_kwpm2: float
+    gps_l1_carrier_freq_ghz: float
+    blackout_plasma_freq_threshold_ghz: float
+
+    def __post_init__(self) -> None:
+        """Validate aerothermal and plasma parameters."""
+        if self.sutton_graves_k <= 0.0 or self.effective_blunt_radius_m <= 0.0:
+            raise ConfigurationError("Sutton-Graves heating parameters must be positive.")
+        if not (0.0 < self.plasma_onset_heat_flux_kwpm2 < self.plasma_full_sheath_heat_flux_kwpm2):
+            raise ConfigurationError("plasma heat-flux thresholds must satisfy 0 < onset < full.")
+
+
+@dataclass(frozen=True)
+class AtmosphereConfig:
+    """Root configuration parsed from `configs/constants/atmosphere.yaml`."""
+
+    isa: IsaReferenceConfig
+    aerodynamics: AeroCoefficientsConfig
+    aerothermal_plasma: AeroThermalPlasmaConfig
 
 
 @dataclass(frozen=True)
 class CameraSpecConfig:
-    """Camera optics, resolution, and mount geometry.
-
-    Attributes:
-        name: MuJoCo camera identifier.
-        width_px: Horizontal resolution in pixels.
-        height_px: Vertical resolution in pixels.
-        fovy_deg: Vertical field of view in degrees.
-        mount_position_m: Body-frame `(x, y, z)` mount offset in meters.
-        pitch_down_deg: Downward pitch angle in degrees for forward-facing mounts.
-    """
+    """Onboard booster camera optics, resolution, and mount geometry."""
 
     name: str
     width_px: int
     height_px: int
     fovy_deg: float
     mount_position_m: tuple[float, float, float]
-    pitch_down_deg: float = 0.0
+    pitch_down_deg: float = 90.0
 
     def __post_init__(self) -> None:
         """Validate camera specification invariants."""
@@ -311,35 +408,38 @@ class CameraSpecConfig:
 
 
 @dataclass(frozen=True)
-class ArUcoConfig:
-    """ArUco dictionary, marker IDs, and HUD overlay rendering settings."""
+class PadFiducialsConfig:
+    """Nested multi-scale ArUco pad fiducial dictionary and 8 unique marker IDs."""
 
     dictionary_name: str
-    marker_ids: tuple[int, ...]
-    marker_size_m: float
+    macro_marker_ids: tuple[int, ...]
+    micro_marker_ids: tuple[int, ...]
     overlay_box_thickness_px: int
     overlay_font_scale: float
 
+    @property
+    def all_marker_ids(self) -> tuple[int, ...]:
+        """Return all 8 macro + micro fiducial marker IDs in canonical order."""
+        return self.macro_marker_ids + self.micro_marker_ids
+
     def __post_init__(self) -> None:
-        """Validate 4-ArUco marker configuration."""
+        """Validate 4 macro + 4 micro unique ArUco fiducial IDs."""
         if self.dictionary_name not in SUPPORTED_ARUCO_DICTIONARIES:
             raise ConfigurationError(
-                f"Unsupported ArUco dictionary '{self.dictionary_name}'. "
-                f"Expected one of {sorted(SUPPORTED_ARUCO_DICTIONARIES)}."
+                f"Unsupported ArUco dictionary '{self.dictionary_name}'."
             )
-        if len(self.marker_ids) != REQUIRED_ARUCO_MARKER_COUNT:
-            raise ConfigurationError(
-                f"aruco.marker_ids must contain exactly {REQUIRED_ARUCO_MARKER_COUNT} IDs."
-            )
-        if len(set(self.marker_ids)) != REQUIRED_ARUCO_MARKER_COUNT:
-            raise ConfigurationError("aruco.marker_ids must be unique.")
-        if self.marker_size_m <= 0.0:
-            raise ConfigurationError("aruco.marker_size_m must be positive.")
+        if len(self.macro_marker_ids) != QUADRANT_MARKER_COUNT:
+            raise ConfigurationError("pad_fiducials.macro_marker_ids must contain 4 IDs.")
+        if len(self.micro_marker_ids) != QUADRANT_MARKER_COUNT:
+            raise ConfigurationError("pad_fiducials.micro_marker_ids must contain 4 IDs.")
+        combined = self.macro_marker_ids + self.micro_marker_ids
+        if len(set(combined)) != len(combined):
+            raise ConfigurationError("pad_fiducials macro and micro marker IDs must all be unique.")
 
 
 @dataclass(frozen=True)
 class ImuSensorConfig:
-    """IMU noise model parameters."""
+    """Tactical 6-axis IMU noise model parameters."""
 
     noise_enabled: bool
     accel_noise_std_mps2: float
@@ -349,8 +449,8 @@ class ImuSensorConfig:
 
 
 @dataclass(frozen=True)
-class RangefinderConfig:
-    """1D downward rangefinder specification."""
+class RadarAltimeterConfig:
+    """Downward belly radar/laser altimeter specification."""
 
     site_name: str
     sensor_name: str
@@ -359,37 +459,35 @@ class RangefinderConfig:
     noise_std_m: float
 
     def __post_init__(self) -> None:
-        """Validate rangefinder limits."""
+        """Validate radar altimeter range bounds."""
         if self.min_range_m < 0.0 or self.max_range_m <= self.min_range_m:
-            raise ConfigurationError("rangefinder min/max range bounds are invalid.")
+            raise ConfigurationError("radar_altimeter min/max range bounds are invalid.")
 
 
 @dataclass(frozen=True)
-class BatterySensorConfig:
-    """Simulated LiPo battery sensor electrical and warning thresholds."""
+class AvionicsBusConfig:
+    """28V flight-computer & hydraulic TVC electrical bus telemetry thresholds."""
 
-    cell_count: int
-    full_voltage_v: float
-    nominal_voltage_v: float
-    empty_voltage_v: float
-    low_battery_pct: float
-    critical_battery_pct: float
-    idle_armed_current_a: float
-    hover_current_a: float
-    max_load_extra_current_a: float
+    nominal_bus_voltage_v: float
+    full_bus_voltage_v: float
+    min_bus_voltage_v: float
+    low_propellant_warning_pct: float
+    critical_propellant_pct: float
+    idle_bus_current_a: float
+    active_tvc_current_a: float
     load_voltage_sag_v: float
 
     def __post_init__(self) -> None:
-        """Validate battery electrical bounds."""
-        if self.cell_count < 1:
-            raise ConfigurationError("battery.cell_count must be at least 1.")
-        if not (0.0 < self.empty_voltage_v < self.nominal_voltage_v < self.full_voltage_v):
+        """Validate 28V avionics bus and propellant warning bounds."""
+        if not (
+            0.0 < self.min_bus_voltage_v < self.nominal_bus_voltage_v <= self.full_bus_voltage_v
+        ):
             raise ConfigurationError(
-                "battery voltages must satisfy 0 < empty < nominal < full."
+                "avionics_bus voltages must satisfy 0 < min < nominal <= full."
             )
-        if not (0.0 < self.critical_battery_pct < self.low_battery_pct < 100.0):
+        if not (0.0 < self.critical_propellant_pct < self.low_propellant_warning_pct < 100.0):
             raise ConfigurationError(
-                "battery warning percentages must satisfy 0 < critical < low < 100."
+                "propellant warning thresholds must satisfy 0 < critical < low < 100."
             )
 
 
@@ -397,17 +495,17 @@ class BatterySensorConfig:
 class SensorsConfig:
     """Root configuration parsed from `configs/constants/sensors.yaml`."""
 
-    front_camera: CameraSpecConfig
-    downward_camera: CameraSpecConfig
-    aruco: ArUcoConfig
+    interstage_camera: CameraSpecConfig
+    belly_camera: CameraSpecConfig
+    pad_fiducials: PadFiducialsConfig
     imu: ImuSensorConfig
-    rangefinder: RangefinderConfig
-    battery: BatterySensorConfig
+    radar_altimeter: RadarAltimeterConfig
+    avionics_bus: AvionicsBusConfig
 
 
 @dataclass(frozen=True)
 class GroundConfig:
-    """Ground plane geometry settings."""
+    """Range ground-plane geometry settings."""
 
     half_extent_m: float
     checker_repeat: int
@@ -415,107 +513,48 @@ class GroundConfig:
 
 @dataclass(frozen=True)
 class LandingPadConfig:
-    """4-ArUco landing pad geometry and procedural texture ratios."""
+    """Circular SpaceX-style LZ-1 concrete landing pad and nested fiducial layout."""
 
-    size_m: float
+    name: str
+    radius_m: float
     thickness_m: float
     center_m: tuple[float, float, float]
     texture_size_px: int
-    marker_offset_ratio: float
-    marker_size_ratio: float
-    border_ratio: float
-    crosshair_half_ratio: float
-    crosshair_thickness_ratio: float
+    outer_ring_radius_ratio: float
+    inner_ring_radius_ratio: float
+    ring_stroke_ratio: float
+    x_emblem_half_ratio: float
+    macro_marker_offset_ratio: float
+    macro_marker_size_ratio: float
+    micro_marker_offset_ratio: float
+    micro_marker_size_ratio: float
     landing_tolerance_radius_m: float
 
     def __post_init__(self) -> None:
-        """Validate landing pad geometric invariants."""
-        if self.size_m <= 0.0 or self.thickness_m <= 0.0:
-            raise ConfigurationError("landing_pad size_m and thickness_m must be positive.")
+        """Validate circular landing pad geometric invariants."""
+        if not self.name:
+            raise ConfigurationError("landing_pad.name must be non-empty.")
+        if self.radius_m <= 0.0 or self.thickness_m <= 0.0:
+            raise ConfigurationError("landing_pad radius_m and thickness_m must be positive.")
         if len(self.center_m) != VECTOR3_LENGTH:
             raise ConfigurationError("landing_pad.center_m must contain 3 values.")
         if self.texture_size_px < MIN_IMAGE_DIMENSION_PX:
             raise ConfigurationError("landing_pad.texture_size_px is too small.")
+        if (
+            self.landing_tolerance_radius_m <= 0.0
+            or self.landing_tolerance_radius_m > self.radius_m
+        ):
+            raise ConfigurationError(
+                "landing_tolerance_radius_m must be within (0, landing_pad.radius_m]."
+            )
 
 
 @dataclass(frozen=True)
-class OrchardSpecConfig:
-    """Mini-orchard procedural bounds and tree collision envelope ratios."""
-
-    enabled: bool
-    min_trees: int
-    max_trees: int
-    min_lemons_per_tree: int
-    max_lemons_per_tree: int
-    pad_exclusion_radius_m: float
-    lemon_radius_m: float
-    tree_collider_radius_ratio: float = 0.95
-    tree_collider_height_ratio: float = 1.28
-    min_tree_gap_diameters: float = 1.0
-
-    def __post_init__(self) -> None:
-        """Validate orchard cardinalities, collider ratios, and tree gap rules."""
-        if self.min_trees < 1 or self.max_trees < self.min_trees:
-            raise ConfigurationError("orchard tree counts are invalid.")
-        if self.min_lemons_per_tree < 1 or self.max_lemons_per_tree < self.min_lemons_per_tree:
-            raise ConfigurationError("orchard lemon counts are invalid.")
-        if self.tree_collider_radius_ratio <= 0.0 or self.tree_collider_height_ratio <= 0.0:
-            raise ConfigurationError("orchard tree collider ratios must be positive.")
-        if self.min_tree_gap_diameters < 0.0:
-            raise ConfigurationError("orchard.min_tree_gap_diameters must be non-negative.")
-
-
-@dataclass(frozen=True)
-class TreePlacementConfig:
-    """Explicit citrus tree placement and proportions for procedural rendering."""
-
-    tree_id: str
-    x_m: float
-    y_m: float
-    trunk_height_m: float
-    trunk_radius_m: float
-    canopy_radius_m: float
-    lemon_count: int
-    rotation_rad: float
-
-    def __post_init__(self) -> None:
-        """Validate tree geometry bounds."""
-        if not self.tree_id:
-            raise ConfigurationError("tree.tree_id must be non-empty.")
-        if self.trunk_height_m <= 0.0 or self.trunk_radius_m <= 0.0 or self.canopy_radius_m <= 0.0:
-            raise ConfigurationError("tree dimensions must be positive.")
-        if self.lemon_count < 0:
-            raise ConfigurationError("tree.lemon_count must be non-negative.")
-
-
-@dataclass(frozen=True)
-class WorldConfig:
-    """Root configuration parsed from `configs/constants/orchard.yaml`."""
+class LandingZoneConfig:
+    """Root configuration parsed from `configs/constants/landing_zone.yaml`."""
 
     ground: GroundConfig
     landing_pad: LandingPadConfig
-    orchard: OrchardSpecConfig
-    phase0_trees: tuple[TreePlacementConfig, ...] = ()
-
-    def __post_init__(self) -> None:
-        """Enforce minimum inter-tree separation of `min_tree_gap_diameters` full tree widths."""
-        gap_factor = self.orchard.min_tree_gap_diameters
-        trees = self.phase0_trees
-        for i in range(len(trees)):
-            for j in range(i + 1, len(trees)):
-                t1 = trees[i]
-                t2 = trees[j]
-                dist_m = math.hypot(t1.x_m - t2.x_m, t1.y_m - t2.y_m)
-                full_tree_diameter_m = 2.0 * max(t1.canopy_radius_m, t2.canopy_radius_m)
-                min_center_dist_m = (
-                    t1.canopy_radius_m + t2.canopy_radius_m + gap_factor * full_tree_diameter_m
-                )
-                if dist_m < min_center_dist_m:
-                    raise ConfigurationError(
-                        f"Trees '{t1.tree_id}' and '{t2.tree_id}' are too close "
-                        f"({dist_m:.2f}m < required {min_center_dist_m:.2f}m for "
-                        f"{gap_factor:.1f} tree-diameter clear gap)."
-                    )
 
 
 @dataclass(frozen=True)
@@ -526,24 +565,19 @@ class MissionPresetConfig:
     phase: int
     default_seed: int
     auto_record: bool
-    enable_orchard: bool
+    testbench_hover_assist: bool
+    initial_legs_deployed: bool
     enable_sensor_noise: bool
 
 
 @dataclass(frozen=True)
 class AppConfig:
-    """Complete immutable application configuration bundle with deterministic hash.
-
-    Attributes:
-        simulation: Core simulation timing, drone, teleop, geofence, and transport parameters.
-        sensors: Camera, ArUco, IMU, and rangefinder configurations.
-        world: Ground, landing pad, and orchard geometry configurations.
-        mission: Active mission preset configuration.
-        config_hash: Deterministic SHA-256 hex digest covering all loaded YAML payloads.
-    """
+    """Complete immutable BoosterLanding-Sim configuration bundle with SHA-256 hash."""
 
     simulation: SimulationConfig
+    booster: BoosterConfig
+    atmosphere: AtmosphereConfig
     sensors: SensorsConfig
-    world: WorldConfig
+    landing_zone: LandingZoneConfig
     mission: MissionPresetConfig
     config_hash: str
