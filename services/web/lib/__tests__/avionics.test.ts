@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   clampPitchDeg,
   computeHomeNavigation,
+  computeRocketElevationDeg,
+  computeRocketTiltDeg,
   enuQuaternionToThree,
   enuToThreeCoords,
   normalizeHeadingDeg,
@@ -49,6 +51,20 @@ describe("aerospace avionics coordinate and heading math", () => {
     expect(clampPitchDeg(12.5)).toBe(12.5);
     expect(clampPitchDeg(68)).toBe(45);
     expect(clampPitchDeg(-72)).toBe(-45);
+  });
+
+  it("reports +90 deg zenith elevation and 0 deg tilt when rocket stands vertically upright", () => {
+    expect(computeRocketElevationDeg(1, 0, 0, 0)).toBeCloseTo(90, 5);
+    expect(computeRocketTiltDeg(1, 0, 0, 0)).toBeCloseTo(0, 5);
+
+    const s45 = Math.SQRT1_2;
+    expect(computeRocketElevationDeg(s45, 0, s45, 0)).toBeCloseTo(0, 5);
+    expect(computeRocketTiltDeg(s45, 0, s45, 0)).toBeCloseTo(90, 5);
+
+    const c15 = Math.cos((15 * Math.PI) / 180);
+    const s15 = Math.sin((15 * Math.PI) / 180);
+    expect(computeRocketElevationDeg(c15, 0, s15, 0)).toBeCloseTo(60, 4);
+    expect(computeRocketTiltDeg(c15, 0, s15, 0)).toBeCloseTo(30, 4);
   });
 });
 

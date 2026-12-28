@@ -102,3 +102,41 @@ export function enuQuaternionToThree(
 export function clampPitchDeg(pitchDeg: number, maxDeg = DEFAULT_MAX_PFD_PITCH_DEG): number {
   return Math.max(-maxDeg, Math.min(maxDeg, pitchDeg));
 }
+
+/**
+ * Compute the rocket nose (`+Z_body`) elevation angle above the local horizontal plane
+ * in `[-90°, +90°]` from a World ENU unit quaternion `(qw, qx, qy, qz)`.
+ * Upright vertical on the launch/landing pad returns `+90°` (zenith); horizontal returns `0°`.
+ */
+export function computeRocketElevationDeg(
+  qw: number,
+  qx: number,
+  qy: number,
+  qz: number
+): number {
+  const norm = Math.hypot(qw, qx, qy, qz) || 1;
+  const w = qw / norm;
+  const x = qx / norm;
+  const y = qy / norm;
+  const z = qz / norm;
+  // Z-component of R_body_to_world * [0, 0, 1]^T = 1 - 2*(x^2 + y^2)
+  const bodyZWorldZ = Math.max(-1, Math.min(1, 1 - 2 * (x * x + y * y)));
+  return Math.asin(bodyZWorldZ) * RAD_TO_DEG;
+}
+
+/**
+ * Compute total tilt angle away from upright `+Z_W` vertical in `[0°, 180°]`
+ * from a World ENU unit quaternion `(qw, qx, qy, qz)`.
+ */
+export function computeRocketTiltDeg(
+  qw: number,
+  qx: number,
+  qy: number,
+  qz: number
+): number {
+  const norm = Math.hypot(qw, qx, qy, qz) || 1;
+  const x = qx / norm;
+  const y = qy / norm;
+  const bodyZWorldZ = Math.max(-1, Math.min(1, 1 - 2 * (x * x + y * y)));
+  return Math.acos(bodyZWorldZ) * RAD_TO_DEG;
+}

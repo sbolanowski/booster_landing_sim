@@ -1,7 +1,12 @@
 "use client";
 
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
-import { computeHomeNavigation, normalizeHeadingDeg } from "@/lib/avionics";
+import {
+  computeHomeNavigation,
+  computeRocketElevationDeg,
+  computeRocketTiltDeg,
+  normalizeHeadingDeg,
+} from "@/lib/avionics";
 import { FULL_CIRCLE_DEG, HUD_CONSTANTS, RAD_TO_DEG, THEME_COLORS } from "@/lib/constants";
 import type { CameraBundle, TelemetryFrame } from "@/lib/contracts";
 
@@ -43,7 +48,18 @@ export function SpaceXReentryHud({
   onTogglePip,
 }: SpaceXReentryHudProps) {
   const rollDeg = (telemetry?.pose.roll ?? 0) * RAD_TO_DEG;
-  const pitchDeg = (telemetry?.pose.pitch ?? 0) * RAD_TO_DEG;
+  const elevationDeg = computeRocketElevationDeg(
+    telemetry?.pose.qw ?? 1,
+    telemetry?.pose.qx ?? 0,
+    telemetry?.pose.qy ?? 0,
+    telemetry?.pose.qz ?? 0
+  );
+  const tiltDeg = computeRocketTiltDeg(
+    telemetry?.pose.qw ?? 1,
+    telemetry?.pose.qx ?? 0,
+    telemetry?.pose.qy ?? 0,
+    telemetry?.pose.qz ?? 0
+  );
   const yawRad = telemetry?.pose.yaw ?? 0;
   const headingDeg = normalizeHeadingDeg(yawRad);
 
@@ -244,54 +260,48 @@ export function SpaceXReentryHud({
           {String(Math.round(headingDeg)).padStart(3, "0")}°
         </text>
 
-        {/* Central Pitch Ladder & Attitude Reference */}
+        {/* Central Vertical Rocket Elevation Ladder (+90° Zenith when upright on LZ-1) */}
         <g clipPath="url(#pitch-ladder-clip)">
           <g
             transform={`translate(400, 245) rotate(${-rollDeg.toFixed(2)}) translate(0, ${(
-              pitchDeg * HUD_CONSTANTS.pitchPxPerDeg
+              (elevationDeg - 90) * HUD_CONSTANTS.pitchPxPerDeg
             ).toFixed(2)})`}
           >
-            <line x1="-150" y1="0" x2="-38" y2="0" stroke={hudColor} strokeWidth="1.8" />
-            <line x1="38" y1="0" x2="150" y2="0" stroke={hudColor} strokeWidth="1.8" />
+            {/* +90° Zenith Vertical Reference Ring */}
+            <circle cx="0" cy="0" r="26" fill="none" stroke={hudDim} strokeWidth="1.3" strokeDasharray="5 4" />
+            <line x1="-112" y1="0" x2="-38" y2="0" stroke={hudColor} strokeWidth="1.8" />
+            <line x1="38" y1="0" x2="112" y2="0" stroke={hudColor} strokeWidth="1.8" />
+            <text x="-120" y="4" textAnchor="end" fill="#93c5fd" fontSize="10" fontWeight="700">
+              +90°
+            </text>
+            <text x="120" y="4" textAnchor="start" fill="#93c5fd" fontSize="10" fontWeight="700">
+              +90°
+            </text>
 
-            {HUD_CONSTANTS.pitchRungsDeg.map((deg) => {
-              const y = -deg * HUD_CONSTANTS.pitchPxPerDeg;
-              const isNeg = deg < 0;
-              const dash = isNeg ? "6 4" : undefined;
-              const tickDir = isNeg ? -8 : 8;
+            {[80, 70, 60, 50, 40, 30].map((deg) => {
+              const y = (90 - deg) * HUD_CONSTANTS.pitchPxPerDeg;
               return (
                 <g key={deg}>
-                  <line
-                    x1="-88"
-                    y1={y}
-                    x2="-32"
-                    y2={y}
-                    stroke={hudColor}
-                    strokeWidth="1.4"
-                    strokeDasharray={dash}
-                  />
-                  <line x1="-88" y1={y} x2="-88" y2={y + tickDir} stroke={hudColor} strokeWidth="1.4" />
-                  <line
-                    x1="32"
-                    y1={y}
-                    x2="88"
-                    y2={y}
-                    stroke={hudColor}
-                    strokeWidth="1.4"
-                    strokeDasharray={dash}
-                  />
-                  <line x1="88" y1={y} x2="88" y2={y + tickDir} stroke={hudColor} strokeWidth="1.4" />
-                  <text x="-98" y={y + 4} textAnchor="end" fill="#e2e8f0" fontSize="10">
-                    {deg > 0 ? `+${deg}` : deg}
+                  <line x1="-82" y1={y} x2="-34" y2={y} stroke={hudColor} strokeWidth="1.3" />
+                  <line x1="-82" y1={y} x2="-82" y2={y - 7} stroke={hudColor} strokeWidth="1.3" />
+                  <line x1="34" y1={y} x2="82" y2={y} stroke={hudColor} strokeWidth="1.3" />
+                  <line x1="82" y1={y} x2="82" y2={y - 7} stroke={hudColor} strokeWidth="1.3" />
+                  <text x="-92" y={y + 4} textAnchor="end" fill="#e2e8f0" fontSize="10">
+                    +{deg}
                   </text>
-                  <text x="98" y={y + 4} textAnchor="start" fill="#e2e8f0" fontSize="10">
-                    {deg > 0 ? `+${deg}` : deg}
+                  <text x="92" y={y + 4} textAnchor="start" fill="#e2e8f0" fontSize="10">
+                    +{deg}
                   </text>
                 </g>
               );
             })}
           </g>
         </g>
+
+        {/* Rocket Elevation & Tilt Badge just below Center Reticle */}
+        <text x="400" y="274" textAnchor="middle" fill="#93c5fd" fontSize="9.5" fontFamily="monospace" fontWeight="700">
+          ELV {elevationDeg.toFixed(1)}° • TILT {tiltDeg.toFixed(1)}°
+        </text>
 
         {/* Booster Centerline Reticle */}
         <circle cx="400" cy="245" r="9" fill="none" stroke="#facc15" strokeWidth="1.8" />
