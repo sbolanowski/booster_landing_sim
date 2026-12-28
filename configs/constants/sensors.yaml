@@ -1,0 +1,49 @@
+# Sensor specifications: dual cameras, 4-ArUco detection settings, IMU, and 1D rangefinder.
+
+cameras:
+  front:
+    name: "front_cam"
+    width_px: 720
+    height_px: 450
+    fovy_deg: 68.0
+    mount_position_m: [0.11, 0.0, 0.01]
+    pitch_down_deg: 10.0
+  downward:
+    name: "downward_cam"
+    width_px: 480
+    height_px: 360
+    fovy_deg: 72.0
+    mount_position_m: [0.0, 0.0, -0.045]
+
+aruco:
+  dictionary_name: "DICT_4X4_50"
+  marker_ids: [0, 1, 2, 3]
+  marker_size_m: 0.24
+  overlay_box_thickness_px: 2
+  overlay_font_scale: 0.55
+
+imu:
+  noise_enabled: false
+  accel_noise_std_mps2: 0.04
+  gyro_noise_std_radps: 0.008
+  accel_bias_walk_std: 0.002
+  gyro_bias_walk_std: 0.0005
+
+rangefinder:
+  site_name: "downward_rangefinder_site"
+  sensor_name: "downward_rangefinder"
+  min_range_m: 0.03
+  max_range_m: 10.0
+  noise_std_m: 0.015
+
+battery:
+  cell_count: 3
+  full_voltage_v: 12.6
+  nominal_voltage_v: 11.1
+  empty_voltage_v: 9.9
+  low_battery_pct: 20.0
+  critical_battery_pct: 12.0
+  idle_armed_current_a: 4.5
+  hover_current_a: 12.0
+  max_load_extra_current_a: 8.0
+  load_voltage_sag_v: 0.35
