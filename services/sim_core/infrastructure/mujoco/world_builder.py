@@ -95,8 +95,13 @@ def _landing_leg_body_xml(
     )
 
 
-def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
-    """Generate the Phase 0 Falcon-class Booster & circular LZ-1 MuJoCo MJCF XML document."""
+def build_booster_mjcf_xml(
+    config: AppConfig,
+    pad_texture_path: Path,
+    local_map_texture_path: Path | None = None,
+    regional_map_texture_path: Path | None = None,
+) -> str:
+    """Generate the Falcon-class Booster, Cape Canaveral Earth map & circular LZ-1 MJCF XML."""
     sim = config.simulation
     booster = config.booster
     sensors = config.sensors
@@ -130,7 +135,8 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
     spawn_z = booster.spawn.testbench_com_z_m
 
     ground_half = lz.ground.half_extent_m
-    checker_rep = lz.ground.checker_repeat
+    local_map_half = lz.earth_map.local_extent_m * 0.5
+    regional_map_half = lz.earth_map.regional_extent_m * 0.5
     pad_half = lz.landing_pad.radius_m
     pad_half_thick = lz.landing_pad.thickness_m * 0.5
     pad_cx, pad_cy, pad_cz = lz.landing_pad.center_m
@@ -200,6 +206,33 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
     rad_sensor = sensors.radar_altimeter.sensor_name
     tex_posix = pad_texture_path.as_posix()
 
+    map_assets_xml = ""
+    map_geoms_xml = ""
+    if regional_map_texture_path is not None:
+        reg_posix = regional_map_texture_path.as_posix()
+        map_assets_xml += (
+            f'    <texture name="cape_regional_tex" type="2d" file="{reg_posix}"/>\n'
+            '    <material name="cape_regional_mat" texture="cape_regional_tex" '
+            'texuniform="false" texrepeat="1 1" reflectance="0" specular="0"/>\n'
+        )
+        map_geoms_xml += (
+            f'    <geom name="cape_regional_map" type="box" pos="0 0 -0.14" '
+            f'size="{regional_map_half:.2f} {regional_map_half:.2f} 0.04" '
+            'material="cape_regional_mat" contype="0" conaffinity="0"/>\n'
+        )
+    if local_map_texture_path is not None:
+        loc_posix = local_map_texture_path.as_posix()
+        map_assets_xml += (
+            f'    <texture name="cape_local_tex" type="2d" file="{loc_posix}"/>\n'
+            '    <material name="cape_local_mat" texture="cape_local_tex" '
+            'texuniform="false" texrepeat="1 1" reflectance="0" specular="0"/>\n'
+        )
+        map_geoms_xml += (
+            f'    <geom name="cape_local_map" type="box" pos="0 0 -0.045" '
+            f'size="{local_map_half:.2f} {local_map_half:.2f} 0.04" '
+            'material="cape_local_mat" contype="0" conaffinity="0"/>\n'
+        )
+
     return (
         '<mujoco model="boosterlanding_phase0">\n'
         '  <compiler angle="radian" coordinate="local"/>\n'
@@ -207,18 +240,15 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
         '  <statistic extent="50.0"/>\n\n'
         "  <visual>\n"
         '    <quality shadowsize="0" offsamples="0"/>\n'
-        '    <map znear="0.004" zfar="80.0" haze="0"/>\n'
+        '    <map znear="0.004" zfar="900.0" haze="0"/>\n'
         f'    <global offwidth="{offwidth}" offheight="{offheight}"/>\n'
-        '    <headlight diffuse="0.80 0.82 0.86" ambient="0.42 0.45 0.50" '
+        '    <headlight diffuse="0.80 0.82 0.86" ambient="0.46 0.48 0.52" '
         'specular="0 0 0"/>\n'
         "  </visual>\n\n"
         "  <asset>\n"
-        '    <texture type="skybox" builtin="gradient" rgb1="0.02 0.05 0.14" '
-        'rgb2="0.00 0.00 0.02" width="64" height="64"/>\n'
-        '    <texture name="range_ground_tex" type="2d" builtin="checker" '
-        'rgb1="0.11 0.16 0.24" rgb2="0.06 0.09 0.15" width="128" height="128"/>\n'
-        f'    <material name="range_ground_mat" texture="range_ground_tex" '
-        f'texrepeat="{checker_rep} {checker_rep}" reflectance="0" specular="0"/>\n'
+        '    <texture type="skybox" builtin="gradient" rgb1="0.01 0.04 0.12" '
+        'rgb2="0.00 0.00 0.01" width="64" height="64"/>\n'
+        f"{map_assets_xml}"
         f'    <texture name="lz1_pad_tex" type="2d" file="{tex_posix}"/>\n'
         '    <material name="lz1_pad_mat" texture="lz1_pad_tex" '
         'texuniform="false" texrepeat="1 1" reflectance="0" specular="0"/>\n'
@@ -236,9 +266,10 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
         "  <worldbody>\n"
         '    <light name="sun_light" directional="true" pos="40 30 120" dir="-0.30 -0.22 -1" '
         'diffuse="0.90 0.92 0.96" specular="0 0 0" castshadow="false"/>\n'
-        f'    <geom name="ground" type="plane" pos="0 0 0" '
-        f'size="{ground_half:.2f} {ground_half:.2f} 0.1" material="range_ground_mat" '
-        'contype="1" conaffinity="3"/>\n\n'
+        f'    <geom name="ground" type="plane" pos="0 0 -0.22" '
+        f'size="{ground_half:.2f} {ground_half:.2f} 0.1" rgba="0.01 0.03 0.08 1.0" '
+        'contype="1" conaffinity="3"/>\n'
+        f"{map_geoms_xml}\n"
         f'    <body name="landing_pad" pos="{pad_cx:.4f} {pad_cy:.4f} {pad_cz:.4f}">\n'
         f'      <geom name="pad_geom" type="box" '
         f'size="{pad_half:.4f} {pad_half:.4f} {pad_half_thick:.4f}" '

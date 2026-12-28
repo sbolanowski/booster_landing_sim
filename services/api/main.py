@@ -17,6 +17,7 @@ import httpx
 import websockets
 from fastapi import FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from api.schemas import (
     ArmRequest,
@@ -192,6 +193,26 @@ def create_api_app(
         payload = serialize_public_config(resolved_config)
         payload["sim_mode"] = resolved_mode
         return payload
+
+    @app.get("/api/v1/maps/{layer}")
+    def get_cape_canaveral_map(layer: str) -> FileResponse:
+        """Serve the georeferenced Cape Canaveral dark-theme map texture (`local` or `regional`)."""
+        if layer not in ("local", "regional"):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Unsupported map layer '{layer}'. Use 'local' or 'regional'.",
+            )
+        map_path = resolved_artifacts / "generated" / f"cape_canaveral_{layer}.png"
+        if not map_path.exists():
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Cape Canaveral '{layer}' map texture not yet generated.",
+            )
+        return FileResponse(
+            path=map_path,
+            media_type="image/png",
+            headers={"Cache-Control": "public, max-age=3600"},
+        )
 
     @app.get("/api/v1/simulation/state")
     async def get_live_state() -> dict[str, object]:

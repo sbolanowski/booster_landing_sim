@@ -29,6 +29,7 @@ from sim_core.domain.value_objects import (
     Vector3,
 )
 from sim_core.infrastructure.mujoco.world_builder import build_booster_mjcf_xml
+from sim_core.infrastructure.vision.cape_map import ensure_cape_canaveral_maps
 from sim_core.infrastructure.vision.lz1_pad import generate_lz1_pad_texture
 
 _BOOSTER_BODY_NAME: Final[str] = "booster"
@@ -63,8 +64,18 @@ class MuJoCoPhysicsEngine:
             fiducials_config=config.sensors.pad_fiducials,
             output_path=texture_path,
         )
+        cape_maps = ensure_cape_canaveral_maps(
+            map_config=config.landing_zone.earth_map,
+            artifacts_dir=artifacts_dir,
+            force=False,
+        )
 
-        xml_content = build_booster_mjcf_xml(config=config, pad_texture_path=texture_path)
+        xml_content = build_booster_mjcf_xml(
+            config=config,
+            pad_texture_path=texture_path,
+            local_map_texture_path=cape_maps.local_path,
+            regional_map_texture_path=cape_maps.regional_path,
+        )
         self._model = mujoco.MjModel.from_xml_string(xml_content)
         self._data = mujoco.MjData(self._model)
         self._render_data = mujoco.MjData(self._model)

@@ -65,6 +65,13 @@ export interface PublicConfig {
     leg_stowed_angle_deg: number;
     footpad_radius_m: number;
   };
+  earth_map?: {
+    site_label: string;
+    origin_lat_deg: number;
+    origin_lon_deg: number;
+    local_extent_m: number;
+    regional_extent_m: number;
+  };
   landing_pad: {
     name: string;
     radius_m: number;

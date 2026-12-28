@@ -71,6 +71,13 @@ def serialize_public_config(config: AppConfig) -> dict[str, object]:
             "leg_stowed_angle_deg": booster.landing_legs.stowed_angle_from_vertical_deg,
             "footpad_radius_m": booster.landing_legs.footpad_radius_m,
         },
+        "earth_map": {
+            "site_label": lz.earth_map.site_label,
+            "origin_lat_deg": lz.earth_map.origin_lat_deg,
+            "origin_lon_deg": lz.earth_map.origin_lon_deg,
+            "local_extent_m": lz.earth_map.local_extent_m,
+            "regional_extent_m": lz.earth_map.regional_extent_m,
+        },
         "landing_pad": {
             "name": lz.landing_pad.name,
             "radius_m": lz.landing_pad.radius_m,
