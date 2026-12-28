@@ -103,26 +103,26 @@ export function CompactFlightDeck({
   const keys = control.activeKeys;
 
   return (
-    <section className="flex flex-1 flex-col justify-between gap-2 rounded-xl border border-sapphire/45 bg-cockpit-panel p-2.5">
+    <section className="flex min-h-0 flex-1 flex-col justify-between gap-1.5 overflow-y-auto rounded-xl border border-sapphire/45 bg-cockpit-panel p-2">
       {/* Merlin Propulsion Arm Switch + Red Propellant Master Caution */}
-      <div className="flex items-stretch gap-2">
+      <div className="flex items-stretch gap-1.5">
         <button
           type="button"
           disabled={
             disabled || busy === "arm" || (!propulsionArmed && (ftsActive || propDepleted))
           }
           onClick={() => void handleToggleArm()}
-          className={`flex flex-1 flex-col items-center justify-center rounded-lg border-2 px-2 py-1.5 text-center transition disabled:opacity-35 ${
+          className={`flex flex-1 flex-col items-center justify-center rounded-lg border-2 px-2 py-1 text-center transition disabled:opacity-35 ${
             propulsionArmed
               ? "border-neon bg-neon text-white shadow-[0_0_14px_rgba(31,81,255,0.55)] hover:bg-sapphire"
               : "border-sapphire/65 bg-sapphire-deep/40 text-neon-bright hover:bg-sapphire/25 hover:text-white"
           }`}
         >
-          <span className="text-[11px] font-extrabold uppercase tracking-widest">
+          <span className="text-[10.5px] font-extrabold uppercase tracking-widest">
             {propulsionArmed ? "● MERLIN ARMED" : "○ ARM PROPULSION"}
           </span>
           <span
-            className={`text-[8px] font-bold tracking-wider ${
+            className={`text-[7.5px] font-bold tracking-wider ${
               propulsionArmed ? "text-white/80" : "text-slate-300/65"
             }`}
           >
@@ -134,8 +134,8 @@ export function CompactFlightDeck({
       </div>
 
       {/* KSP-Style Segmented Merlin Propulsion Throttle Meter & Detents (Replaces Slider) */}
-      <div className="flex flex-col gap-1.5 rounded-lg border border-sapphire/45 bg-black p-2">
-        <div className="flex items-center justify-between text-[9.5px] font-bold">
+      <div className="flex flex-col gap-1 rounded-lg border border-sapphire/45 bg-black p-1.5">
+        <div className="flex items-center justify-between text-[9px] font-bold">
           <span className="uppercase tracking-widest text-slate-300/85">
             MERLIN THROTTLE
           </span>
@@ -169,7 +169,7 @@ export function CompactFlightDeck({
                 disabled={flightLocked}
                 title={`Set Merlin Throttle ${segPct}%`}
                 onClick={() => control.setThrottlePct(segPct)}
-                className={`h-3 rounded-[2px] border transition ${barClass} disabled:opacity-35`}
+                className={`h-2.5 rounded-[2px] border transition ${barClass} disabled:opacity-35`}
               />
             );
           })}
@@ -185,7 +185,7 @@ export function CompactFlightDeck({
                 type="button"
                 disabled={flightLocked}
                 onClick={() => control.setThrottlePct(preset)}
-                className={`rounded border py-1 font-mono text-[9.5px] font-extrabold transition disabled:opacity-30 ${
+                className={`rounded border py-0.5 font-mono text-[9px] font-extrabold transition disabled:opacity-30 ${
                   active
                     ? preset === 0
                       ? "border-slate-300 bg-slate-800 text-white"
@@ -201,12 +201,12 @@ export function CompactFlightDeck({
       </div>
 
       {/* Tactile TVC/RCS Attitude Divert + Momentary Burn / Engine Cut Cluster */}
-      <div className="grid grid-cols-5 gap-1.5">
+      <div className="grid grid-cols-5 gap-1">
         <button
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: 0, yaw_rate_radps: 1 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             keys.has("KeyQ") && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -218,7 +218,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 1, vy_mps: 0, vz_mps: 0, yaw_rate_radps: 0 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             (keys.has("KeyW") || keys.has("ArrowUp")) && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -230,7 +230,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: 0, yaw_rate_radps: -1 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             keys.has("KeyE") && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -242,7 +242,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: 0, yaw_rate_radps: 0, throttle_cmd: 0.7 })}
-          className={`col-span-2 rounded border py-1.5 text-[10.5px] font-extrabold ${
+          className={`col-span-2 rounded border py-1 text-[10px] font-extrabold ${
             keys.has("Space") && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_12px_rgba(31,81,255,0.6)]"
               : "border-neon/65 bg-sapphire/25 text-white hover:bg-sapphire/45"
@@ -255,7 +255,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 0, vy_mps: 1, vz_mps: 0, yaw_rate_radps: 0 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             (keys.has("KeyA") || keys.has("ArrowLeft")) && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -267,7 +267,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: -1, vy_mps: 0, vz_mps: 0, yaw_rate_radps: 0 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             (keys.has("KeyS") || keys.has("ArrowDown")) && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -279,7 +279,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           {...bindHold({ vx_mps: 0, vy_mps: -1, vz_mps: 0, yaw_rate_radps: 0 })}
-          className={`rounded border py-1.5 text-[11px] font-bold ${
+          className={`rounded border py-1 text-[10.5px] font-bold ${
             (keys.has("KeyD") || keys.has("ArrowRight")) && !flightLocked
               ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -291,7 +291,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           onClick={() => control.cutThrottle()}
-          className="col-span-2 rounded border border-amber-400/50 bg-amber-400/10 py-1.5 text-[10.5px] font-extrabold text-amber-300 hover:bg-amber-400/25 disabled:opacity-30"
+          className="col-span-2 rounded border border-amber-400/50 bg-amber-400/10 py-1 text-[10px] font-extrabold text-amber-300 hover:bg-amber-400/25 disabled:opacity-30"
         >
           ■ MECO CUT (X)
         </button>
@@ -302,7 +302,7 @@ export function CompactFlightDeck({
         type="button"
         disabled={disabled}
         onClick={() => void control.toggleLandingLegs(legsDeployed)}
-        className={`w-full rounded border py-1.5 text-[10px] font-extrabold uppercase tracking-widest transition disabled:opacity-35 ${
+        className={`w-full rounded border py-1 text-[9.5px] font-extrabold uppercase tracking-widest transition disabled:opacity-35 ${
           legsState === "LOCKED"
             ? "border-neon bg-sapphire/35 text-white hover:bg-sapphire/55"
             : legsState === "DEPLOYING"
@@ -318,12 +318,12 @@ export function CompactFlightDeck({
       </button>
 
       {/* Quick Actions: Liftoff Hop, Full Burn Z, Record, Reset */}
-      <div className="grid grid-cols-4 gap-1.5">
+      <div className="grid grid-cols-4 gap-1">
         <button
           type="button"
           disabled={flightLocked}
           onClick={() => control.triggerAscentPulse()}
-          className={`rounded border py-1.5 text-[10px] font-bold transition disabled:opacity-30 ${
+          className={`rounded border py-1 text-[9.5px] font-bold transition disabled:opacity-30 ${
             control.burnPulseActive
               ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.5)]"
               : "border-neon/60 bg-sapphire/20 text-white hover:bg-sapphire/40"
@@ -335,7 +335,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={flightLocked}
           onClick={() => control.setThrottlePct(100)}
-          className="rounded border border-sapphire/55 bg-black py-1.5 text-[10px] font-bold text-neon-bright hover:bg-sapphire/25 hover:text-white disabled:opacity-30"
+          className="rounded border border-sapphire/55 bg-black py-1 text-[9.5px] font-bold text-neon-bright hover:bg-sapphire/25 hover:text-white disabled:opacity-30"
         >
           MAX (Z)
         </button>
@@ -343,7 +343,7 @@ export function CompactFlightDeck({
           type="button"
           disabled={disabled || busy === "rec"}
           onClick={() => void handleToggleRec()}
-          className={`rounded border py-1.5 text-[10px] font-bold disabled:opacity-35 ${
+          className={`rounded border py-1 text-[9.5px] font-bold disabled:opacity-35 ${
             isRecording
               ? "border-rose-500 bg-rose-500/20 text-rose-300"
               : "border-sapphire/45 bg-black text-neon-bright hover:bg-sapphire/25 hover:text-white"
@@ -356,7 +356,7 @@ export function CompactFlightDeck({
           disabled={disabled || busy === "reset"}
           onClick={() => void handleReset()}
           title="Reset Booster on LZ-1 & Refuel Propellant to 100%"
-          className="rounded border border-sapphire/65 bg-black py-1.5 text-[10px] font-extrabold tracking-wider text-white hover:border-neon hover:bg-sapphire/25 disabled:opacity-35"
+          className="rounded border border-sapphire/65 bg-black py-1 text-[9.5px] font-extrabold tracking-wider text-white hover:border-neon hover:bg-sapphire/25 disabled:opacity-35"
         >
           RESET
         </button>
@@ -367,7 +367,7 @@ export function CompactFlightDeck({
         type="button"
         disabled={disabled}
         onClick={() => void control.triggerFts()}
-        className={`w-full rounded-lg border py-1.5 text-xs font-extrabold uppercase tracking-widest transition disabled:opacity-35 ${
+        className={`w-full rounded-lg border py-1 text-[11px] font-extrabold uppercase tracking-widest transition disabled:opacity-35 ${
           ftsActive
             ? "border-red-400 bg-red-700 text-white"
             : "border-red-500/70 bg-red-600/90 text-white hover:bg-red-500"

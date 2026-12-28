@@ -106,13 +106,13 @@ function buildNavBallTexture(): THREE.CanvasTexture {
         ctx.lineTo(x + tickHalf, y);
         ctx.stroke();
 
-        // Crisp numeric pitch graduations at ±15, ±30, ±45, ±60, ±75
+        // Crisp numeric pitch graduations at ±20, ±40, ±60
         if (Math.abs(lat) === 20 || Math.abs(lat) === 40 || Math.abs(lat) === 60) {
-          ctx.fillStyle = "rgba(248,250,252,0.92)";
-          ctx.font = "bold 13px monospace";
+          ctx.fillStyle = "rgba(255,255,255,0.96)";
+          ctx.font = "800 18px monospace";
           ctx.textAlign = "left";
           ctx.textBaseline = "middle";
-          ctx.fillText(`${lat > 0 ? lat : Math.abs(lat)}`, x + tickHalf + 5, y);
+          ctx.fillText(`${lat > 0 ? lat : Math.abs(lat)}`, x + tickHalf + 6, y);
         }
       }
     }
@@ -165,9 +165,9 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     }
   };
 
-  drawLabelBand(8, 17);
-  drawLabelBand(45, 16);
-  drawLabelBand(-45, 15);
+  drawLabelBand(9, 23);
+  drawLabelBand(45, 22);
+  drawLabelBand(-45, 20);
 
   // +90° Zenith cap ring & +80° inner ring (bright Neon Blue / white target)
   const y80 = latToY(80);
@@ -223,7 +223,7 @@ function projectEnuDirToNavBall(
  * crosshair; pitching/rolling smoothly rotates the graduated 3D sphere using true
  * quaternion math with zero gimbal lock, overlaid with Prograde, Retrograde, and LZ-1 markers.
  */
-export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 152 }: NavBall3DProps) {
+export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 232 }: NavBall3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sphereRef = useRef<THREE.Mesh | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
@@ -244,7 +244,10 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 152 }: Na
     }
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setSize(sizePx, sizePx);
+    renderer.setSize(sizePx, sizePx, false);
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
+    renderer.domElement.style.display = "block";
     renderer.setClearColor(0x000000, 0);
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
@@ -341,8 +344,7 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 152 }: Na
 
   return (
     <div
-      className="relative overflow-hidden rounded-full border-2 border-sapphire/80 bg-black shadow-[inset_0_0_18px_rgba(0,0,0,0.9),0_0_18px_rgba(31,81,255,0.28)]"
-      style={{ width: sizePx, height: sizePx }}
+      className="relative h-full w-full overflow-hidden rounded-full border-2 border-sapphire/80 bg-black shadow-[inset_0_0_18px_rgba(0,0,0,0.9),0_0_18px_rgba(31,81,255,0.28)]"
     >
       {/* 3D WebGL Graduated Sphere Canvas */}
       <div ref={mountRef} className="h-full w-full" />

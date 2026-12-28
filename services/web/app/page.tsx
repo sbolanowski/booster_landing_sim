@@ -95,7 +95,7 @@ export default function CockpitPage() {
               />
             </div>
 
-            <div className="col-span-12 flex min-h-0 flex-col gap-2.5 overflow-hidden lg:col-span-4">
+            <div className="col-span-12 flex min-h-0 flex-col gap-2 overflow-hidden lg:col-span-4">
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
                 padCenter={live.config?.landing_pad.center_m}
@@ -116,7 +116,7 @@ export default function CockpitPage() {
 
         {screen === "arena" && (
           <div className="grid h-full min-h-0 grid-cols-12 gap-2.5">
-            <div className="col-span-12 min-h-0 lg:col-span-9">
+            <div className="col-span-12 min-h-0 lg:col-span-8">
               <BoosterViewport3D
                 telemetry={activeTelemetry}
                 config={live.config}
@@ -127,7 +127,7 @@ export default function CockpitPage() {
               />
             </div>
 
-            <div className="col-span-12 flex min-h-0 flex-col gap-2.5 overflow-hidden lg:col-span-3">
+            <div className="col-span-12 flex min-h-0 flex-col gap-2 overflow-hidden lg:col-span-4">
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
                 padCenter={live.config?.landing_pad.center_m}
