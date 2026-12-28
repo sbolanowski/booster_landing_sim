@@ -1,0 +1,49 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Official Aerospace Blue Palette */
+  --neon-blue: #1F51FF;
+  --neon-blue-rgb: 31, 81, 255;
+  --neon-blue-hsl: hsl(227, 100%, 56%);
+  --sapphire-blue: #0F52BA;
+  --sapphire-blue-rgb: 15, 82, 186;
+  --sapphire-blue-hsl: hsl(216, 85%, 39%);
+}
+
+html,
+body {
+  background-color: #000000;
+  color: #1F51FF;
+  font-family: "Orbitron Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+svg text {
+  font-family: "Orbitron Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+::selection {
+  background-color: rgba(31, 81, 255, 0.35);
+  color: #ffffff;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #000000;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(15, 82, 186, 0.55);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #1F51FF;
+}
