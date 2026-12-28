@@ -140,13 +140,26 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
     offwidth = max(_MIN_OFFSCREEN_BUFFER_PX, inter_cam.width_px, belly_cam.width_px)
     offheight = max(_MIN_OFFSCREEN_BUFFER_PX, inter_cam.height_px, belly_cam.height_px)
 
-    # Interstage camera looks down along the fuselage (`-Z_B`) tilted inward (`-X_B`)
-    inward_rad = max(0.0, (90.0 - inter_cam.pitch_down_deg)) * _DEGREES_TO_RADIANS
-    inter_xyaxes = f"0 1 0 {-math.cos(inward_rad):.6f} 0 {math.sin(inward_rad):.6f}"
-    belly_xyaxes = "0 -1 0 1 0 0"
-
+    # Interstage camera looks down along the fuselage (`-Z_B`) tilted inward toward the
+    # rocket centerline so the white tank, grid fins, and deploying legs frame cleanly
+    # along the left side without obstructing the HUD center reticle or clipping znear.
     icx, icy, icz = inter_cam.mount_position_m
     bcx, bcy, bcz = belly_cam.mount_position_m
+
+    r_horiz = math.hypot(icx, icy)
+    rad_x = (icx / r_horiz) if r_horiz > 1e-6 else 1.0
+    rad_y = (icy / r_horiz) if r_horiz > 1e-6 else 0.0
+    tan_x, tan_y = -rad_y, rad_x  # Tangential horizontal axis (orthogonal to radial)
+
+    inward_rad = max(0.0, (90.0 - inter_cam.pitch_down_deg)) * _DEGREES_TO_RADIANS
+    # Camera looks along `-cam_z = (-sin(inw)*rad, -cos(inw)*Z)` -> `cam_z = (+sin*rad, +cos*Z)`.
+    # Set `cam_x` radially outward (`+cos*rad, -sin*Z`) so the fuselage sits neatly on the LEFT,
+    # and `cam_y = cam_z x cam_x = (tan_x, tan_y, 0)` (horizon/landscape across the frame).
+    cx_x = math.cos(inward_rad) * rad_x
+    cx_y = math.cos(inward_rad) * rad_y
+    cx_z = -math.sin(inward_rad)
+    inter_xyaxes = f"{cx_x:.6f} {cx_y:.6f} {cx_z:.6f} {tan_x:.6f} {tan_y:.6f} 0.000000"
+    belly_xyaxes = "0 -1 0 1 0 0"
 
     fins_xml = "\n".join(
         _grid_fin_body_xml(
@@ -191,9 +204,10 @@ def build_booster_mjcf_xml(config: AppConfig, pad_texture_path: Path) -> str:
         '<mujoco model="boosterlanding_phase0">\n'
         '  <compiler angle="radian" coordinate="local"/>\n'
         f'  <option timestep="{dt:.6f}" gravity="0 0 {-gravity:.5f}" integrator="RK4"/>\n\n'
+        '  <statistic extent="50.0"/>\n\n'
         "  <visual>\n"
         '    <quality shadowsize="0" offsamples="0"/>\n'
-        '    <map haze="0"/>\n'
+        '    <map znear="0.004" zfar="80.0" haze="0"/>\n'
         f'    <global offwidth="{offwidth}" offheight="{offheight}"/>\n'
         '    <headlight diffuse="0.80 0.82 0.86" ambient="0.42 0.45 0.50" '
         'specular="0 0 0"/>\n'

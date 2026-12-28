@@ -6,15 +6,15 @@ cameras:
     name: "interstage_cam"
     width_px: 720
     height_px: 450
-    fovy_deg: 74.0
-    mount_position_m: [2.25, 0.0, 17.6]
-    pitch_down_deg: 82.0
+    fovy_deg: 60.0
+    mount_position_m: [5.4, -5.4, 24.5]
+    pitch_down_deg: 76.5
   belly:
     name: "belly_cam"
     width_px: 480
     height_px: 360
-    fovy_deg: 76.0
-    mount_position_m: [1.15, 0.0, -20.4]
+    fovy_deg: 84.0
+    mount_position_m: [1.55, -1.55, -20.8]
     pitch_down_deg: 90.0
 
 pad_fiducials:
