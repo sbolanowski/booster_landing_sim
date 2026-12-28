@@ -20,9 +20,17 @@ const ZERO_VEC: BoosterCommandPayload = {
   vy_mps: 0,
   vz_mps: 0,
   yaw_rate_radps: 0,
+  throttle_cmd: 0,
 };
 
-/** Falcon 9 Booster Mission Control Flight Deck with Merlin Arm, TVC divert, Leg Deploy, and FTS. */
+const THROTTLE_PRESETS: readonly number[] = [0, 20, 40, 50, 70, 100];
+const BAR_SEGMENTS = 20;
+
+/**
+ * Falcon 9 Booster Mission Control Flight Deck featuring Merlin Arm switch, KSP-style
+ * segmented throttle gauge with discrete power detents (`0 / 20 / 40 / 50 / 70 / 100%`),
+ * momentary Space burn, TVC/RCS divert pad, 4-leg deploy control, and FTS.
+ */
 export function CompactFlightDeck({
   config,
   telemetry,
@@ -43,6 +51,9 @@ export function CompactFlightDeck({
   const legsDeployed = legsState !== "STOWED";
   const flightLocked = disabled || !propulsionArmed || ftsActive || propDepleted;
 
+  const actualThrottlePct = Math.round((telemetry?.propulsion.throttle ?? 0) * 100);
+  const thrustKn = telemetry?.propulsion.thrust_kn ?? 0;
+
   const bindHold = (vec: BoosterCommandPayload) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -57,7 +68,7 @@ export function CompactFlightDeck({
     setBusy("arm");
     try {
       if (propulsionArmed) {
-        control.sendZeroHold();
+        control.cutThrottle();
       }
       await setPropulsionArmed(!propulsionArmed);
     } finally {
@@ -69,7 +80,7 @@ export function CompactFlightDeck({
     if (disabled) return;
     setBusy("reset");
     try {
-      control.sendZeroHold();
+      control.cutThrottle();
       await resetEpisode(defaultSeed, false);
       onEpisodeSaved();
     } finally {
@@ -115,36 +126,81 @@ export function CompactFlightDeck({
               propulsionArmed ? "text-white/80" : "text-slate-300/65"
             }`}
           >
-            {propulsionArmed ? "TVC + GRID FINS LIVE" : "SAFE / ENGINE CUTOFF"}
+            {propulsionArmed ? "TVC + RCS + THROTTLE LIVE" : "SAFE / ENGINE CUTOFF"}
           </span>
         </button>
 
         <MasterCautionButton active={lowPropWarn} pct={propPct} />
       </div>
 
-      {/* TVC Authority / Rate Scale Strip */}
-      <div className="flex items-center justify-between gap-2 rounded border border-sapphire/35 bg-black px-2 py-1">
-        <span className="text-[9.5px] font-bold tracking-wider text-slate-200/80">
-          BURN AUTHORITY
-        </span>
-        <div className="flex items-center gap-2">
-          <input
-            type="range"
-            min={config?.testbench_control.min_speed_scale ?? 0.15}
-            max={config?.testbench_control.max_speed_scale ?? 1.0}
-            step={0.05}
-            value={control.speedScale}
-            disabled={flightLocked}
-            onChange={(e) => control.setSpeedScale(Number(e.target.value))}
-            className="w-28 accent-neon"
-          />
-          <span className="w-9 text-right text-[10px] font-bold text-neon-bright">
-            {Math.round(control.speedScale * 100)}%
+      {/* KSP-Style Segmented Merlin Propulsion Throttle Meter & Detents (Replaces Slider) */}
+      <div className="flex flex-col gap-1.5 rounded-lg border border-sapphire/45 bg-black p-2">
+        <div className="flex items-center justify-between text-[9.5px] font-bold">
+          <span className="uppercase tracking-widest text-slate-300/85">
+            MERLIN THROTTLE
           </span>
+          <span className="font-mono text-neon-bright">
+            {actualThrottlePct}% • {thrustKn.toFixed(0)} kN
+          </span>
+        </div>
+
+        {/* 20-Segment Interactive Illuminated Power Bar */}
+        <div className="grid gap-0.5" style={{ gridTemplateColumns: "repeat(20, minmax(0, 1fr))" }}>
+          {Array.from({ length: BAR_SEGMENTS }).map((_, idx) => {
+            const segPct = (idx + 1) * 5;
+            const litLive = actualThrottlePct >= segPct - 2 && actualThrottlePct > 0;
+            const litCmd = control.effectiveThrottlePct >= segPct - 2 && control.effectiveThrottlePct > 0;
+            let barClass = "bg-slate-900 border-sapphire/25";
+            if (litLive) {
+              barClass =
+                segPct > 85
+                  ? "bg-sky-300 border-sky-200 shadow-[0_0_6px_rgba(56,189,248,0.85)]"
+                  : segPct > 45
+                    ? "bg-neon border-neon-bright shadow-[0_0_5px_rgba(31,81,255,0.75)]"
+                    : "bg-sapphire border-neon/70";
+            } else if (litCmd) {
+              barClass = "bg-neon/30 border-neon/50";
+            }
+
+            return (
+              <button
+                key={segPct}
+                type="button"
+                disabled={flightLocked}
+                title={`Set Merlin Throttle ${segPct}%`}
+                onClick={() => control.setThrottlePct(segPct)}
+                className={`h-3 rounded-[2px] border transition ${barClass} disabled:opacity-35`}
+              />
+            );
+          })}
+        </div>
+
+        {/* KSP Discrete Propulsion Detent Presets: 0% / 20% / 40% / 50% / 70% / 100% */}
+        <div className="grid grid-cols-6 gap-1">
+          {THROTTLE_PRESETS.map((preset) => {
+            const active = control.throttlePct === preset;
+            return (
+              <button
+                key={preset}
+                type="button"
+                disabled={flightLocked}
+                onClick={() => control.setThrottlePct(preset)}
+                className={`rounded border py-1 font-mono text-[9.5px] font-extrabold transition disabled:opacity-30 ${
+                  active
+                    ? preset === 0
+                      ? "border-slate-300 bg-slate-800 text-white"
+                      : "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.55)]"
+                    : "border-sapphire/45 bg-cockpit-panel text-slate-300 hover:border-neon hover:text-white"
+                }`}
+              >
+                {preset === 0 ? "CUT" : `${preset}%`}
+              </button>
+            );
+          })}
         </div>
       </div>
 
-      {/* Tactile TVC Divert + Burn Climb / Descent Cluster */}
+      {/* Tactile TVC/RCS Attitude Divert + Momentary Burn / Engine Cut Cluster */}
       <div className="grid grid-cols-5 gap-1.5">
         <button
           type="button"
@@ -185,14 +241,14 @@ export function CompactFlightDeck({
         <button
           type="button"
           disabled={flightLocked}
-          {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: 1, yaw_rate_radps: 0 })}
-          className={`col-span-2 rounded border py-1.5 text-[11px] font-bold ${
-            (keys.has("Space") || keys.has("KeyR")) && !flightLocked
-              ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.5)]"
-              : "border-neon/60 bg-sapphire/25 text-white hover:bg-sapphire/45"
+          {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: 0, yaw_rate_radps: 0, throttle_cmd: 0.7 })}
+          className={`col-span-2 rounded border py-1.5 text-[10.5px] font-extrabold ${
+            keys.has("Space") && !flightLocked
+              ? "border-neon bg-neon text-white shadow-[0_0_12px_rgba(31,81,255,0.6)]"
+              : "border-neon/65 bg-sapphire/25 text-white hover:bg-sapphire/45"
           } disabled:opacity-30`}
         >
-          ▲ BURN UP (Space)
+          ▲ BURN 70% (Space)
         </button>
 
         <button
@@ -234,14 +290,10 @@ export function CompactFlightDeck({
         <button
           type="button"
           disabled={flightLocked}
-          {...bindHold({ vx_mps: 0, vy_mps: 0, vz_mps: -1, yaw_rate_radps: 0 })}
-          className={`col-span-2 rounded border py-1.5 text-[11px] font-bold ${
-            (keys.has("ShiftLeft") || keys.has("KeyF")) && !flightLocked
-              ? "border-amber-300 bg-amber-300 text-black"
-              : "border-amber-400/40 bg-amber-400/10 text-amber-300 hover:bg-amber-400/20"
-          } disabled:opacity-30`}
+          onClick={() => control.cutThrottle()}
+          className="col-span-2 rounded border border-amber-400/50 bg-amber-400/10 py-1.5 text-[10.5px] font-extrabold text-amber-300 hover:bg-amber-400/25 disabled:opacity-30"
         >
-          ▼ DESCENT (F)
+          ■ MECO CUT (X)
         </button>
       </div>
 
@@ -265,7 +317,7 @@ export function CompactFlightDeck({
             : "▲ LEGS STOWED — CLICK OR [L] TO DEPLOY"}
       </button>
 
-      {/* Quick Actions: Liftoff Pulse, Hold, Record, Full-Size RESET */}
+      {/* Quick Actions: Liftoff Hop, Full Burn Z, Record, Reset */}
       <div className="grid grid-cols-4 gap-1.5">
         <button
           type="button"
@@ -282,10 +334,10 @@ export function CompactFlightDeck({
         <button
           type="button"
           disabled={flightLocked}
-          onClick={() => control.sendZeroHold()}
-          className="rounded border border-sapphire/45 bg-black py-1.5 text-[10px] font-bold text-neon-bright hover:bg-sapphire/25 hover:text-white disabled:opacity-30"
+          onClick={() => control.setThrottlePct(100)}
+          className="rounded border border-sapphire/55 bg-black py-1.5 text-[10px] font-bold text-neon-bright hover:bg-sapphire/25 hover:text-white disabled:opacity-30"
         >
-          HOLD
+          MAX (Z)
         </button>
         <button
           type="button"

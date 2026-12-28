@@ -100,6 +100,8 @@ export default function CockpitPage() {
                 telemetry={activeTelemetry}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
+                throttleSetpointPct={control.effectiveThrottlePct}
+                onSelectThrottlePct={controlEnabled ? control.setThrottlePct : undefined}
               />
               <CompactFlightDeck
                 config={live.config}
@@ -130,6 +132,8 @@ export default function CockpitPage() {
                 telemetry={activeTelemetry}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
+                throttleSetpointPct={control.effectiveThrottlePct}
+                onSelectThrottlePct={controlEnabled ? control.setThrottlePct : undefined}
               />
               <CompactFlightDeck
                 config={live.config}

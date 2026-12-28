@@ -1,8 +1,19 @@
-{"sim_time_s": 0.0, "wall_time_ms": 1798473955009, "event_type": "EPISODE_STARTED", "message": "Booster Flight Data Recorder started.", "payload": {"seed": 42, "mission": "phase0_testbench"}}
-{"sim_time_s": 0.0, "wall_time_ms": 1798473955009, "event_type": "PROPULSION_ARMED", "message": "Merlin propulsion & TVC hydraulics armed.", "payload": {"propellant_kg": 4800.0}}
-{"sim_time_s": 0.005, "wall_time_ms": 1798473955102, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 2}}
-{"sim_time_s": 3.199999999999954, "wall_time_ms": 1798473955251, "event_type": "LEGS_STOWED", "message": "4 landing legs commanded to STOW upward.", "payload": {"deployed": false}}
-{"sim_time_s": 6.799999999999877, "wall_time_ms": 1798473955416, "event_type": "LEGS_DEPLOYED", "message": "4 landing legs commanded to DEPLOY.", "payload": {"deployed": true}}
-{"sim_time_s": 15.845, "wall_time_ms": 1798473955816, "event_type": "SOFT_LANDING", "message": "SOFT_LANDING (on LZ-1): vz=1.38 m/s, tilt=0.0 deg, err=3.06 m.", "payload": {"classification": "SOFT_LANDING", "impact_vz_mps": 1.375, "tilt_deg": 0.01, "landing_error_m": 3.065, "on_pad": true}}
-{"sim_time_s": 16.20500000000106, "wall_time_ms": 1798473955829, "event_type": "CORRIDOR_CLAMPED", "message": "Booster command clamped by range-corridor geofence.", "payload": {"x": 2.56, "y": 1.69, "agl_m": 0.03}}
-{"sim_time_s": 18.800000000000544, "wall_time_ms": 1798473955943, "event_type": "PROPULSION_DISARMED", "message": "Merlin propulsion disarmed.", "payload": {"propellant_kg": 3120.65}}
+{"sim_time_s": 0.0, "wall_time_ms": 1798475041581, "event_type": "EPISODE_STARTED", "message": "Booster Flight Data Recorder started.", "payload": {"seed": 42, "mission": "phase0_testbench"}}
+{"sim_time_s": 0.0, "wall_time_ms": 1798475041581, "event_type": "PROPULSION_ARMED", "message": "Merlin propulsion & TVC hydraulics armed.", "payload": {"propellant_kg": 12000.0}}
+{"sim_time_s": 0.005, "wall_time_ms": 1798475041696, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 2}}
+{"sim_time_s": 2.7999999999999625, "wall_time_ms": 1798475041823, "event_type": "LEGS_STOWED", "message": "4 landing legs commanded to STOW upward.", "payload": {"deployed": false}}
+{"sim_time_s": 4.964999999999916, "wall_time_ms": 1798475041924, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 5.2849999999999095, "wall_time_ms": 1798475041940, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 1}}
+{"sim_time_s": 5.444999999999906, "wall_time_ms": 1798475041948, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 5.604999999999903, "wall_time_ms": 1798475041954, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 1}}
+{"sim_time_s": 5.764999999999899, "wall_time_ms": 1798475041962, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 6.404999999999886, "wall_time_ms": 1798475041995, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 1}}
+{"sim_time_s": 7.364999999999865, "wall_time_ms": 1798475042041, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 7.3999999999998645, "wall_time_ms": 1798475042041, "event_type": "LEGS_DEPLOYED", "message": "4 landing legs commanded to DEPLOY.", "payload": {"deployed": true}}
+{"sim_time_s": 7.524999999999862, "wall_time_ms": 1798475042048, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 1}}
+{"sim_time_s": 8.324999999999902, "wall_time_ms": 1798475042087, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 8.484999999999927, "wall_time_ms": 1798475042095, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 2}}
+{"sim_time_s": 8.804999999999977, "wall_time_ms": 1798475042117, "event_type": "PAD_VISION_LOST", "message": "Belly camera lost LZ-1 fiducial lock.", "payload": {}}
+{"sim_time_s": 8.965000000000002, "wall_time_ms": 1798475042127, "event_type": "PAD_VISION_LOCKED", "message": "Belly camera acquired LZ-1 pad fiducials.", "payload": {"count": 1}}
+{"sim_time_s": 21.400000000000027, "wall_time_ms": 1798475042714, "event_type": "PROPULSION_DISARMED", "message": "Merlin propulsion disarmed.", "payload": {"propellant_kg": 9291.6}}
+{"sim_time_s": 21.565, "wall_time_ms": 1798475042721, "event_type": "HARD_LANDING", "message": "HARD_LANDING (on LZ-1): vz=2.60 m/s, tilt=0.3 deg, err=0.92 m.", "payload": {"classification": "HARD_LANDING", "impact_vz_mps": 2.602, "tilt_deg": 0.33, "landing_error_m": 0.924, "on_pad": true}}

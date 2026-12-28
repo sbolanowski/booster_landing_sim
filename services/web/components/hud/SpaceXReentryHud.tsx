@@ -518,7 +518,7 @@ export function SpaceXReentryHud({
 
       {/* Bottom-Left Controls Hint */}
       <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/85 px-2.5 py-1 font-mono text-[9.5px] text-slate-200 ring-1 ring-sapphire/55">
-        [WASD] TVC Divert • [SPACE] Burn Climb • [F] Descent • [Q/E] Roll • [L] Legs • [ESC] FTS
+        [SPACE] Burn 70% • [SHIFT/CTRL] Throttle ±5% • [Z/X] 100%/CUT • [WASD] TVC/RCS • [L] Legs • [ESC] FTS
       </div>
 
       {/* Bottom-Right Downward Belly LZ-1 Camera PiP */}
