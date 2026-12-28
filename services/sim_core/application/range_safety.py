@@ -93,14 +93,16 @@ class RangeSafetyController:
                     -self._control.max_yaw_rate_radps,
                     self._control.max_yaw_rate_radps,
                 ),
+                throttle_cmd=_clamp(requested.throttle_cmd, 0.0, 1.0),
             )
 
-        if propellant_depleted and base_cmd.vz_mps > 0.0:
+        if propellant_depleted and (base_cmd.vz_mps > 0.0 or base_cmd.throttle_cmd > 0.0):
             base_cmd = BoosterCommand(
                 vx_mps=base_cmd.vx_mps,
                 vy_mps=base_cmd.vy_mps,
                 vz_mps=0.0,
                 yaw_rate_radps=base_cmd.yaw_rate_radps,
+                throttle_cmd=0.0,
             )
 
         safe_cmd, corridor_clamped = self._apply_corridor_geofence(base_cmd, state)
@@ -109,6 +111,7 @@ class RangeSafetyController:
             or abs(safe_cmd.vy_mps) > 0.0
             or abs(safe_cmd.vz_mps) > 0.0
             or abs(safe_cmd.yaw_rate_radps) > 0.0
+            or safe_cmd.throttle_cmd > 0.0
         )
         mode = (
             FlightMode.TESTBENCH
@@ -150,7 +153,12 @@ class RangeSafetyController:
             wy = 0.0
             clamped = True
 
-        if (pos.z >= gf.max_z_m - margin and wz > 0.0) or (state.agl_m <= gf.min_z_m and wz < 0.0):
+        throttle_out = command.throttle_cmd
+        if pos.z >= gf.max_z_m - margin and (wz > 0.0 or throttle_out > 0.0):
+            wz = 0.0
+            throttle_out = 0.0
+            clamped = True
+        elif state.agl_m <= gf.min_z_m and wz < 0.0:
             wz = 0.0
             clamped = True
 
@@ -168,6 +176,7 @@ class RangeSafetyController:
                 vy_mps=body_vy,
                 vz_mps=wz,
                 yaw_rate_radps=command.yaw_rate_radps,
+                throttle_cmd=throttle_out,
             ),
             True,
         )

@@ -106,31 +106,38 @@ class Twist3D:
 
 @dataclass(frozen=True)
 class BoosterCommand:
-    """Booster testbench / guidance velocity and yaw-rate setpoint in body-yaw frame.
+    """Booster testbench / guidance throttle, attitude-divert, and yaw-rate command.
 
     Attributes:
-        vx_mps: Dorsal/downrange (`+X_B`) velocity setpoint in m/s.
-        vy_mps: Lateral/crossrange (`+Y_B`) velocity setpoint in m/s.
-        vz_mps: Vertical (`+Z_W`) climb/descent rate setpoint in m/s.
+        vx_mps: Dorsal/downrange (`+X_B`) lateral divert setpoint in m/s.
+        vy_mps: Lateral/crossrange (`+Y_B`) lateral divert setpoint in m/s.
+        vz_mps: Optional vertical (`+Z_W`) climb-assist setpoint in m/s (0 = throttle/freefall).
         yaw_rate_radps: Roll/yaw axial angular rate setpoint around `+Z_B` in rad/s.
+        throttle_cmd: Direct Merlin 1D main-engine throttle fraction in `[0.0, 1.0]`.
     """
 
     vx_mps: float = 0.0
     vy_mps: float = 0.0
     vz_mps: float = 0.0
     yaw_rate_radps: float = 0.0
+    throttle_cmd: float = 0.0
 
     def __post_init__(self) -> None:
-        """Validate all command components are finite."""
+        """Validate all command components are finite and throttle is in `[0.0, 1.0]`."""
         _assert_finite(self.vx_mps, "vx_mps")
         _assert_finite(self.vy_mps, "vy_mps")
         _assert_finite(self.vz_mps, "vz_mps")
         _assert_finite(self.yaw_rate_radps, "yaw_rate_radps")
+        _assert_finite(self.throttle_cmd, "throttle_cmd")
+        if not 0.0 <= self.throttle_cmd <= 1.0:
+            raise DomainValidationError(
+                f"throttle_cmd must be within [0.0, 1.0], received {self.throttle_cmd}."
+            )
 
     @classmethod
     def zero(cls) -> BoosterCommand:
-        """Return a neutral zero-velocity hold setpoint."""
-        return cls(vx_mps=0.0, vy_mps=0.0, vz_mps=0.0, yaw_rate_radps=0.0)
+        """Return a neutral engine-off zero command (pure gravity coast when airborne)."""
+        return cls(vx_mps=0.0, vy_mps=0.0, vz_mps=0.0, yaw_rate_radps=0.0, throttle_cmd=0.0)
 
     def to_world_linear_velocity(self, yaw_rad: float) -> Vector3:
         """Rotate body-yaw planar velocity `(vx, vy)` into World ENU coordinates."""

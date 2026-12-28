@@ -14,7 +14,7 @@ geometry:
 mass:
   dry_mass_kg: 22200.0
   max_reentry_propellant_kg: 18500.0
-  testbench_propellant_kg: 4800.0
+  testbench_propellant_kg: 12000.0
   dry_inertia_ixx_iyy_kgm2: 3150000.0
   dry_inertia_izz_kgm2: 52000.0
   wet_inertia_ixx_iyy_kgm2: 5480000.0
@@ -29,7 +29,7 @@ propulsion:
   max_throttle: 1.00
   tvc_max_gimbal_deg: 7.0
   tvc_servo_tau_s: 0.045
-  thrust_spool_tau_s: 0.085
+  thrust_spool_tau_s: 0.055
   standard_gravity_mps2: 9.80665
 
 aerodynamics_surfaces:
@@ -40,7 +40,7 @@ aerodynamics_surfaces:
   grid_fin_servo_tau_s: 0.05
   rcs_max_pitch_yaw_torque_nm: 145000.0
   rcs_max_roll_torque_nm: 38000.0
-  passive_linear_damping_ns_pm: 420.0
+  passive_linear_damping_ns_pm: 15.0
   passive_angular_damping_nms_prad: 65000.0
 
 landing_legs:

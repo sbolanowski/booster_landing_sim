@@ -169,6 +169,7 @@ export interface BoosterCommandPayload {
   vy_mps: number;
   vz_mps: number;
   yaw_rate_radps: number;
+  throttle_cmd?: number;
 }
 
 export interface RangeSafetyFlags {
@@ -461,6 +462,7 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       vy_mps: row.cmd_vy,
       vz_mps: row.cmd_vz,
       yaw_rate_radps: row.cmd_yaw_rate,
+      throttle_cmd: row.throttle ?? 0,
     },
     safety: {
       fts_active: row.fts_active,

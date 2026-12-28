@@ -206,6 +206,7 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "vy_mps": round(cmd.vy_mps, 4),
             "vz_mps": round(cmd.vz_mps, 4),
             "yaw_rate_radps": round(cmd.yaw_rate_radps, 4),
+            "throttle_cmd": round(cmd.throttle_cmd, 4),
         },
         "safety": {
             "fts_active": snapshot.safety.fts_active,

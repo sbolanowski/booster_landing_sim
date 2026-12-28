@@ -17,12 +17,18 @@ class HealthResponse(BaseModel):
 
 
 class BoosterCommandRequest(BaseModel):
-    """Booster testbench / guidance velocity and yaw-rate setpoint request."""
+    """Booster testbench / guidance throttle, divert, and yaw-rate command request."""
 
     vx_mps: float = Field(default=0.0, description="Downrange (+X_B) velocity setpoint in m/s.")
     vy_mps: float = Field(default=0.0, description="Crossrange (+Y_B) velocity setpoint in m/s.")
-    vz_mps: float = Field(default=0.0, description="Vertical (+Z_W) velocity setpoint in m/s.")
+    vz_mps: float = Field(default=0.0, description="Vertical (+Z_W) climb-assist rate in m/s.")
     yaw_rate_radps: float = Field(default=0.0, description="Axial yaw/roll rate in rad/s.")
+    throttle_cmd: float = Field(
+        default=0.0,
+        ge=0.0,
+        le=1.0,
+        description="Direct Merlin 1D main-engine throttle fraction [0.0, 1.0].",
+    )
 
 
 class ResetRequest(BaseModel):

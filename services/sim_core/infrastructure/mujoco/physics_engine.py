@@ -418,18 +418,21 @@ class MuJoCoPhysicsEngine:
 
         desired_vel_w = command.to_world_linear_velocity(yaw_rad=yaw)
         legs_on_pad = any(self._detect_leg_contacts_unlocked())
-        resting_idle = (
-            legs_on_pad
-            and desired_vel_w.z <= 0.0
-            and abs(command.vx_mps) < 1e-3
-            and abs(command.vy_mps) < 1e-3
-        )
+        direct_throttle = command.throttle_cmd > 1e-4
+        climb_assist = (not direct_throttle) and (command.vz_mps > 1e-4)
+        engine_active = direct_throttle or climb_assist
 
-        if resting_idle:
-            target_thrust_n = 0.0
-            desired_pitch = 0.0
-            desired_roll = 0.0
-        else:
+        if direct_throttle:
+            target_thrust_n = max(0.0, min(max_thrust_n, command.throttle_cmd * max_thrust_n))
+            pitch_frac = command.vx_mps / max(1.0, tb.max_horizontal_vel_mps)
+            roll_frac = -command.vy_mps / max(1.0, tb.max_horizontal_vel_mps)
+            desired_pitch = max(
+                -tb.max_tilt_rad, min(tb.max_tilt_rad, pitch_frac * tb.max_tilt_rad)
+            )
+            desired_roll = max(
+                -tb.max_tilt_rad, min(tb.max_tilt_rad, roll_frac * tb.max_tilt_rad)
+            )
+        elif climb_assist:
             ax_des = tb.velocity_kp_xy * (desired_vel_w.x - vel_w.x)
             ay_des = tb.velocity_kp_xy * (desired_vel_w.y - vel_w.y)
             az_des = prop_cfg.standard_gravity_mps2 + tb.velocity_kp_z * (
@@ -458,10 +461,37 @@ class MuJoCoPhysicsEngine:
             if not self._config.mission.testbench_hover_assist and target_thrust_n > 0.0:
                 min_thrust_n = prop_cfg.min_active_throttle * max_thrust_n
                 target_thrust_n = max(min_thrust_n, target_thrust_n)
+        else:
+            # Engine cutoff: zero thrust, zero fuel burn, true Newtonian gravity freefall.
+            target_thrust_n = 0.0
+            if legs_on_pad:
+                desired_pitch = 0.0
+                desired_roll = 0.0
+            else:
+                pitch_frac = command.vx_mps / max(1.0, tb.max_horizontal_vel_mps)
+                roll_frac = -command.vy_mps / max(1.0, tb.max_horizontal_vel_mps)
+                desired_pitch = max(
+                    -tb.max_tilt_rad, min(tb.max_tilt_rad, pitch_frac * tb.max_tilt_rad)
+                )
+                desired_roll = max(
+                    -tb.max_tilt_rad, min(tb.max_tilt_rad, roll_frac * tb.max_tilt_rad)
+                )
 
-        spool_alpha = min(1.0, dt / prop_cfg.thrust_spool_tau_s)
-        self._filtered_thrust_n += spool_alpha * (target_thrust_n - self._filtered_thrust_n)
+        if target_thrust_n <= 0.0:
+            # Rapid Merlin shutdown so flame and thrust extinguish cleanly on Space release / CUT.
+            spool_down_tau = min(0.025, prop_cfg.thrust_spool_tau_s)
+            spool_alpha = min(1.0, dt / spool_down_tau)
+            self._filtered_thrust_n += spool_alpha * (0.0 - self._filtered_thrust_n)
+            if self._filtered_thrust_n < 1500.0:
+                self._filtered_thrust_n = 0.0
+        else:
+            spool_alpha = min(1.0, dt / prop_cfg.thrust_spool_tau_s)
+            self._filtered_thrust_n += spool_alpha * (target_thrust_n - self._filtered_thrust_n)
+
         self._throttle = max(0.0, min(1.0, self._filtered_thrust_n / max_thrust_n))
+        if not engine_active and self._throttle < 0.015:
+            self._filtered_thrust_n = 0.0
+            self._throttle = 0.0
 
         # Deplete LOX/RP-1 propellant mass: dm/dt = -T / (Isp * g0)
         if self._filtered_thrust_n > 1.0 and dt > 0.0:
@@ -469,7 +499,7 @@ class MuJoCoPhysicsEngine:
             self._propellant_kg = max(0.0, self._propellant_kg - dm_kg)
             self._sync_mass_properties_unlocked()
 
-        # Attitude torque allocation -> 2-axis TVC gimbal + 4 Grid Fins + RCS roll control
+        # Attitude torque allocation -> 2-axis TVC gimbal (when burning) + Grid Fins / RCS
         ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
         izz_now = float(self._model.body_inertia[self._booster_body_id, 2])
         alpha_roll = tb.attitude_kp_rp * (desired_roll - roll) - tb.attitude_kd_rp * ang_b.x
@@ -481,10 +511,18 @@ class MuJoCoPhysicsEngine:
         tau_yaw_b = izz_now * alpha_yaw
 
         max_tvc_rad = prop_cfg.tvc_max_gimbal_deg * _DEGREES_TO_RADIANS
-        lever_m = self._config.booster.geometry.com_z_wet_from_base_m
-        effective_t = max(80000.0, self._filtered_thrust_n)
-        cmd_tvc_pitch = max(-max_tvc_rad, min(max_tvc_rad, tau_pitch_b / (effective_t * lever_m)))
-        cmd_tvc_yaw = max(-max_tvc_rad, min(max_tvc_rad, -tau_roll_b / (effective_t * lever_m)))
+        if self._filtered_thrust_n > 1500.0:
+            lever_m = self._config.booster.geometry.com_z_wet_from_base_m
+            effective_t = max(80000.0, self._filtered_thrust_n)
+            cmd_tvc_pitch = max(
+                -max_tvc_rad, min(max_tvc_rad, tau_pitch_b / (effective_t * lever_m))
+            )
+            cmd_tvc_yaw = max(
+                -max_tvc_rad, min(max_tvc_rad, -tau_roll_b / (effective_t * lever_m))
+            )
+        else:
+            cmd_tvc_pitch = 0.0
+            cmd_tvc_yaw = 0.0
 
         tvc_alpha = min(1.0, dt / prop_cfg.tvc_servo_tau_s)
         self._tvc_pitch_rad += tvc_alpha * (cmd_tvc_pitch - self._tvc_pitch_rad)

@@ -26,12 +26,13 @@ from sim_core.interfaces.serialization import (
 
 
 class InternalCommandRequest(BaseModel):
-    """Booster velocity/yaw-rate command payload received from the API gateway."""
+    """Booster throttle, divert, and yaw-rate command payload received from the API gateway."""
 
     vx_mps: float = 0.0
     vy_mps: float = 0.0
     vz_mps: float = 0.0
     yaw_rate_radps: float = 0.0
+    throttle_cmd: float = 0.0
 
 
 class InternalResetRequest(BaseModel):
@@ -129,6 +130,7 @@ def create_sim_core_app() -> FastAPI:
                 vy_mps=payload.vy_mps,
                 vz_mps=payload.vz_mps,
                 yaw_rate_radps=payload.yaw_rate_radps,
+                throttle_cmd=max(0.0, min(1.0, payload.throttle_cmd)),
             )
         )
         return {"accepted": True}
@@ -215,6 +217,7 @@ def create_sim_core_app() -> FastAPI:
                         vy_mps=float(data.get("vy_mps", 0.0)),
                         vz_mps=float(data.get("vz_mps", 0.0)),
                         yaw_rate_radps=float(data.get("yaw_rate_radps", 0.0)),
+                        throttle_cmd=max(0.0, min(1.0, float(data.get("throttle_cmd", 0.0)))),
                     )
                 )
                 client_ts_ms = data.get("client_ts_ms")

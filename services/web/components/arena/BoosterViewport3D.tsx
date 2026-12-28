@@ -562,7 +562,10 @@ export function BoosterViewport3D({
         tvcPivot.rotation.x = latest.propulsion.tvc_yaw_deg * DEG_TO_RAD;
 
         const throttle = latest.propulsion.throttle;
-        const armedActive = latest.safety.propulsion_armed && !latest.safety.fts_active && throttle > 0.02;
+        const armedActive =
+          latest.safety.propulsion_armed && !latest.safety.fts_active && throttle > 0.015;
+        outerPlume.visible = armedActive;
+        corePlume.visible = armedActive;
         if (armedActive) {
           const jitter = 0.94 + 0.12 * Math.sin(performance.now() * 0.045);
           const plumeScale = (0.45 + 0.85 * throttle) * jitter;
