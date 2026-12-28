@@ -7,7 +7,6 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Literal
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
@@ -15,10 +14,10 @@ from pydantic import BaseModel
 from sim_core.application import SimulationRuntime
 from sim_core.config import load_app_config
 from sim_core.config.constants import DEFAULT_ARTIFACTS_DIR_ENV
-from sim_core.domain import AcrobaticTrick, TeleopCommand
+from sim_core.domain import BoosterCommand
 from sim_core.infrastructure.mujoco import MuJoCoPhysicsEngine
 from sim_core.infrastructure.storage import ParquetEpisodeStore
-from sim_core.infrastructure.vision import OpenCvArUcoDetector
+from sim_core.infrastructure.vision import OpenCvPadDetector
 from sim_core.interfaces.serialization import (
     serialize_camera_bundle,
     serialize_episode_summary,
@@ -26,8 +25,8 @@ from sim_core.interfaces.serialization import (
 )
 
 
-class InternalTeleopRequest(BaseModel):
-    """Teleop velocity command payload received from the API gateway."""
+class InternalCommandRequest(BaseModel):
+    """Booster velocity/yaw-rate command payload received from the API gateway."""
 
     vx_mps: float = 0.0
     vy_mps: float = 0.0
@@ -43,21 +42,21 @@ class InternalResetRequest(BaseModel):
 
 
 class InternalRecordingRequest(BaseModel):
-    """Toggle payload to start or stop episode recording."""
+    """Toggle payload to start or stop Flight Data Recorder persistence."""
 
     enabled: bool
 
 
 class InternalArmRequest(BaseModel):
-    """Request payload to arm or disarm UAV propulsion motors."""
+    """Request payload to arm or disarm Merlin propulsion & TVC hydraulics."""
 
     armed: bool
 
 
-class InternalTrickRequest(BaseModel):
-    """Request payload to trigger a 360-degree acrobatic maneuver."""
+class InternalLegsRequest(BaseModel):
+    """Request payload to deploy (True) or stow (False) the 4 landing legs."""
 
-    trick: Literal["BACKFLIP", "ROLL_CCW", "ROLL_CW"]
+    deployed: bool
 
 
 def _resolve_artifacts_dir() -> Path:
@@ -77,15 +76,15 @@ def create_sim_core_app() -> FastAPI:
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         physics = MuJoCoPhysicsEngine(config=config, artifacts_dir=artifacts_dir)
-        detector = OpenCvArUcoDetector(
-            aruco_config=config.sensors.aruco,
+        vision = OpenCvPadDetector(
+            fiducials_config=config.sensors.pad_fiducials,
             jpeg_quality=config.simulation.transport.jpeg_quality,
         )
         recorder = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
         runtime = SimulationRuntime(
             config=config,
             physics=physics,
-            detector=detector,
+            vision=vision,
             recorder=recorder,
         )
         runtime_holder["runtime"] = runtime
@@ -95,7 +94,7 @@ def create_sim_core_app() -> FastAPI:
         finally:
             runtime.stop()
 
-    app = FastAPI(title="orchard_uav_sim Core Runtime", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="booster_landing_sim Core Runtime", version="0.1.0", lifespan=lifespan)
 
     @app.get("/health")
     def health() -> dict[str, object]:
@@ -108,6 +107,7 @@ def create_sim_core_app() -> FastAPI:
             "run_id": snap.run_id,
             "sim_time_s": round(snap.sim_time_s, 3),
             "mode": snap.mode.value,
+            "reentry_phase": snap.reentry_phase.value,
         }
 
     @app.get("/internal/state")
@@ -117,14 +117,14 @@ def create_sim_core_app() -> FastAPI:
 
     @app.get("/internal/cameras")
     def get_cameras() -> dict[str, object]:
-        """Return the latest dual-camera JPEG bundle from the mailbox."""
+        """Return the latest dual-camera (`interstage` + `belly`) JPEG bundle."""
         return serialize_camera_bundle(runtime_holder["runtime"].get_latest_cameras())
 
-    @app.post("/internal/teleop")
-    def set_teleop(payload: InternalTeleopRequest) -> dict[str, object]:
-        """Apply a body-frame manual teleoperation setpoint."""
-        runtime_holder["runtime"].set_teleop(
-            TeleopCommand(
+    @app.post("/internal/command")
+    def set_command(payload: InternalCommandRequest) -> dict[str, object]:
+        """Apply a booster velocity/yaw-rate guidance or testbench setpoint."""
+        runtime_holder["runtime"].set_command(
+            BoosterCommand(
                 vx_mps=payload.vx_mps,
                 vy_mps=payload.vy_mps,
                 vz_mps=payload.vz_mps,
@@ -133,29 +133,27 @@ def create_sim_core_app() -> FastAPI:
         )
         return {"accepted": True}
 
-    @app.post("/internal/estop")
-    def trigger_estop() -> dict[str, object]:
-        """Immediately latch Emergency Stop."""
-        runtime_holder["runtime"].trigger_estop()
-        return {"estop_active": True, "motors_armed": False}
+    @app.post("/internal/fts")
+    def trigger_fts() -> dict[str, object]:
+        """Immediately latch Flight Termination System (FTS)."""
+        runtime_holder["runtime"].trigger_fts()
+        return {"fts_active": True, "propulsion_armed": False}
 
     @app.post("/internal/arm")
-    def set_motors_armed(payload: InternalArmRequest) -> dict[str, object]:
-        """Arm or disarm UAV propulsion motors."""
-        resulting = runtime_holder["runtime"].set_motors_armed(payload.armed)
-        return {"motors_armed": resulting}
+    def set_propulsion_armed(payload: InternalArmRequest) -> dict[str, object]:
+        """Arm or disarm Merlin propulsion & TVC hydraulics."""
+        resulting = runtime_holder["runtime"].set_propulsion_armed(payload.armed)
+        return {"propulsion_armed": resulting}
 
-    @app.post("/internal/trick")
-    def trigger_trick(payload: InternalTrickRequest) -> dict[str, object]:
-        """Trigger a 360-degree acrobatic maneuver (BACKFLIP, ROLL_CCW, ROLL_CW)."""
-        accepted, reason = runtime_holder["runtime"].trigger_trick(
-            AcrobaticTrick(payload.trick)
-        )
-        return {"accepted": accepted, "trick": payload.trick, "reason": reason}
+    @app.post("/internal/legs")
+    def set_legs_deployed(payload: InternalLegsRequest) -> dict[str, object]:
+        """Command the 4 shock-absorbing landing legs to deploy or stow."""
+        state = runtime_holder["runtime"].set_legs_deployed(payload.deployed)
+        return {"deployed_requested": payload.deployed, "legs_state": state.value}
 
     @app.post("/internal/reset")
     def reset_simulation(payload: InternalResetRequest) -> dict[str, object]:
-        """Schedule a deterministic simulation reset."""
+        """Schedule a deterministic booster simulation reset."""
         run_id = runtime_holder["runtime"].request_reset(
             seed=payload.seed,
             record_episode=payload.record_episode,
@@ -164,7 +162,7 @@ def create_sim_core_app() -> FastAPI:
 
     @app.post("/internal/recording")
     def toggle_recording(payload: InternalRecordingRequest) -> dict[str, object]:
-        """Start or stop live episode recording."""
+        """Start or stop live Flight Data Recorder persistence."""
         runtime = runtime_holder["runtime"]
         runtime.set_recording(payload.enabled)
         summary = runtime.get_last_saved_summary()
@@ -177,7 +175,7 @@ def create_sim_core_app() -> FastAPI:
 
     @app.websocket("/internal/ws/telemetry")
     async def ws_telemetry(websocket: WebSocket) -> None:
-        """Stream latest telemetry snapshots at configured cadence without stalling physics."""
+        """Stream latest booster telemetry snapshots at configured cadence."""
         await websocket.accept()
         period_s = 1.0 / config.simulation.timing.telemetry_rate_hz
         runtime = runtime_holder["runtime"]
@@ -191,7 +189,7 @@ def create_sim_core_app() -> FastAPI:
 
     @app.websocket("/internal/ws/cameras")
     async def ws_cameras(websocket: WebSocket) -> None:
-        """Stream latest dual-camera JPEG bundles at configured camera cadence."""
+        """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles."""
         await websocket.accept()
         period_s = 1.0 / config.simulation.timing.camera_rate_hz
         runtime = runtime_holder["runtime"]
@@ -203,16 +201,16 @@ def create_sim_core_app() -> FastAPI:
         except WebSocketDisconnect:
             return
 
-    @app.websocket("/internal/ws/teleop")
-    async def ws_teleop(websocket: WebSocket) -> None:
-        """Receive ultra-low-latency body-frame teleop commands directly over WebSocket."""
+    @app.websocket("/internal/ws/command")
+    async def ws_command(websocket: WebSocket) -> None:
+        """Receive low-latency booster commands directly over WebSocket."""
         await websocket.accept()
         runtime = runtime_holder["runtime"]
         try:
             while True:
                 data = await websocket.receive_json()
-                runtime.set_teleop(
-                    TeleopCommand(
+                runtime.set_command(
+                    BoosterCommand(
                         vx_mps=float(data.get("vx_mps", 0.0)),
                         vy_mps=float(data.get("vy_mps", 0.0)),
                         vz_mps=float(data.get("vz_mps", 0.0)),

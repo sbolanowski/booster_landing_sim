@@ -1,4 +1,4 @@
-"""Application-layer touchdown detector and landing quality evaluator."""
+"""Application-layer 4-leg booster touchdown detector and landing quality evaluator."""
 
 from __future__ import annotations
 
@@ -6,31 +6,22 @@ import math
 from typing import Final
 
 from sim_core.config.models import LandingPadConfig, LandingQualityConfig
-from sim_core.domain.entities import DroneState, LandingQuality
-from sim_core.domain.enums import EventType
+from sim_core.domain.entities import BoosterState, ControlSurfacesTelemetry, LandingQuality
+from sim_core.domain.enums import EventType, LegDeploymentState
 
-_METERS_TO_CM: Final[float] = 100.0
+_RADIANS_TO_DEGREES: Final[float] = 180.0 / math.pi
 _DESCENT_DECAY_ALPHA: Final[float] = 0.2
 
 
 class LandingQualityMonitor:
-    """Evaluates touchdown impact velocity and radial landing error against the ArUco pad.
-
-    Requires the UAV to climb above `airborne_altitude_m` before evaluating touchdown at or
-    below `touchdown_altitude_m`, preventing false triggers during initial spawn or ground idle.
-    """
+    """Evaluates booster 4-leg touchdown vertical speed, upright tilt, and LZ-1 radial error."""
 
     def __init__(
         self,
         landing_config: LandingQualityConfig,
         pad_config: LandingPadConfig,
     ) -> None:
-        """Initialize the landing monitor with typed landing and pad configs.
-
-        Args:
-            landing_config: Airborne/touchdown altitude hysteresis and impact threshold.
-            pad_config: Landing pad center coordinates and radial tolerance.
-        """
+        """Initialize the landing monitor with typed landing and LZ-1 pad configs."""
         self._landing = landing_config
         self._pad = pad_config
         self._was_airborne: bool = False
@@ -48,19 +39,16 @@ class LandingQualityMonitor:
         self._recent_descent_vz_mps = 0.0
         self._last_landing = None
 
-    def update(self, state: DroneState) -> LandingQuality | None:
-        """Observe one UAV kinematic state and emit a `LandingQuality` on touchdown.
-
-        Args:
-            state: Current UAV 6-DoF kinematic state.
-
-        Returns:
-            Newly emitted `LandingQuality` on the exact touchdown transition, otherwise None.
-        """
-        z_m = state.pose.position.z
+    def update(
+        self,
+        state: BoosterState,
+        surfaces: ControlSurfacesTelemetry,
+    ) -> LandingQuality | None:
+        """Observe booster state & 4-leg contacts and emit `LandingQuality` on touchdown."""
+        agl_m = state.agl_m
         downward_speed = max(0.0, -state.twist.linear.z)
 
-        if z_m >= self._landing.airborne_altitude_m:
+        if agl_m >= self._landing.airborne_agl_m:
             self._was_airborne = True
 
         if self._was_airborne:
@@ -71,25 +59,34 @@ class LandingQualityMonitor:
                     downward_speed - self._recent_descent_vz_mps
                 )
 
-            if z_m <= self._landing.touchdown_altitude_m:
+            touched_down = agl_m <= self._landing.touchdown_agl_m or any(surfaces.leg_contacts)
+            if touched_down:
                 impact_vz = round(max(downward_speed, self._recent_descent_vz_mps), 3)
+                tilt_deg = round(
+                    state.pose.orientation.tilt_from_vertical_rad() * _RADIANS_TO_DEGREES, 2
+                )
                 pad_cx, pad_cy, _ = self._pad.center_m
-                radial_error_m = math.hypot(
-                    state.pose.position.x - pad_cx,
-                    state.pose.position.y - pad_cy,
+                radial_error_m = round(
+                    math.hypot(state.pose.position.x - pad_cx, state.pose.position.y - pad_cy),
+                    3,
                 )
-                error_cm = round(radial_error_m * _METERS_TO_CM, 2)
                 on_pad = radial_error_m <= self._pad.landing_tolerance_radius_m
-                classification = (
-                    EventType.SOFT_LANDING.value
-                    if impact_vz <= self._landing.soft_landing_max_vz_mps
-                    else EventType.HARD_LANDING.value
-                )
+                legs_locked = surfaces.legs_state is LegDeploymentState.LOCKED
+
+                if tilt_deg > self._landing.max_safe_tilt_deg or not legs_locked:
+                    classification = EventType.TIP_OVER.value
+                elif impact_vz <= self._landing.soft_landing_max_vz_mps:
+                    classification = EventType.SOFT_LANDING.value
+                else:
+                    classification = EventType.HARD_LANDING.value
+
                 quality = LandingQuality(
                     classification=classification,
                     impact_vz_mps=impact_vz,
-                    landing_error_cm=error_cm,
+                    tilt_deg=tilt_deg,
+                    landing_error_m=radial_error_m,
                     on_pad=on_pad,
+                    legs_locked=legs_locked,
                     sim_time_s=round(state.sim_time_s, 4),
                 )
                 self._was_airborne = False

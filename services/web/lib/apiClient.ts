@@ -1,13 +1,12 @@
-/** Typed REST client helpers for CitrusGuard-Sim public API gateway. */
+/** Typed REST client helpers for BoosterLanding-Sim public API gateway. */
 
 import { DEFAULT_API_BASE_URL } from "@/lib/constants";
 import type {
-  AcrobaticTrickName,
+  BoosterCommandPayload,
   EpisodeDetail,
   EpisodeSummary,
   HealthResponse,
   PublicConfig,
-  TeleopCommandPayload,
 } from "@/lib/contracts";
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -34,34 +33,36 @@ export function fetchPublicConfig(): Promise<PublicConfig> {
   return fetchJson<PublicConfig>("/api/v1/config");
 }
 
-export function sendTeleopCommand(payload: TeleopCommandPayload): Promise<{ accepted: boolean }> {
-  return fetchJson<{ accepted: boolean }>("/api/v1/simulation/teleop", {
+export function sendBoosterCommand(
+  payload: BoosterCommandPayload
+): Promise<{ accepted: boolean }> {
+  return fetchJson<{ accepted: boolean }>("/api/v1/simulation/command", {
     method: "POST",
     body: JSON.stringify(payload),
   });
 }
 
-export function triggerEmergencyStop(): Promise<{ estop_active: boolean }> {
-  return fetchJson<{ estop_active: boolean }>("/api/v1/simulation/estop", {
+export function triggerFlightTermination(): Promise<{ fts_active: boolean }> {
+  return fetchJson<{ fts_active: boolean }>("/api/v1/simulation/fts", {
     method: "POST",
   });
 }
 
-export function setMotorsArmed(armed: boolean): Promise<{ motors_armed: boolean }> {
-  return fetchJson<{ motors_armed: boolean }>("/api/v1/simulation/arm", {
+export function setPropulsionArmed(armed: boolean): Promise<{ propulsion_armed: boolean }> {
+  return fetchJson<{ propulsion_armed: boolean }>("/api/v1/simulation/arm", {
     method: "POST",
     body: JSON.stringify({ armed }),
   });
 }
 
-export function triggerAcroTrick(
-  trick: AcrobaticTrickName
-): Promise<{ accepted: boolean; trick: AcrobaticTrickName; reason: string }> {
-  return fetchJson<{ accepted: boolean; trick: AcrobaticTrickName; reason: string }>(
-    "/api/v1/simulation/trick",
+export function setLandingLegsDeployed(
+  deployed: boolean
+): Promise<{ deployed_requested: boolean; legs_state: string }> {
+  return fetchJson<{ deployed_requested: boolean; legs_state: string }>(
+    "/api/v1/simulation/legs",
     {
       method: "POST",
-      body: JSON.stringify({ trick }),
+      body: JSON.stringify({ deployed }),
     }
   );
 }

@@ -1,4 +1,4 @@
-"""Decoupled fixed-timestep simulation runtime with latest-snapshot mailboxes."""
+"""Decoupled 200 Hz booster simulation runtime with latest-snapshot camera/telemetry mailboxes."""
 
 from __future__ import annotations
 
@@ -6,10 +6,10 @@ import threading
 import time
 from datetime import UTC, datetime
 
-from sim_core.application.battery_sensor import BatterySensorModel
+from sim_core.application.avionics_bus import AvionicsBusModel
 from sim_core.application.landing_monitor import LandingQualityMonitor
 from sim_core.application.perf_monitor import RuntimePerformanceMonitor
-from sim_core.application.teleop_safety import TeleopSafetyController
+from sim_core.application.range_safety import RangeSafetyController
 from sim_core.config.constants import MILLISECONDS_PER_SECOND
 from sim_core.config.models import AppConfig
 from sim_core.domain.entities import (
@@ -21,13 +21,19 @@ from sim_core.domain.entities import (
     LandingQuality,
     TelemetrySnapshot,
 )
-from sim_core.domain.enums import AcrobaticTrick, CameraId, EventType, FlightMode
+from sim_core.domain.enums import (
+    CameraId,
+    EventType,
+    FlightMode,
+    LegDeploymentState,
+    ReentryPhase,
+)
 from sim_core.domain.ports import (
-    ArUcoDetectorPort,
     EpisodeRecorderPort,
+    PadVisionPort,
     PhysicsEnginePort,
 )
-from sim_core.domain.value_objects import ArUcoDetection, SafetyStatus, TeleopCommand
+from sim_core.domain.value_objects import BoosterCommand, PadFiducialDetection
 
 
 def _utc_now_iso() -> str:
@@ -47,45 +53,29 @@ def _wall_time_ms() -> int:
 
 
 class SimulationRuntime:
-    """Manages the decoupled physics loop, camera capture, teleop input, and recording.
-
-    All MuJoCo stepping and rendering execute on a single dedicated thread to satisfy
-    OpenGL thread-affinity requirements while isolating control stability from UI
-    WebSocket backpressure (NFR-02).
-    """
+    """Orchestrates the decoupled 200 Hz booster physics loop, dual cameras, FTS, and recorder."""
 
     def __init__(
         self,
         config: AppConfig,
         physics: PhysicsEnginePort,
-        detector: ArUcoDetectorPort,
+        vision: PadVisionPort,
         recorder: EpisodeRecorderPort,
     ) -> None:
-        """Initialize the simulation runtime with injected Clean Architecture ports.
-
-        Args:
-            config: Validated application configuration.
-            physics: Physics engine port implementation.
-            detector: ArUco detector and JPEG encoder port implementation.
-            recorder: Episode recorder port implementation.
-        """
+        """Initialize the booster simulation runtime with injected Clean Architecture ports."""
         self._config = config
         self._physics = physics
-        self._detector = detector
+        self._vision = vision
         self._recorder = recorder
-        self._safety = TeleopSafetyController(
-            teleop_config=config.simulation.teleop,
-            geofence_config=config.simulation.geofence,
+        self._safety = RangeSafetyController(
+            control_config=config.simulation.testbench_control,
+            corridor_config=config.simulation.corridor_geofence,
             timing_config=config.simulation.timing,
         )
-        self._battery = BatterySensorModel(
-            battery_config=config.sensors.battery,
-            teleop_config=config.simulation.teleop,
-            autonomy_budget_s=config.simulation.timing.autonomy_budget_s,
-        )
+        self._avionics_bus = AvionicsBusModel(bus_config=config.sensors.avionics_bus)
         self._landing_monitor = LandingQualityMonitor(
             landing_config=config.simulation.landing,
-            pad_config=config.world.landing_pad,
+            pad_config=config.landing_zone.landing_pad,
         )
         self._perf_monitor = RuntimePerformanceMonitor()
 
@@ -97,69 +87,99 @@ class SimulationRuntime:
 
         self._seed: int = config.mission.default_seed
         self._run_id: str = _generate_run_id(config.mission.name, self._seed)
-        self._requested_cmd: TeleopCommand = TeleopCommand.zero()
+        self._requested_cmd: BoosterCommand = BoosterCommand.zero()
         self._last_cmd_monotonic: float = 0.0
-        self._estop_active: bool = False
-        self._motors_armed: bool = False
+        self._fts_active: bool = False
+        self._propulsion_armed: bool = False
         self._pending_reset: tuple[int, bool] | None = None
         self._pending_recording_toggle: bool | None = None
 
         self._telemetry_seq: int = 0
         self._camera_seq: int = 0
-        self._latest_aruco: tuple[ArUcoDetection, ...] = ()
-        self._prev_geofence_clamped: bool = False
-        self._prev_collided_obstacle: str | None = None
-        self._prev_aruco_locked: bool = False
-        self._prev_battery_low: bool = False
-        self._prev_battery_depleted: bool = False
+        self._latest_fiducials: tuple[PadFiducialDetection, ...] = ()
+        self._prev_corridor_clamped: bool = False
+        self._prev_vision_locked: bool = False
+        self._prev_propellant_low: bool = False
+        self._prev_propellant_depleted: bool = False
 
         self._latest_telemetry: TelemetrySnapshot | None = None
         self._latest_cameras: CameraBundle | None = None
-        self._cached_downward_frame: CameraFrame | None = None
+        self._cached_belly_frame: CameraFrame | None = None
         self._last_saved_summary: EpisodeSummary | None = None
 
         if config.mission.auto_record:
             self._start_recording_internal(sim_time_s=0.0)
 
-        # Populate initial telemetry synchronously; camera thread initializes GL renderers cleanly
         self._publish_initial_state(include_cameras=False)
 
+    def _derive_reentry_phase(
+        self,
+        mode: FlightMode,
+        agl_m: float,
+        vz_mps: float,
+        throttle: float,
+        legs_state: LegDeploymentState,
+    ) -> ReentryPhase:
+        """Derive active reentry/testbench flight phase label for HUD & FDR telemetry."""
+        if mode is FlightMode.FTS_ABORT:
+            return ReentryPhase.FTS_ABORT
+        if agl_m <= 0.6 and abs(vz_mps) < 0.4 and throttle < 0.02:
+            return ReentryPhase.TOUCHDOWN_LANDED
+        if vz_mps < -1.0 and throttle > 0.15:
+            if legs_state is LegDeploymentState.LOCKED and agl_m < 60.0:
+                return ReentryPhase.LEG_DEPLOY_TERMINAL
+            return ReentryPhase.LANDING_BURN_HOVERSLAM
+        return ReentryPhase.TESTBENCH
+
     def _publish_initial_state(self, include_cameras: bool = True) -> None:
-        """Populate initial telemetry (and optionally camera) mailboxes before loops start."""
-        state = self._physics.read_drone_state()
+        """Populate initial telemetry (and optionally camera) mailboxes before threads start."""
+        state = self._physics.read_booster_state()
+        propulsion = self._physics.read_propulsion()
+        aerothermal = self._physics.read_aerothermal()
+        surfaces = self._physics.read_control_surfaces()
         imu = self._physics.read_imu()
-        rf = self._physics.read_rangefinder()
+        radar = self._physics.read_radar_altimeter()
         if include_cameras:
             self._capture_cameras_internal(state.sim_time_s)
-        elapsed_battery_s = (
-            self._config.simulation.timing.autonomy_budget_s - self._battery.remaining_s
-        )
+
         safe_cmd, safety, mode = self._safety.evaluate(
-            requested=TeleopCommand.zero(),
+            requested=BoosterCommand.zero(),
             state=state,
             now_monotonic_s=time.monotonic(),
             last_command_monotonic_s=0.0,
-            estop_active=self._estop_active,
-            flight_time_s=elapsed_battery_s,
-            motors_armed=self._motors_armed,
-            collided_obstacle=self._physics.read_obstacle_collision(),
+            fts_active=self._fts_active,
+            propulsion_armed=self._propulsion_armed,
+            propellant_depleted=propulsion.propellant_mass_kg <= 0.0,
         )
-        bat_sample = self._battery.read()
+        bus_sample = self._avionics_bus.evaluate(
+            propulsion_armed=safety.propulsion_armed,
+            propulsion=propulsion,
+        )
+        phase = self._derive_reentry_phase(
+            mode=mode,
+            agl_m=state.agl_m,
+            vz_mps=state.twist.linear.z,
+            throttle=propulsion.throttle,
+            legs_state=surfaces.legs_state,
+        )
         snapshot = TelemetrySnapshot(
             run_id=self._run_id,
             seq=self._telemetry_seq,
             sim_time_s=state.sim_time_s,
             wall_time_ms=_wall_time_ms(),
-            budget_remaining_s=bat_sample.remaining_s,
             mode=mode,
+            reentry_phase=phase,
             recording=self._recorder.is_recording,
-            drone=state,
+            booster=state,
+            propulsion=propulsion,
+            aerothermal=aerothermal,
+            surfaces=surfaces,
             imu=imu,
-            rangefinder=rf,
-            teleop_applied=safe_cmd,
+            radar_altimeter=radar,
+            avionics_bus=bus_sample,
+            command_applied=safe_cmd,
             safety=safety,
-            aruco_detections=self._latest_aruco,
-            battery=bat_sample,
+            fiducial_detections=self._latest_fiducials,
             last_landing=self._landing_monitor.last_landing,
             performance=self._perf_monitor.snapshot(time.monotonic()),
         )
@@ -167,25 +187,25 @@ class SimulationRuntime:
             self._latest_telemetry = snapshot
 
     def start(self) -> None:
-        """Start decoupled physics (200 Hz) and camera rendering background threads."""
+        """Start decoupled 200 Hz booster physics and 12 Hz dual-camera threads."""
         if self._physics_thread is not None and self._physics_thread.is_alive():
             return
         self._stop_event.clear()
         self._physics_thread = threading.Thread(
             target=self._run_physics_loop,
-            name="citrusguard-physics-loop",
+            name="booster-physics-loop",
             daemon=True,
         )
         self._camera_thread = threading.Thread(
             target=self._run_camera_loop,
-            name="citrusguard-camera-loop",
+            name="booster-camera-loop",
             daemon=True,
         )
         self._physics_thread.start()
         self._camera_thread.start()
 
     def stop(self) -> None:
-        """Gracefully stop physics and camera loops, finalize active recording, and close."""
+        """Gracefully stop background loops, finalize active recording, and release GL."""
         self._stop_event.set()
         if self._physics_thread is not None:
             self._physics_thread.join(timeout=3.0)
@@ -197,195 +217,157 @@ class SimulationRuntime:
             self._last_saved_summary = self._recorder.finalize_episode()
         self._physics.close()
 
-    def set_teleop(self, command: TeleopCommand) -> None:
-        """Update the latest operator teleoperation velocity setpoint."""
+    def set_command(self, command: BoosterCommand) -> None:
+        """Update the latest operator or guidance velocity/yaw-rate setpoint."""
         with self._control_lock:
             self._requested_cmd = command
             self._last_cmd_monotonic = time.monotonic()
 
-    def trigger_estop(self) -> None:
-        """Latch Emergency Stop immediately and disarm motors."""
+    def trigger_fts(self) -> None:
+        """Engage Flight Termination System (FTS / E-Stop), cutting propulsion immediately."""
         with self._control_lock:
-            self._estop_active = True
-            self._motors_armed = False
-            self._requested_cmd = TeleopCommand.zero()
-
-    def trigger_trick(self, trick: AcrobaticTrick) -> tuple[bool, str]:
-        """Trigger an acrobatic 360-degree maneuver if armed and above safe altitude.
-
-        Args:
-            trick: Requested acrobatic maneuver (`BACKFLIP`, `ROLL_CCW`, or `ROLL_CW`).
-
-        Returns:
-            Tuple of `(accepted, reason)` describing whether the maneuver started.
-        """
-        with self._control_lock:
-            if self._estop_active:
-                return (False, "estop_active")
-            if not self._motors_armed:
-                return (False, "motors_disarmed")
-            if self._battery.is_depleted:
-                return (False, "battery_depleted")
-
-        state = self._physics.read_drone_state()
-        min_alt = self._config.simulation.acrobatics.min_altitude_m
-        if state.pose.position.z < min_alt:
-            return (False, f"altitude_below_{min_alt:.1f}m")
-
-        started = self._physics.trigger_trick(trick)
-        if not started:
-            return (False, "trick_already_active")
-
-        self._recorder.record_event(
-            AuditEvent(
-                sim_time_s=state.sim_time_s,
-                wall_time_ms=_wall_time_ms(),
-                event_type=EventType.TRICK_EXECUTED,
-                message=f"Acrobatic maneuver triggered: {trick.value}.",
-                payload={
-                    "trick": trick.value,
-                    "altitude_m": round(state.pose.position.z, 3),
-                },
+            was_active = self._fts_active
+            self._fts_active = True
+            self._propulsion_armed = False
+            self._requested_cmd = BoosterCommand.zero()
+        if not was_active:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=self._physics.read_booster_state().sim_time_s,
+                    wall_time_ms=_wall_time_ms(),
+                    event_type=EventType.FTS_TRIGGERED,
+                    message="Flight Termination System (FTS) engaged; Merlin propulsion cut.",
+                )
             )
-        )
-        return (True, "ok")
 
-    def set_motors_armed(self, armed: bool) -> bool:
-        """Arm or disarm UAV propulsion motors.
-
-        Motors cannot be armed while Emergency Stop is latched or the battery is depleted.
-        While disarmed, the drone cannot move and the simulated battery does not discharge.
-
-        Args:
-            armed: True to start/arm motors, False to stop/disarm motors.
-
-        Returns:
-            Resulting `motors_armed` state after applying safety checks.
-        """
+    def set_propulsion_armed(self, armed: bool) -> bool:
+        """Arm or disarm Merlin engine propulsion and TVC hydraulics."""
+        prop = self._physics.read_propulsion()
         with self._control_lock:
             if armed:
-                if self._estop_active or self._battery.is_depleted:
-                    self._motors_armed = False
+                if self._fts_active or prop.propellant_mass_kg <= 0.0:
+                    self._propulsion_armed = False
                     return False
-                if not self._motors_armed:
-                    self._motors_armed = True
+                if not self._propulsion_armed:
+                    self._propulsion_armed = True
                     self._recorder.record_event(
                         AuditEvent(
-                            sim_time_s=self._physics.read_drone_state().sim_time_s,
+                            sim_time_s=self._physics.read_booster_state().sim_time_s,
                             wall_time_ms=_wall_time_ms(),
-                            event_type=EventType.MOTORS_ARMED,
-                            message="Motors armed by operator; battery discharge started.",
-                            payload={"battery_soc_pct": self._battery.read().soc_pct},
+                            event_type=EventType.PROPULSION_ARMED,
+                            message="Merlin propulsion & TVC hydraulics armed.",
+                            payload={"propellant_kg": prop.propellant_mass_kg},
                         )
                     )
                 return True
 
-            if self._motors_armed:
-                self._motors_armed = False
-                self._requested_cmd = TeleopCommand.zero()
+            if self._propulsion_armed:
+                self._propulsion_armed = False
+                self._requested_cmd = BoosterCommand.zero()
                 self._recorder.record_event(
                     AuditEvent(
-                        sim_time_s=self._physics.read_drone_state().sim_time_s,
+                        sim_time_s=self._physics.read_booster_state().sim_time_s,
                         wall_time_ms=_wall_time_ms(),
-                        event_type=EventType.MOTORS_DISARMED,
-                        message="Motors disarmed by operator; battery discharge paused.",
-                        payload={"battery_soc_pct": self._battery.read().soc_pct},
+                        event_type=EventType.PROPULSION_DISARMED,
+                        message="Merlin propulsion disarmed.",
+                        payload={"propellant_kg": prop.propellant_mass_kg},
                     )
                 )
             return False
 
+    def set_legs_deployed(self, deployed: bool) -> LegDeploymentState:
+        """Command the 4 shock-absorbing landing legs to deploy (True) or stow (False)."""
+        self._physics.set_legs_deployed(deployed)
+        sim_t = self._physics.read_booster_state().sim_time_s
+        self._recorder.record_event(
+            AuditEvent(
+                sim_time_s=sim_t,
+                wall_time_ms=_wall_time_ms(),
+                event_type=EventType.LEGS_DEPLOYED if deployed else EventType.LEGS_STOWED,
+                message=(
+                    "4 landing legs commanded to DEPLOY."
+                    if deployed
+                    else "4 landing legs commanded to STOW upward."
+                ),
+                payload={"deployed": deployed},
+            )
+        )
+        return self._physics.read_control_surfaces().legs_state
+
     def request_reset(self, seed: int | None = None, record_episode: bool = False) -> str:
-        """Schedule a deterministic simulation reset on the simulation thread.
-
-        Args:
-            seed: Optional new integer RNG seed; keeps current seed when omitted.
-            record_episode: When True, automatically starts recording the new episode.
-
-        Returns:
-            New episode `run_id` assigned to the reset session.
-        """
+        """Schedule a deterministic simulation reset on the physics thread."""
         with self._control_lock:
             next_seed = self._seed if seed is None else seed
             next_run_id = _generate_run_id(self._config.mission.name, next_seed)
             self._seed = next_seed
             self._run_id = next_run_id
-            self._estop_active = False
-            self._motors_armed = False
-            self._requested_cmd = TeleopCommand.zero()
+            self._fts_active = False
+            self._propulsion_armed = False
+            self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = 0.0
             self._pending_reset = (next_seed, record_episode)
             return next_run_id
 
     def set_recording(self, enabled: bool) -> None:
-        """Request starting or stopping episode recording on the simulation thread."""
+        """Request starting or stopping Flight Data Recorder persistence."""
         with self._control_lock:
             self._pending_recording_toggle = enabled
 
     def step_once_sync(self, now_monotonic_s: float | None = None) -> TelemetrySnapshot:
-        """Execute one deterministic physics tick synchronously (useful for tests & CLI).
-
-        Args:
-            now_monotonic_s: Optional explicit monotonic timestamp for deterministic testing.
-
-        Returns:
-            Newly captured `TelemetrySnapshot`.
-        """
+        """Execute one deterministic 200 Hz booster tick synchronously (used in tests/CLI)."""
         now_mono = time.monotonic() if now_monotonic_s is None else now_monotonic_s
         self._process_pending_controls()
 
         with self._control_lock:
             requested = self._requested_cmd
             last_cmd_mono = self._last_cmd_monotonic
-            estop = self._estop_active
-            armed = self._motors_armed
+            fts = self._fts_active
+            armed = self._propulsion_armed
             run_id = self._run_id
 
-        prev_state = self._physics.read_drone_state()
-        budget_total = self._config.simulation.timing.autonomy_budget_s
-        elapsed_battery_s = budget_total - self._battery.remaining_s
+        prev_state = self._physics.read_booster_state()
+        prev_prop = self._physics.read_propulsion()
+        depleted = prev_prop.propellant_mass_kg <= 0.0
+
         safe_cmd, safety, mode = self._safety.evaluate(
             requested=requested,
             state=prev_state,
             now_monotonic_s=now_mono,
             last_command_monotonic_s=last_cmd_mono,
-            estop_active=estop,
-            flight_time_s=elapsed_battery_s,
-            motors_armed=armed,
+            fts_active=fts,
+            propulsion_armed=armed,
+            propellant_depleted=depleted,
         )
 
-        propulsion_off = safety.estop_active or not safety.motors_armed or self._battery.is_depleted
-        next_state = self._physics.step(command=safe_cmd, estop_active=propulsion_off)
-        collided_obstacle = self._physics.read_obstacle_collision()
-        if collided_obstacle is not None:
-            safety = SafetyStatus(
-                estop_active=safety.estop_active,
-                geofence_clamped=safety.geofence_clamped,
-                deadman_expired=safety.deadman_expired,
-                budget_exhausted=safety.budget_exhausted,
-                motors_armed=safety.motors_armed,
-                collision_active=True,
-                collided_obstacle=collided_obstacle,
-            )
+        propulsion_off = safety.fts_active or not safety.propulsion_armed or depleted
+        next_state = self._physics.step(command=safe_cmd, propulsion_disabled=propulsion_off)
         step_dt = max(0.0, next_state.sim_time_s - prev_state.sim_time_s)
         self._perf_monitor.record_physics_batch(now_mono, step_dt, 1)
-        bat_sample = self._battery.step(
-            dt_s=step_dt,
-            motors_armed=safety.motors_armed,
-            altitude_m=next_state.pose.position.z,
-            command=safe_cmd,
-        )
-        if self._battery.is_depleted and armed:
-            with self._control_lock:
-                self._motors_armed = False
 
-        landing_event = self._landing_monitor.update(next_state)
+        propulsion = self._physics.read_propulsion()
+        aerothermal = self._physics.read_aerothermal()
+        surfaces = self._physics.read_control_surfaces()
+        if propulsion.propellant_mass_kg <= 0.0 and armed:
+            with self._control_lock:
+                self._propulsion_armed = False
+
+        landing_event = self._landing_monitor.update(next_state, surfaces)
         if landing_event is not None:
             self._record_landing_event(landing_event)
 
         imu = self._physics.read_imu()
-        rf = self._physics.read_rangefinder()
-        active_trick = self._physics.read_active_trick()
-        effective_mode = FlightMode.ACRO if active_trick is not None else mode
+        radar = self._physics.read_radar_altimeter()
+        bus_sample = self._avionics_bus.evaluate(
+            propulsion_armed=safety.propulsion_armed,
+            propulsion=propulsion,
+        )
+        phase = self._derive_reentry_phase(
+            mode=mode,
+            agl_m=next_state.agl_m,
+            vz_mps=next_state.twist.linear.z,
+            throttle=propulsion.throttle,
+            legs_state=surfaces.legs_state,
+        )
 
         self._telemetry_seq += 1
         snapshot = TelemetrySnapshot(
@@ -393,19 +375,21 @@ class SimulationRuntime:
             seq=self._telemetry_seq,
             sim_time_s=next_state.sim_time_s,
             wall_time_ms=_wall_time_ms(),
-            budget_remaining_s=bat_sample.remaining_s,
-            mode=effective_mode,
+            mode=mode,
+            reentry_phase=phase,
             recording=self._recorder.is_recording,
-            drone=next_state,
+            booster=next_state,
+            propulsion=propulsion,
+            aerothermal=aerothermal,
+            surfaces=surfaces,
             imu=imu,
-            rangefinder=rf,
-            teleop_applied=safe_cmd,
+            radar_altimeter=radar,
+            avionics_bus=bus_sample,
+            command_applied=safe_cmd,
             safety=safety,
-            aruco_detections=self._latest_aruco,
-            battery=bat_sample,
+            fiducial_detections=self._latest_fiducials,
             last_landing=self._landing_monitor.last_landing,
             performance=self._perf_monitor.snapshot(now_mono),
-            active_trick=active_trick.value if active_trick is not None else None,
         )
 
         self._record_edge_events(snapshot)
@@ -416,8 +400,8 @@ class SimulationRuntime:
         return snapshot
 
     def capture_cameras_sync(self) -> CameraBundle:
-        """Render both cameras and update the latest camera mailbox synchronously."""
-        sim_time_s = self._physics.read_drone_state().sim_time_s
+        """Render `interstage_cam` and `belly_cam` synchronously."""
+        sim_time_s = self._physics.read_booster_state().sim_time_s
         return self._capture_cameras_internal(sim_time_s)
 
     def get_latest_telemetry(self) -> TelemetrySnapshot:
@@ -440,7 +424,7 @@ class SimulationRuntime:
             return self._last_saved_summary
 
     def _run_physics_loop(self) -> None:
-        """Pure 200 Hz fixed-timestep physics & battery loop isolated from camera rendering."""
+        """Pure 200 Hz fixed-timestep booster physics loop isolated from camera rendering."""
         timing = self._config.simulation.timing
         dt = timing.physics_dt_s
         max_substeps = timing.max_catchup_substeps
@@ -456,59 +440,53 @@ class SimulationRuntime:
             with self._control_lock:
                 requested = self._requested_cmd
                 last_cmd_mono = self._last_cmd_monotonic
-                estop = self._estop_active
-                armed = self._motors_armed
+                fts = self._fts_active
+                armed = self._propulsion_armed
                 run_id = self._run_id
 
             behind_s = now_mono - next_step_wall
             substeps = max(1, min(max_substeps, int(behind_s / dt) + 1))
 
-            next_state = self._physics.read_drone_state()
-            safe_cmd = TeleopCommand.zero()
+            next_state = self._physics.read_booster_state()
+            safe_cmd = BoosterCommand.zero()
             safety_out = None
             mode_out = None
-            bat_sample = self._battery.read()
-
             batch_sim_dt = 0.0
+
             for _ in range(substeps):
                 prev_state = next_state
-                elapsed_battery_s = timing.autonomy_budget_s - self._battery.remaining_s
+                prop_now = self._physics.read_propulsion()
+                depleted = prop_now.propellant_mass_kg <= 0.0
                 safe_cmd, safety_out, mode_out = self._safety.evaluate(
                     requested=requested,
                     state=prev_state,
                     now_monotonic_s=now_mono,
                     last_command_monotonic_s=last_cmd_mono,
-                    estop_active=estop,
-                    flight_time_s=elapsed_battery_s,
-                    motors_armed=armed,
+                    fts_active=fts,
+                    propulsion_armed=armed,
+                    propellant_depleted=depleted,
                 )
                 propulsion_off = (
-                    safety_out.estop_active
-                    or not safety_out.motors_armed
-                    or self._battery.is_depleted
+                    safety_out.fts_active or not safety_out.propulsion_armed or depleted
                 )
                 next_state = self._physics.step(
-                    command=safe_cmd, estop_active=propulsion_off
+                    command=safe_cmd, propulsion_disabled=propulsion_off
                 )
                 step_dt = max(0.0, next_state.sim_time_s - prev_state.sim_time_s)
                 batch_sim_dt += step_dt
-                bat_sample = self._battery.step(
-                    dt_s=step_dt,
-                    motors_armed=safety_out.motors_armed,
-                    altitude_m=next_state.pose.position.z,
-                    command=safe_cmd,
-                )
-                if self._battery.is_depleted and armed:
+
+                surfaces_now = self._physics.read_control_surfaces()
+                if self._physics.read_propulsion().propellant_mass_kg <= 0.0 and armed:
                     armed = False
                     with self._control_lock:
-                        self._motors_armed = False
-                landing_event = self._landing_monitor.update(next_state)
+                        self._propulsion_armed = False
+
+                landing_event = self._landing_monitor.update(next_state, surfaces_now)
                 if landing_event is not None:
                     self._record_landing_event(landing_event)
                 next_step_wall += dt
 
             self._perf_monitor.record_physics_batch(time.monotonic(), batch_sim_dt, substeps)
-
             if now_mono - next_step_wall > dt * max_substeps:
                 next_step_wall = now_mono
 
@@ -517,42 +495,46 @@ class SimulationRuntime:
                 and safety_out is not None
                 and mode_out is not None
             ):
+                propulsion = self._physics.read_propulsion()
+                aerothermal = self._physics.read_aerothermal()
+                surfaces = self._physics.read_control_surfaces()
                 imu = self._physics.read_imu()
-                rf = self._physics.read_rangefinder()
-                collided_obstacle = self._physics.read_obstacle_collision()
-                if collided_obstacle is not None:
-                    safety_out = SafetyStatus(
-                        estop_active=safety_out.estop_active,
-                        geofence_clamped=safety_out.geofence_clamped,
-                        deadman_expired=safety_out.deadman_expired,
-                        budget_exhausted=safety_out.budget_exhausted,
-                        motors_armed=safety_out.motors_armed,
-                        collision_active=True,
-                        collided_obstacle=collided_obstacle,
-                    )
+                radar = self._physics.read_radar_altimeter()
+                bus_sample = self._avionics_bus.evaluate(
+                    propulsion_armed=safety_out.propulsion_armed,
+                    propulsion=propulsion,
+                )
+                phase = self._derive_reentry_phase(
+                    mode=mode_out,
+                    agl_m=next_state.agl_m,
+                    vz_mps=next_state.twist.linear.z,
+                    throttle=propulsion.throttle,
+                    legs_state=surfaces.legs_state,
+                )
                 self._telemetry_seq += 1
                 with self._mailbox_lock:
-                    aruco_snapshot = self._latest_aruco
-                active_trick = self._physics.read_active_trick()
-                effective_mode = FlightMode.ACRO if active_trick is not None else mode_out
+                    fiducials_snapshot = self._latest_fiducials
+
                 snapshot = TelemetrySnapshot(
                     run_id=run_id,
                     seq=self._telemetry_seq,
                     sim_time_s=next_state.sim_time_s,
                     wall_time_ms=_wall_time_ms(),
-                    budget_remaining_s=bat_sample.remaining_s,
-                    mode=effective_mode,
+                    mode=mode_out,
+                    reentry_phase=phase,
                     recording=self._recorder.is_recording,
-                    drone=next_state,
+                    booster=next_state,
+                    propulsion=propulsion,
+                    aerothermal=aerothermal,
+                    surfaces=surfaces,
                     imu=imu,
-                    rangefinder=rf,
-                    teleop_applied=safe_cmd,
+                    radar_altimeter=radar,
+                    avionics_bus=bus_sample,
+                    command_applied=safe_cmd,
                     safety=safety_out,
-                    aruco_detections=aruco_snapshot,
-                    battery=bat_sample,
+                    fiducial_detections=fiducials_snapshot,
                     last_landing=self._landing_monitor.last_landing,
                     performance=self._perf_monitor.snapshot(now_mono),
-                    active_trick=active_trick.value if active_trick is not None else None,
                 )
                 self._record_edge_events(snapshot)
                 self._recorder.record_sample(snapshot)
@@ -565,11 +547,11 @@ class SimulationRuntime:
                 time.sleep(sleep_s)
 
     def _run_camera_loop(self) -> None:
-        """Dedicated offscreen camera + OpenCV ArUco thread isolated from physics stepping."""
+        """Dedicated offscreen OSMesa camera + OpenCV multi-scale pad vision thread."""
         camera_period = 1.0 / self._config.simulation.timing.camera_rate_hz
         while not self._stop_event.is_set():
             tick_start = time.monotonic()
-            sim_time_s = self._physics.read_drone_state().sim_time_s
+            sim_time_s = self._physics.read_booster_state().sim_time_s
             self._capture_cameras_internal(sim_time_s)
             elapsed = time.monotonic() - tick_start
             sleep_s = camera_period - elapsed
@@ -577,7 +559,7 @@ class SimulationRuntime:
                 self._stop_event.wait(timeout=sleep_s)
 
     def _process_pending_controls(self) -> None:
-        """Apply any queued reset or recording-toggle commands on the simulation thread."""
+        """Apply queued reset or recording-toggle commands safely on the physics thread."""
         with self._control_lock:
             pending_reset = self._pending_reset
             self._pending_reset = None
@@ -589,7 +571,7 @@ class SimulationRuntime:
             if self._recorder.is_recording:
                 self._recorder.record_event(
                     AuditEvent(
-                        sim_time_s=self._physics.read_drone_state().sim_time_s,
+                        sim_time_s=self._physics.read_booster_state().sim_time_s,
                         wall_time_ms=_wall_time_ms(),
                         event_type=EventType.EPISODE_STOPPED,
                         message="Recording stopped due to simulation reset.",
@@ -600,16 +582,14 @@ class SimulationRuntime:
                     self._last_saved_summary = summary
 
             self._physics.reset(seed)
-            self._battery.reset()
             self._landing_monitor.reset()
             self._perf_monitor.reset()
             self._telemetry_seq = 0
             self._camera_seq = 0
-            self._prev_geofence_clamped = False
-            self._prev_collided_obstacle = None
-            self._prev_aruco_locked = False
-            self._prev_battery_low = False
-            self._prev_battery_depleted = False
+            self._prev_corridor_clamped = False
+            self._prev_vision_locked = False
+            self._prev_propellant_low = False
+            self._prev_propellant_depleted = False
             if auto_record:
                 self._start_recording_internal(sim_time_s=0.0)
                 self._recorder.record_event(
@@ -617,14 +597,14 @@ class SimulationRuntime:
                         sim_time_s=0.0,
                         wall_time_ms=_wall_time_ms(),
                         event_type=EventType.EPISODE_RESET,
-                        message="Simulation reset with recording enabled.",
+                        message="Booster simulation reset with recording enabled.",
                         payload={"seed": seed},
                     )
                 )
             self._publish_initial_state(include_cameras=False)
 
         if pending_rec is not None:
-            sim_time_s = self._physics.read_drone_state().sim_time_s
+            sim_time_s = self._physics.read_booster_state().sim_time_s
             if pending_rec and not self._recorder.is_recording:
                 with self._control_lock:
                     self._run_id = _generate_run_id(self._config.mission.name, self._seed)
@@ -635,7 +615,7 @@ class SimulationRuntime:
                         sim_time_s=sim_time_s,
                         wall_time_ms=_wall_time_ms(),
                         event_type=EventType.EPISODE_STOPPED,
-                        message="Recording stopped by operator.",
+                        message="Flight Data Recorder stopped by operator.",
                     )
                 )
                 summary = self._recorder.finalize_episode()
@@ -643,7 +623,7 @@ class SimulationRuntime:
                     self._last_saved_summary = summary
 
     def _start_recording_internal(self, sim_time_s: float) -> None:
-        """Start a new episode recording buffer with current metadata."""
+        """Start a new Flight Data Recorder episode buffer."""
         metadata = EpisodeMetadata(
             run_id=self._run_id,
             schema_version=self._config.simulation.schema_version,
@@ -658,37 +638,37 @@ class SimulationRuntime:
                 sim_time_s=sim_time_s,
                 wall_time_ms=_wall_time_ms(),
                 event_type=EventType.EPISODE_STARTED,
-                message="Episode recording started.",
+                message="Booster Flight Data Recorder started.",
                 payload={"seed": self._seed, "mission": self._config.mission.name},
             )
         )
 
     def _capture_cameras_internal(self, sim_time_s: float) -> CameraBundle:
-        """Render front camera every tick and downward ArUco camera at configured stride."""
-        front_rgb, fw, fh = self._physics.render_camera_rgb(CameraId.FRONT)
-        front_jpeg = self._detector.encode_jpeg(front_rgb, fw, fh)
+        """Render `interstage_cam` every tick and `belly_cam` pad vision at configured stride."""
+        inter_rgb, iw, ih = self._physics.render_camera_rgb(CameraId.INTERSTAGE)
+        inter_jpeg = self._vision.encode_jpeg(inter_rgb, iw, ih)
 
-        stride = self._config.simulation.timing.downward_camera_stride
-        should_render_down = (
-            self._cached_downward_frame is None or self._camera_seq % stride == 0
+        stride = self._config.simulation.timing.belly_camera_stride
+        should_render_belly = (
+            self._cached_belly_frame is None or self._camera_seq % stride == 0
         )
 
-        if should_render_down:
-            down_rgb, dw, dh = self._physics.render_camera_rgb(CameraId.DOWNWARD)
-            detections, down_jpeg = self._detector.detect_and_annotate_jpeg(down_rgb, dw, dh)
-            down_frame = CameraFrame(
-                camera_id=CameraId.DOWNWARD,
-                width_px=dw,
-                height_px=dh,
-                jpeg_bytes=down_jpeg,
+        if should_render_belly:
+            belly_rgb, bw, bh = self._physics.render_camera_rgb(CameraId.BELLY)
+            detections, belly_jpeg = self._vision.detect_and_encode_jpeg(belly_rgb, bw, bh)
+            belly_frame = CameraFrame(
+                camera_id=CameraId.BELLY,
+                width_px=bw,
+                height_px=bh,
+                jpeg_bytes=belly_jpeg,
                 sim_time_s=sim_time_s,
             )
-            self._cached_downward_frame = down_frame
+            self._cached_belly_frame = belly_frame
         else:
-            assert self._cached_downward_frame is not None
-            down_frame = self._cached_downward_frame
+            assert self._cached_belly_frame is not None
+            belly_frame = self._cached_belly_frame
             with self._mailbox_lock:
-                detections = self._latest_aruco
+                detections = self._latest_fiducials
 
         self._camera_seq += 1
         self._perf_monitor.record_camera_frame(time.monotonic())
@@ -699,129 +679,112 @@ class SimulationRuntime:
             run_id=run_id,
             seq=self._camera_seq,
             sim_time_s=sim_time_s,
-            front=CameraFrame(
-                camera_id=CameraId.FRONT,
-                width_px=fw,
-                height_px=fh,
-                jpeg_bytes=front_jpeg,
+            interstage=CameraFrame(
+                camera_id=CameraId.INTERSTAGE,
+                width_px=iw,
+                height_px=ih,
+                jpeg_bytes=inter_jpeg,
                 sim_time_s=sim_time_s,
             ),
-            downward=down_frame,
-            aruco_detections=detections,
+            belly=belly_frame,
+            fiducial_detections=detections,
         )
         with self._mailbox_lock:
-            self._latest_aruco = detections
+            self._latest_fiducials = detections
             self._latest_cameras = bundle
         return bundle
 
     def _record_landing_event(self, quality: LandingQuality) -> None:
-        """Emit a structured SOFT_LANDING or HARD_LANDING audit event on touchdown."""
-        event_type = (
-            EventType.SOFT_LANDING
-            if quality.classification == EventType.SOFT_LANDING.value
-            else EventType.HARD_LANDING
-        )
-        pad_label = "on pad" if quality.on_pad else "off pad"
+        """Emit a structured SOFT_LANDING, HARD_LANDING, or TIP_OVER event on touchdown."""
+        if quality.classification == EventType.SOFT_LANDING.value:
+            ev_type = EventType.SOFT_LANDING
+        elif quality.classification == EventType.TIP_OVER.value:
+            ev_type = EventType.TIP_OVER
+        else:
+            ev_type = EventType.HARD_LANDING
+        zone_label = "on LZ-1" if quality.on_pad else "off LZ-1"
         self._recorder.record_event(
             AuditEvent(
                 sim_time_s=quality.sim_time_s,
                 wall_time_ms=_wall_time_ms(),
-                event_type=event_type,
+                event_type=ev_type,
                 message=(
-                    f"{quality.classification} ({pad_label}): "
-                    f"impact_vz={quality.impact_vz_mps:.2f} m/s, "
-                    f"error={quality.landing_error_cm:.1f} cm."
+                    f"{quality.classification} ({zone_label}): "
+                    f"vz={quality.impact_vz_mps:.2f} m/s, "
+                    f"tilt={quality.tilt_deg:.1f} deg, "
+                    f"err={quality.landing_error_m:.2f} m."
                 ),
                 payload={
                     "classification": quality.classification,
                     "impact_vz_mps": quality.impact_vz_mps,
-                    "landing_error_cm": quality.landing_error_cm,
+                    "tilt_deg": quality.tilt_deg,
+                    "landing_error_m": quality.landing_error_m,
                     "on_pad": quality.on_pad,
                 },
             )
         )
 
     def _record_edge_events(self, snapshot: TelemetrySnapshot) -> None:
-        """Record edge-triggered safety and ArUco lock audit events."""
-        if snapshot.safety.geofence_clamped and not self._prev_geofence_clamped:
+        """Record edge-triggered corridor, propellant, and pad-vision lock audit events."""
+        if snapshot.safety.corridor_clamped and not self._prev_corridor_clamped:
             self._recorder.record_event(
                 AuditEvent(
                     sim_time_s=snapshot.sim_time_s,
                     wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.GEOFENCE_CLAMPED,
-                    message="Velocity command clamped by geofence boundary.",
+                    event_type=EventType.CORRIDOR_CLAMPED,
+                    message="Booster command clamped by range-corridor geofence.",
                     payload={
-                        "x": round(snapshot.drone.pose.position.x, 3),
-                        "y": round(snapshot.drone.pose.position.y, 3),
-                        "z": round(snapshot.drone.pose.position.z, 3),
+                        "x": round(snapshot.booster.pose.position.x, 2),
+                        "y": round(snapshot.booster.pose.position.y, 2),
+                        "agl_m": round(snapshot.booster.agl_m, 2),
                     },
                 )
             )
-        self._prev_geofence_clamped = snapshot.safety.geofence_clamped
+        self._prev_corridor_clamped = snapshot.safety.corridor_clamped
 
-        collided = snapshot.safety.collided_obstacle
-        if collided is not None and collided != self._prev_collided_obstacle:
+        low_prop = snapshot.avionics_bus.low_propellant_warning
+        if low_prop and not self._prev_propellant_low:
             self._recorder.record_event(
                 AuditEvent(
                     sim_time_s=snapshot.sim_time_s,
                     wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.COLLISION,
-                    message=f"UAV collider contacted obstacle '{collided}'.",
-                    payload={
-                        "obstacle_id": collided,
-                        "x": round(snapshot.drone.pose.position.x, 3),
-                        "y": round(snapshot.drone.pose.position.y, 3),
-                        "z": round(snapshot.drone.pose.position.z, 3),
-                    },
+                    event_type=EventType.PROPELLANT_LOW,
+                    message="LOX/RP-1 propellant reserve dropped below warning threshold.",
+                    payload={"propellant_pct": snapshot.propulsion.propellant_pct},
                 )
             )
-        self._prev_collided_obstacle = collided
+        self._prev_propellant_low = low_prop
 
-        aruco_locked = len(snapshot.aruco_detections) > 0
-        if aruco_locked and not self._prev_aruco_locked:
+        depleted = snapshot.safety.propellant_depleted
+        if depleted and not self._prev_propellant_depleted:
             self._recorder.record_event(
                 AuditEvent(
                     sim_time_s=snapshot.sim_time_s,
                     wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.ARUCO_LOCKED,
-                    message="Downward camera acquired ArUco pad markers.",
-                    payload={"count": len(snapshot.aruco_detections)},
+                    event_type=EventType.PROPELLANT_DEPLETED,
+                    message="LOX/RP-1 propellant exhausted (MECO flameout).",
                 )
             )
-        elif not aruco_locked and self._prev_aruco_locked:
-            self._recorder.record_event(
-                AuditEvent(
-                    sim_time_s=snapshot.sim_time_s,
-                    wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.ARUCO_LOST,
-                    message="Downward camera lost ArUco pad lock.",
-                )
-            )
-        self._prev_aruco_locked = aruco_locked
+        self._prev_propellant_depleted = depleted
 
-        if snapshot.battery.low_warning and not self._prev_battery_low:
+        vision_locked = len(snapshot.fiducial_detections) > 0
+        if vision_locked and not self._prev_vision_locked:
             self._recorder.record_event(
                 AuditEvent(
                     sim_time_s=snapshot.sim_time_s,
                     wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.BATTERY_LOW,
-                    message="Battery reached low warning threshold.",
-                    payload={
-                        "soc_pct": snapshot.battery.soc_pct,
-                        "voltage_v": snapshot.battery.voltage_v,
-                    },
+                    event_type=EventType.PAD_VISION_LOCKED,
+                    message="Belly camera acquired LZ-1 pad fiducials.",
+                    payload={"count": len(snapshot.fiducial_detections)},
                 )
             )
-        self._prev_battery_low = snapshot.battery.low_warning
-
-        depleted = snapshot.battery.remaining_s <= 0.0
-        if depleted and not self._prev_battery_depleted:
+        elif not vision_locked and self._prev_vision_locked:
             self._recorder.record_event(
                 AuditEvent(
                     sim_time_s=snapshot.sim_time_s,
                     wall_time_ms=snapshot.wall_time_ms,
-                    event_type=EventType.BATTERY_DEPLETED,
-                    message="Battery depleted (0%); motors disarmed.",
+                    event_type=EventType.PAD_VISION_LOST,
+                    message="Belly camera lost LZ-1 fiducial lock.",
                 )
             )
-        self._prev_battery_depleted = depleted
+        self._prev_vision_locked = vision_locked

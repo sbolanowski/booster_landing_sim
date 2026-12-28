@@ -1,8 +1,6 @@
-"""Pydantic v2 API contracts serving as the single source of truth for the web cockpit."""
+"""Pydantic v2 aerospace API contracts serving as single source of truth for the web cockpit."""
 
 from __future__ import annotations
-
-from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -18,13 +16,13 @@ class HealthResponse(BaseModel):
     config_hash: str
 
 
-class TeleopRequest(BaseModel):
-    """Manual body-frame (`FLU`) velocity and yaw-rate setpoint request."""
+class BoosterCommandRequest(BaseModel):
+    """Booster testbench / guidance velocity and yaw-rate setpoint request."""
 
-    vx_mps: float = Field(default=0.0, description="Forward body velocity in m/s.")
-    vy_mps: float = Field(default=0.0, description="Left body velocity in m/s.")
-    vz_mps: float = Field(default=0.0, description="Upward vertical velocity in m/s.")
-    yaw_rate_radps: float = Field(default=0.0, description="CCW yaw angular rate in rad/s.")
+    vx_mps: float = Field(default=0.0, description="Downrange (+X_B) velocity setpoint in m/s.")
+    vy_mps: float = Field(default=0.0, description="Crossrange (+Y_B) velocity setpoint in m/s.")
+    vz_mps: float = Field(default=0.0, description="Vertical (+Z_W) velocity setpoint in m/s.")
+    yaw_rate_radps: float = Field(default=0.0, description="Axial yaw/roll rate in rad/s.")
 
 
 class ResetRequest(BaseModel):
@@ -33,36 +31,35 @@ class ResetRequest(BaseModel):
     seed: int | None = Field(default=None, ge=0, description="Optional deterministic integer seed.")
     record_episode: bool = Field(
         default=False,
-        description="Automatically start recording the episode immediately after reset.",
+        description="Automatically start Flight Data Recorder immediately after reset.",
     )
 
 
 class RecordingRequest(BaseModel):
-    """Request payload to start or stop episode recording."""
+    """Request payload to start or finalize Flight Data Recorder persistence."""
 
     enabled: bool = Field(description="True to start recording, False to finalize and save.")
 
 
 class ArmRequest(BaseModel):
-    """Request payload to arm (start) or disarm (stop) propulsion motors."""
+    """Request payload to arm or disarm Merlin propulsion & TVC hydraulics."""
 
-    armed: bool = Field(description="True to start motors and enable flight/battery discharge.")
+    armed: bool = Field(description="True to unlock Merlin propulsion and TVC control.")
 
 
-class TrickRequest(BaseModel):
-    """Request payload to trigger an acrobatic 360-degree flip or roll maneuver."""
+class LegsRequest(BaseModel):
+    """Request payload to deploy or stow the 4 shock-absorbing landing legs."""
 
-    trick: Literal["BACKFLIP", "ROLL_CCW", "ROLL_CW"] = Field(
-        description="Acrobatic maneuver: BACKFLIP (X), ROLL_CCW (Z), or ROLL_CW (C)."
-    )
+    deployed: bool = Field(description="True to deploy and lock legs, False to stow upward.")
 
 
 class PoseSchema(BaseModel):
-    """6-DoF World ENU pose schema including unit orientation quaternion."""
+    """6-DoF World ENU booster pose including height above LZ-1 (`agl_m`) and quaternion."""
 
     x: float
     y: float
     z: float
+    agl_m: float
     roll: float
     pitch: float
     yaw: float
@@ -83,8 +80,46 @@ class VelocitySchema(BaseModel):
     wz: float
 
 
+class PropulsionSchema(BaseModel):
+    """Instantaneous variable-mass propulsion, Merlin throttle/thrust, and 2-axis TVC gimbal."""
+
+    total_mass_kg: float
+    propellant_mass_kg: float
+    propellant_pct: float
+    com_z_from_base_m: float
+    throttle: float
+    thrust_kn: float
+    isp_s: float
+    tvc_pitch_deg: float
+    tvc_yaw_deg: float
+
+
+class AeroThermalSchema(BaseModel):
+    """Instantaneous Mach, dynamic pressure `q`, Sutton-Graves heating, and plasma sheath."""
+
+    mach: float
+    dynamic_pressure_kpa: float
+    air_density_kgpm3: float
+    aoa_retro_deg: float
+    aero_drag_kn: float
+    heat_flux_kwpm2: float
+    tps_temp_k: float
+    plasma_index: float
+    plasma_blackout: bool
+    g_load_axial: float
+
+
+class ControlSurfacesSchema(BaseModel):
+    """Instantaneous 4 Grid-Fin deflections and 4 Landing-Leg deployment/contact states."""
+
+    grid_fins_deg: list[float]
+    legs_state: str
+    legs_deploy_progress: float
+    leg_contacts: list[bool]
+
+
 class ImuSchema(BaseModel):
-    """Body-frame IMU reading schema."""
+    """Body-frame 6-axis IMU reading schema."""
 
     ax: float
     ay: float
@@ -94,52 +129,52 @@ class ImuSchema(BaseModel):
     gz: float
 
 
-class RangefinderSchema(BaseModel):
-    """1D downward rangefinder reading schema."""
+class RadarAltimeterSchema(BaseModel):
+    """Downward belly radar altimeter reading schema."""
 
     distance_m: float
     valid: bool
 
 
-class SafetySchema(BaseModel):
-    """Active safety envelope status flags."""
+class RangeSafetySchema(BaseModel):
+    """Active range-safety and Flight Termination System (FTS) flags."""
 
-    estop_active: bool
-    geofence_clamped: bool
+    fts_active: bool
+    corridor_clamped: bool
     deadman_expired: bool
-    budget_exhausted: bool
-    motors_armed: bool
-    collision_active: bool = False
-    collided_obstacle: str | None = None
+    propellant_depleted: bool
+    propulsion_armed: bool
 
 
-class BatterySchema(BaseModel):
-    """Simulated onboard LiPo battery sensor telemetry."""
+class AvionicsBusSchema(BaseModel):
+    """28V flight-computer bus and LOX/RP-1 propellant warning telemetry."""
 
-    soc_pct: float
-    voltage_v: float
-    current_a: float
-    remaining_s: float
-    low_warning: bool
-    critical: bool
+    bus_voltage_v: float
+    bus_current_a: float
+    propellant_pct: float
+    low_propellant_warning: bool
+    critical_propellant: bool
 
 
-class ArUcoMarkerSchema(BaseModel):
-    """Summary of one detected ArUco marker in the downward camera."""
+class PadFiducialSchema(BaseModel):
+    """Summary of one detected macro or micro LZ-1 fiducial marker in `belly_cam`."""
 
     marker_id: int
+    tier: str
     center_px: tuple[float, float]
     corners_px: list[tuple[float, float]] = Field(default_factory=list)
     corner_count: int
 
 
 class LandingQualitySchema(BaseModel):
-    """Latest touchdown quality evaluation metrics."""
+    """4-leg touchdown quality evaluation metrics on LZ-1."""
 
     classification: str
     impact_vz_mps: float
-    landing_error_cm: float
+    tilt_deg: float
+    landing_error_m: float
     on_pad: bool
+    legs_locked: bool
     sim_time_s: float
 
 
@@ -152,30 +187,32 @@ class PerformanceSchema(BaseModel):
 
 
 class TelemetryFrameSchema(BaseModel):
-    """Telemetry WebSocket payload schema."""
+    """Booster Flight Data Recorder telemetry WebSocket payload schema."""
 
     run_id: str
     seq: int
     sim_time_s: float
     wall_time_ms: int
-    budget_remaining_s: float
     mode: str
+    reentry_phase: str
     recording: bool
     pose: PoseSchema
     velocity: VelocitySchema
+    propulsion: PropulsionSchema
+    aerothermal: AeroThermalSchema
+    surfaces: ControlSurfacesSchema
     imu: ImuSchema
-    rangefinder: RangefinderSchema
-    teleop_applied: TeleopRequest
-    safety: SafetySchema
-    battery: BatterySchema
+    radar_altimeter: RadarAltimeterSchema
+    avionics_bus: AvionicsBusSchema
+    command_applied: BoosterCommandRequest
+    safety: RangeSafetySchema
     last_landing: LandingQualitySchema | None = None
     performance: PerformanceSchema = Field(default_factory=PerformanceSchema)
-    active_trick: str | None = None
-    aruco_markers: list[ArUcoMarkerSchema]
+    fiducials: list[PadFiducialSchema]
 
 
 class CameraFrameSchema(BaseModel):
-    """Single base64-encoded JPEG camera frame."""
+    """Single base64-encoded JPEG camera frame (`interstage` or `belly`)."""
 
     camera_id: str
     width_px: int
@@ -184,18 +221,18 @@ class CameraFrameSchema(BaseModel):
 
 
 class CameraBundleSchema(BaseModel):
-    """Synchronized dual-camera WebSocket payload."""
+    """Synchronized dual-camera (`interstage_cam` + `belly_cam`) WebSocket payload."""
 
     run_id: str
     seq: int
     sim_time_s: float
-    front: CameraFrameSchema
-    downward: CameraFrameSchema
-    aruco_markers: list[ArUcoMarkerSchema]
+    interstage: CameraFrameSchema
+    belly: CameraFrameSchema
+    fiducials: list[PadFiducialSchema]
 
 
 class EpisodeSummarySchema(BaseModel):
-    """Recorded episode metadata and aggregate metrics."""
+    """Recorded booster flight metadata and aggregate aerospace metrics."""
 
     run_id: str
     schema_version: str
@@ -207,16 +244,20 @@ class EpisodeSummarySchema(BaseModel):
     sample_count: int
     event_count: int
     max_altitude_m: float
-    estop_triggered: bool
-    aruco_frames_with_lock: int
+    peak_mach: float
+    max_q_kpa: float
+    peak_heat_flux_kwpm2: float
+    propellant_remaining_kg: float
+    fts_triggered: bool
+    vision_frames_with_lock: int
     landing_classification: str | None = None
     landing_impact_vz_mps: float | None = None
-    landing_error_cm: float | None = None
+    landing_error_m: float | None = None
     landed_on_pad: bool | None = None
 
 
 class AuditEventSchema(BaseModel):
-    """Discrete audit event persisted in `events.jsonl`."""
+    """Discrete flight audit event persisted in `events.jsonl`."""
 
     sim_time_s: float
     wall_time_ms: int

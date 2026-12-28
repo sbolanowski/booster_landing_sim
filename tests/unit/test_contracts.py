@@ -8,37 +8,45 @@ from pathlib import Path
 from pydantic import BaseModel
 
 from api.schemas import (
-    ArUcoMarkerSchema,
+    AeroThermalSchema,
     AuditEventSchema,
-    BatterySchema,
+    AvionicsBusSchema,
+    BoosterCommandRequest,
     CameraBundleSchema,
     CameraFrameSchema,
+    ControlSurfacesSchema,
     EpisodeDetailResponse,
     EpisodeSummarySchema,
     HealthResponse,
     ImuSchema,
     LandingQualitySchema,
+    PadFiducialSchema,
     PerformanceSchema,
     PoseSchema,
-    RangefinderSchema,
-    SafetySchema,
+    PropulsionSchema,
+    RadarAltimeterSchema,
+    RangeSafetySchema,
     TelemetryFrameSchema,
-    TeleopRequest,
     VelocitySchema,
 )
 from sim_core.domain import (
-    BatterySample,
-    DroneState,
+    AeroThermalTelemetry,
+    AvionicsBusSample,
+    BoosterCommand,
+    BoosterState,
+    ControlSurfacesTelemetry,
     EulerAngles,
     FlightMode,
     ImuSample,
     LandingQuality,
+    LegDeploymentState,
     PerformanceMetrics,
     Pose3D,
-    RangefinderSample,
-    SafetyStatus,
+    PropulsionTelemetry,
+    RadarAltimeterSample,
+    RangeSafetyStatus,
+    ReentryPhase,
     TelemetrySnapshot,
-    TeleopCommand,
     Twist3D,
     Vector3,
 )
@@ -47,19 +55,21 @@ from sim_core.interfaces.serialization import serialize_telemetry
 _INTERFACE_HEADER_RE = re.compile(r"export\s+interface\s+(\w+)\s*\{")
 _FIELD_LINE_RE = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\??\s*:")
 
-# Explicit 1-to-1 registry pairing every backend Pydantic contract to its frontend TS interface
 _CONTRACT_PAIRS: tuple[tuple[type[BaseModel], str], ...] = (
     (HealthResponse, "HealthResponse"),
-    (TeleopRequest, "TeleopCommandPayload"),
+    (BoosterCommandRequest, "BoosterCommandPayload"),
     (PoseSchema, "Pose3D"),
     (VelocitySchema, "Velocity3D"),
+    (PropulsionSchema, "PropulsionData"),
+    (AeroThermalSchema, "AeroThermalData"),
+    (ControlSurfacesSchema, "ControlSurfacesData"),
     (ImuSchema, "ImuData"),
-    (RangefinderSchema, "RangefinderData"),
-    (SafetySchema, "SafetyFlags"),
-    (BatterySchema, "BatteryData"),
+    (RadarAltimeterSchema, "RadarAltimeterData"),
+    (RangeSafetySchema, "RangeSafetyFlags"),
+    (AvionicsBusSchema, "AvionicsBusData"),
     (LandingQualitySchema, "LandingQualityData"),
     (PerformanceSchema, "PerformanceData"),
-    (ArUcoMarkerSchema, "ArUcoMarkerSummary"),
+    (PadFiducialSchema, "PadFiducialSummary"),
     (TelemetryFrameSchema, "TelemetryFrame"),
     (CameraFrameSchema, "CameraFramePayload"),
     (CameraBundleSchema, "CameraBundle"),
@@ -70,14 +80,7 @@ _CONTRACT_PAIRS: tuple[tuple[type[BaseModel], str], ...] = (
 
 
 def _parse_ts_interface_fields(ts_source: str) -> dict[str, set[str]]:
-    """Extract top-level field names for every exported TypeScript interface.
-
-    Args:
-        ts_source: Raw TypeScript source code from `contracts.ts`.
-
-    Returns:
-        Mapping from interface name to the set of its top-level declared field names.
-    """
+    """Extract top-level field names for every exported TypeScript interface in `contracts.ts`."""
     interfaces: dict[str, set[str]] = {}
     lines = ts_source.splitlines()
     idx = 0
@@ -103,7 +106,7 @@ def _parse_ts_interface_fields(ts_source: str) -> dict[str, set[str]]:
 
 
 def test_pydantic_and_typescript_interfaces_are_bidirectionally_in_sync() -> None:
-    """Assert exact field-set equality for every Pydantic <-> TypeScript contract pair."""
+    """Assert exact field-set equality across all 20 Pydantic <-> TypeScript aerospace contracts."""
     ts_path = Path(__file__).resolve().parents[2] / "services" / "web" / "lib" / "contracts.ts"
     ts_interfaces = _parse_ts_interface_fields(ts_path.read_text(encoding="utf-8"))
 
@@ -122,53 +125,79 @@ def test_pydantic_and_typescript_interfaces_are_bidirectionally_in_sync() -> Non
         )
 
 
-def test_serialized_telemetry_validates_against_pydantic_schema() -> None:
-    """Ensure `sim_core.interfaces.serialization.serialize_telemetry` satisfies API schema."""
+def test_serialized_booster_telemetry_validates_against_pydantic_schema() -> None:
+    """Ensure `serialize_telemetry` output validates cleanly against `TelemetryFrameSchema`."""
     snapshot = TelemetrySnapshot(
         run_id="contract_check",
         seq=1,
-        sim_time_s=1.25,
+        sim_time_s=2.5,
         wall_time_ms=1_700_000_000_000,
-        budget_remaining_s=58.75,
-        mode=FlightMode.TELEOP,
+        mode=FlightMode.TESTBENCH,
+        reentry_phase=ReentryPhase.LEG_DEPLOY_TERMINAL,
         recording=True,
-        drone=DroneState(
-            sim_time_s=1.25,
+        booster=BoosterState(
+            sim_time_s=2.5,
             pose=Pose3D(
-                position=Vector3(0.5, -0.2, 1.5),
-                orientation=EulerAngles(0.01, -0.02, 0.3),
+                position=Vector3(0.4, -0.2, 35.0),
+                orientation=EulerAngles(0.01, -0.02, 0.1),
             ),
-            twist=Twist3D(linear=Vector3(0.4, 0.0, 0.1), angular=Vector3(0.0, 0.0, 0.05)),
+            twist=Twist3D(linear=Vector3(0.2, 0.0, -1.4), angular=Vector3(0.0, 0.0, 0.02)),
+            agl_m=10.35,
+        ),
+        propulsion=PropulsionTelemetry(
+            total_mass_kg=26500.0,
+            propellant_mass_kg=4300.0,
+            propellant_pct=89.6,
+            com_z_from_base_m=18.2,
+            throttle=0.38,
+            thrust_kn=321.1,
+            isp_s=282.5,
+            tvc_pitch_deg=0.9,
+            tvc_yaw_deg=-0.4,
+        ),
+        aerothermal=AeroThermalTelemetry(
+            mach=0.05,
+            dynamic_pressure_kpa=0.18,
+            heat_flux_kwpm2=0.02,
+            tps_temp_k=293.4,
+            plasma_index=0.0,
+            plasma_blackout=False,
+            g_load_axial=1.22,
+        ),
+        surfaces=ControlSurfacesTelemetry(
+            grid_fins_deg=(2.1, -2.1, 0.8, -0.8),
+            legs_state=LegDeploymentState.LOCKED,
+            legs_deploy_progress=1.0,
+            leg_contacts=(False, False, False, False),
         ),
         imu=ImuSample(
-            linear_acceleration=Vector3(0.0, 0.0, 9.81),
-            angular_velocity=Vector3(0.0, 0.0, 0.05),
+            linear_acceleration=Vector3(0.0, 0.0, 11.9),
+            angular_velocity=Vector3(0.0, 0.0, 0.02),
         ),
-        rangefinder=RangefinderSample(distance_m=1.45, valid=True),
-        teleop_applied=TeleopCommand(vx_mps=0.4, vy_mps=0.0, vz_mps=0.1, yaw_rate_radps=0.05),
-        safety=SafetyStatus(
-            estop_active=False,
-            geofence_clamped=False,
+        radar_altimeter=RadarAltimeterSample(distance_m=14.6, valid=True),
+        avionics_bus=AvionicsBusSample(
+            bus_voltage_v=28.1,
+            bus_current_a=15.4,
+            propellant_pct=89.6,
+            low_propellant_warning=False,
+            critical_propellant=False,
+        ),
+        command_applied=BoosterCommand(vx_mps=0.2, vy_mps=0.0, vz_mps=-1.4, yaw_rate_radps=0.02),
+        safety=RangeSafetyStatus(
+            fts_active=False,
+            corridor_clamped=False,
             deadman_expired=False,
-            budget_exhausted=False,
-            motors_armed=True,
-            collision_active=False,
-            collided_obstacle=None,
-        ),
-        battery=BatterySample(
-            soc_pct=97.9,
-            voltage_v=12.45,
-            current_a=12.2,
-            remaining_s=58.75,
-            low_warning=False,
-            critical=False,
+            propellant_depleted=False,
+            propulsion_armed=True,
         ),
         last_landing=LandingQuality(
             classification="SOFT_LANDING",
-            impact_vz_mps=0.28,
-            landing_error_cm=9.4,
+            impact_vz_mps=1.15,
+            tilt_deg=0.8,
+            landing_error_m=0.62,
             on_pad=True,
-            sim_time_s=1.2,
+            legs_locked=True,
+            sim_time_s=2.4,
         ),
         performance=PerformanceMetrics(sim_rtf=1.0, physics_hz=200.0, camera_fps=12.0),
     )
@@ -176,5 +205,6 @@ def test_serialized_telemetry_validates_against_pydantic_schema() -> None:
     payload = serialize_telemetry(snapshot)
     validated = TelemetryFrameSchema.model_validate(payload)
     assert validated.performance.physics_hz == 200.0
+    assert validated.propulsion.thrust_kn == 321.1
     assert validated.last_landing is not None
     assert validated.last_landing.classification == "SOFT_LANDING"

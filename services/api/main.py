@@ -1,6 +1,6 @@
-"""Public FastAPI gateway for CitrusGuard-Sim (REST, WebSockets, and Replay API).
+"""Public FastAPI gateway for BoosterLanding-Sim (REST, WebSockets, and Replay API).
 
-Strictly free of MuJoCo and OpenCV dependencies so the `replay` Docker profile runs
+Strictly free of MuJoCo and OpenCV imports so the `replay` Docker profile runs
 lightweight with zero simulation compute.
 """
 
@@ -21,13 +21,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from api.schemas import (
     ArmRequest,
     AuditEventSchema,
+    BoosterCommandRequest,
     EpisodeDetailResponse,
     EpisodeSummarySchema,
     HealthResponse,
+    LegsRequest,
     RecordingRequest,
     ResetRequest,
-    TeleopRequest,
-    TrickRequest,
 )
 from api.stream_hub import StreamHub
 from sim_core.application.replay_service import ReplayService
@@ -78,18 +78,7 @@ def create_api_app(
     sim_core_url: str | None = None,
     enable_upstream_relay: bool = True,
 ) -> FastAPI:
-    """Construct the public CitrusGuard-Sim FastAPI gateway application.
-
-    Args:
-        config: Optional preloaded `AppConfig` (loaded from YAML when omitted).
-        artifacts_dir: Optional artifacts directory path for replay storage.
-        sim_mode: Operating mode (`live` or `replay`). Defaults to `SIM_MODE` env var.
-        sim_core_url: Upstream `sim_core` HTTP base URL. Defaults to `SIM_CORE_URL`.
-        enable_upstream_relay: Whether to launch background WS relay tasks in `live` mode.
-
-    Returns:
-        Configured FastAPI application instance.
-    """
+    """Construct the public BoosterLanding-Sim FastAPI gateway application."""
     resolved_config = config if config is not None else load_app_config()
     resolved_artifacts = (
         artifacts_dir if artifacts_dir is not None else _resolve_artifacts_dir()
@@ -140,7 +129,7 @@ def create_api_app(
             await http_client_holder["client"].aclose()
 
     app = FastAPI(
-        title="orchard_uav_sim Public API Gateway",
+        title="booster_landing_sim Public API Gateway",
         version="0.1.0",
         lifespan=lifespan,
     )
@@ -153,7 +142,6 @@ def create_api_app(
         max_age=3600,
     )
 
-    # Expose hubs on app state for testing and observability
     app.state.telemetry_hub = telemetry_hub
     app.state.camera_hub = camera_hub
 
@@ -200,14 +188,14 @@ def create_api_app(
 
     @app.get("/api/v1/config")
     def get_public_config() -> dict[str, object]:
-        """Return public simulation geometry, camera specs, and safety limits."""
+        """Return public Falcon booster geometry, LZ-1 pad specs, and range-safety limits."""
         payload = serialize_public_config(resolved_config)
         payload["sim_mode"] = resolved_mode
         return payload
 
     @app.get("/api/v1/simulation/state")
     async def get_live_state() -> dict[str, object]:
-        """Fetch a single on-demand telemetry snapshot from `sim_core`."""
+        """Fetch a single on-demand booster telemetry snapshot from `sim_core`."""
         if resolved_mode != SIM_MODE_LIVE:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -224,39 +212,39 @@ def create_api_app(
                 detail=f"Unable to fetch state from sim_core: {exc}",
             ) from exc
 
-    @app.post("/api/v1/simulation/teleop")
-    async def send_teleop(request: TeleopRequest) -> dict[str, object]:
-        """Send a body-frame velocity/yaw-rate manual teleoperation setpoint."""
-        return await _proxy_post("/internal/teleop", request.model_dump())
+    @app.post("/api/v1/simulation/command")
+    async def send_command(request: BoosterCommandRequest) -> dict[str, object]:
+        """Send a booster velocity/yaw-rate guidance or testbench setpoint."""
+        return await _proxy_post("/internal/command", request.model_dump())
 
-    @app.post("/api/v1/simulation/estop")
-    async def trigger_estop() -> dict[str, object]:
-        """Immediately engage Emergency Stop on the live UAV."""
-        return await _proxy_post("/internal/estop")
+    @app.post("/api/v1/simulation/fts")
+    async def trigger_fts() -> dict[str, object]:
+        """Immediately engage Flight Termination System (FTS / Emergency Engine Cutoff)."""
+        return await _proxy_post("/internal/fts")
 
     @app.post("/api/v1/simulation/arm")
-    async def arm_motors(request: ArmRequest) -> dict[str, object]:
-        """Arm (start) or disarm (stop) UAV propulsion motors."""
+    async def arm_propulsion(request: ArmRequest) -> dict[str, object]:
+        """Arm or disarm Merlin engine propulsion and TVC hydraulics."""
         return await _proxy_post("/internal/arm", request.model_dump())
 
-    @app.post("/api/v1/simulation/trick")
-    async def trigger_trick(request: TrickRequest) -> dict[str, object]:
-        """Trigger a 360-degree acrobatic maneuver (BACKFLIP, ROLL_CCW, ROLL_CW)."""
-        return await _proxy_post("/internal/trick", request.model_dump())
+    @app.post("/api/v1/simulation/legs")
+    async def set_legs(request: LegsRequest) -> dict[str, object]:
+        """Command the 4 shock-absorbing landing legs to deploy or stow."""
+        return await _proxy_post("/internal/legs", request.model_dump())
 
     @app.post("/api/v1/simulation/reset")
     async def reset_simulation(request: ResetRequest) -> dict[str, object]:
-        """Reset the live episode deterministically, clearing E-Stop."""
+        """Reset the live booster episode deterministically, clearing FTS."""
         return await _proxy_post("/internal/reset", request.model_dump())
 
     @app.post("/api/v1/simulation/recording")
     async def toggle_recording(request: RecordingRequest) -> dict[str, object]:
-        """Start or stop recording the current live episode to disk."""
+        """Start or stop Flight Data Recorder persistence to disk."""
         return await _proxy_post("/internal/recording", request.model_dump())
 
     @app.get("/api/v1/replays", response_model=list[EpisodeSummarySchema])
     def list_replays() -> list[EpisodeSummarySchema]:
-        """List all recorded episode summaries available in `artifacts/episodes/`."""
+        """List all recorded booster flight summaries available in `artifacts/episodes/`."""
         summaries = replay_service.list_episodes()
         return [
             EpisodeSummarySchema.model_validate(serialize_episode_summary(item))
@@ -268,7 +256,7 @@ def create_api_app(
         run_id: str,
         max_points: int | None = Query(default=None, ge=1),
     ) -> EpisodeDetailResponse:
-        """Load full metadata, telemetry time series, and audit events for a replay."""
+        """Load full metadata, telemetry time series, and flight events for a replay."""
         try:
             summary, rows, events = replay_service.load_episode(
                 run_id=run_id, max_points=max_points
@@ -286,7 +274,7 @@ def create_api_app(
 
     @app.websocket("/ws/telemetry")
     async def ws_telemetry(websocket: WebSocket) -> None:
-        """Stream live telemetry snapshots to a browser cockpit client."""
+        """Stream live booster telemetry snapshots to a Mission Control browser client."""
         await websocket.accept()
         queue = telemetry_hub.subscribe()
         try:
@@ -300,7 +288,7 @@ def create_api_app(
 
     @app.websocket("/ws/cameras")
     async def ws_cameras(websocket: WebSocket) -> None:
-        """Stream live dual-camera JPEG bundles to a browser cockpit client."""
+        """Stream live dual-camera (`interstage` + `belly`) JPEG bundles to the cockpit."""
         await websocket.accept()
         queue = camera_hub.subscribe()
         try:
@@ -312,17 +300,18 @@ def create_api_app(
         finally:
             camera_hub.unsubscribe(queue)
 
-    @app.websocket("/ws/teleop")
-    async def ws_teleop(websocket: WebSocket) -> None:
-        """Low-latency bidirectional teleop proxy directly to `sim_core` WebSocket."""
+    @app.websocket("/ws/command")
+    async def ws_command(websocket: WebSocket) -> None:
+        """Low-latency bidirectional command proxy directly to `sim_core` WebSocket."""
         await websocket.accept()
         if resolved_mode != SIM_MODE_LIVE:
-            await websocket.close(code=1008, reason="Teleop unavailable in replay mode")
+            await websocket.close(code=1008, reason="Live commands unavailable in replay mode")
             return
 
-        upstream_url = _http_to_ws_url(resolved_sim_url, "/internal/ws/teleop")
+        upstream_url = _http_to_ws_url(resolved_sim_url, "/internal/ws/command")
         try:
             async with websockets.connect(upstream_url, ping_interval=15.0) as upstream:
+
                 async def _client_to_upstream() -> None:
                     while True:
                         msg = await websocket.receive_text()

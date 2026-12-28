@@ -1,4 +1,4 @@
-"""Transport serialization helpers mapping domain entities to JSON-safe dicts."""
+"""Transport serialization helpers mapping booster domain entities to JSON-safe dicts."""
 
 from __future__ import annotations
 
@@ -14,10 +14,11 @@ from sim_core.domain.entities import (
 
 
 def serialize_public_config(config: AppConfig) -> dict[str, object]:
-    """Serialize public simulation geometry and safety limits for the UI cockpit."""
+    """Serialize public Falcon booster, LZ-1 pad, camera, and range-safety limits for UI."""
     sim = config.simulation
+    booster = config.booster
     sensors = config.sensors
-    world = config.world
+    lz = config.landing_zone
     return {
         "schema_version": sim.schema_version,
         "config_hash": config.config_hash,
@@ -28,96 +29,114 @@ def serialize_public_config(config: AppConfig) -> dict[str, object]:
             "physics_dt_s": sim.timing.physics_dt_s,
             "telemetry_rate_hz": sim.timing.telemetry_rate_hz,
             "camera_rate_hz": sim.timing.camera_rate_hz,
-            "autonomy_budget_s": sim.timing.autonomy_budget_s,
-            "teleop_deadman_timeout_s": sim.timing.teleop_deadman_timeout_s,
+            "max_episode_duration_s": sim.timing.max_episode_duration_s,
+            "command_deadman_timeout_s": sim.timing.command_deadman_timeout_s,
         },
-        "teleop": {
-            "max_linear_vel_xy_mps": sim.teleop.max_linear_vel_xy_mps,
-            "max_linear_vel_z_mps": sim.teleop.max_linear_vel_z_mps,
-            "max_yaw_rate_radps": sim.teleop.max_yaw_rate_radps,
-            "default_speed_scale": sim.teleop.default_speed_scale,
-            "min_speed_scale": sim.teleop.min_speed_scale,
-            "max_speed_scale": sim.teleop.max_speed_scale,
+        "testbench_control": {
+            "max_horizontal_vel_mps": sim.testbench_control.max_horizontal_vel_mps,
+            "max_vertical_vel_mps": sim.testbench_control.max_vertical_vel_mps,
+            "max_yaw_rate_radps": sim.testbench_control.max_yaw_rate_radps,
+            "default_speed_scale": sim.testbench_control.default_speed_scale,
+            "min_speed_scale": sim.testbench_control.min_speed_scale,
+            "max_speed_scale": sim.testbench_control.max_speed_scale,
         },
-        "geofence": {
-            "min_x_m": sim.geofence.min_x_m,
-            "max_x_m": sim.geofence.max_x_m,
-            "min_y_m": sim.geofence.min_y_m,
-            "max_y_m": sim.geofence.max_y_m,
-            "min_z_m": sim.geofence.min_z_m,
-            "max_z_m": sim.geofence.max_z_m,
+        "corridor_geofence": {
+            "min_x_m": sim.corridor_geofence.min_x_m,
+            "max_x_m": sim.corridor_geofence.max_x_m,
+            "min_y_m": sim.corridor_geofence.min_y_m,
+            "max_y_m": sim.corridor_geofence.max_y_m,
+            "min_z_m": sim.corridor_geofence.min_z_m,
+            "max_z_m": sim.corridor_geofence.max_z_m,
+        },
+        "booster": {
+            "total_height_m": booster.geometry.total_height_m,
+            "fuselage_radius_m": booster.geometry.fuselage_radius_m,
+            "octaweb_height_m": booster.geometry.octaweb_height_m,
+            "interstage_height_m": booster.geometry.interstage_height_m,
+            "nozzle_length_m": booster.geometry.nozzle_length_m,
+            "nozzle_exit_radius_m": booster.geometry.nozzle_exit_radius_m,
+            "com_z_wet_from_base_m": booster.geometry.com_z_wet_from_base_m,
+            "dry_mass_kg": booster.mass.dry_mass_kg,
+            "initial_propellant_kg": booster.mass.testbench_propellant_kg,
+            "max_thrust_sl_kn": round(booster.propulsion.max_thrust_sl_n * 1e-3, 1),
+            "tvc_max_gimbal_deg": booster.propulsion.tvc_max_gimbal_deg,
+            "grid_fin_z_from_com_m": booster.surfaces.grid_fin_z_from_com_m,
+            "grid_fin_span_m": booster.surfaces.grid_fin_span_m,
+            "grid_fin_chord_m": booster.surfaces.grid_fin_chord_m,
+            "grid_fin_max_deflection_deg": booster.surfaces.grid_fin_max_deflection_deg,
+            "leg_hinge_z_from_com_m": booster.landing_legs.hinge_z_from_com_m,
+            "leg_hinge_radial_offset_m": booster.landing_legs.hinge_radial_offset_m,
+            "leg_length_m": booster.landing_legs.leg_length_m,
+            "leg_deployed_angle_deg": booster.landing_legs.deployed_angle_from_vertical_deg,
+            "leg_stowed_angle_deg": booster.landing_legs.stowed_angle_from_vertical_deg,
+            "footpad_radius_m": booster.landing_legs.footpad_radius_m,
         },
         "landing_pad": {
-            "size_m": world.landing_pad.size_m,
-            "thickness_m": world.landing_pad.thickness_m,
-            "center_m": list(world.landing_pad.center_m),
-            "landing_tolerance_radius_m": world.landing_pad.landing_tolerance_radius_m,
-            "aruco_marker_ids": list(sensors.aruco.marker_ids),
-            "marker_offset_ratio": world.landing_pad.marker_offset_ratio,
-            "marker_size_ratio": world.landing_pad.marker_size_ratio,
+            "name": lz.landing_pad.name,
+            "radius_m": lz.landing_pad.radius_m,
+            "thickness_m": lz.landing_pad.thickness_m,
+            "center_m": list(lz.landing_pad.center_m),
+            "landing_tolerance_radius_m": lz.landing_pad.landing_tolerance_radius_m,
+            "outer_ring_radius_ratio": lz.landing_pad.outer_ring_radius_ratio,
+            "inner_ring_radius_ratio": lz.landing_pad.inner_ring_radius_ratio,
+            "x_emblem_half_ratio": lz.landing_pad.x_emblem_half_ratio,
+            "macro_marker_ids": list(sensors.pad_fiducials.macro_marker_ids),
+            "micro_marker_ids": list(sensors.pad_fiducials.micro_marker_ids),
+            "all_marker_ids": list(sensors.pad_fiducials.all_marker_ids),
+            "macro_marker_offset_ratio": lz.landing_pad.macro_marker_offset_ratio,
+            "macro_marker_size_ratio": lz.landing_pad.macro_marker_size_ratio,
+            "micro_marker_offset_ratio": lz.landing_pad.micro_marker_offset_ratio,
+            "micro_marker_size_ratio": lz.landing_pad.micro_marker_size_ratio,
         },
         "cameras": {
-            "front": {
-                "width_px": sensors.front_camera.width_px,
-                "height_px": sensors.front_camera.height_px,
-                "fovy_deg": sensors.front_camera.fovy_deg,
+            "interstage": {
+                "width_px": sensors.interstage_camera.width_px,
+                "height_px": sensors.interstage_camera.height_px,
+                "fovy_deg": sensors.interstage_camera.fovy_deg,
             },
-            "downward": {
-                "width_px": sensors.downward_camera.width_px,
-                "height_px": sensors.downward_camera.height_px,
-                "fovy_deg": sensors.downward_camera.fovy_deg,
+            "belly": {
+                "width_px": sensors.belly_camera.width_px,
+                "height_px": sensors.belly_camera.height_px,
+                "fovy_deg": sensors.belly_camera.fovy_deg,
             },
         },
-        "battery": {
-            "cell_count": sensors.battery.cell_count,
-            "full_voltage_v": sensors.battery.full_voltage_v,
-            "nominal_voltage_v": sensors.battery.nominal_voltage_v,
-            "empty_voltage_v": sensors.battery.empty_voltage_v,
-            "low_battery_pct": sensors.battery.low_battery_pct,
-            "critical_battery_pct": sensors.battery.critical_battery_pct,
-        },
-        "orchard": {
-            "lemon_radius_m": world.orchard.lemon_radius_m,
-            "phase0_trees": [
-                {
-                    "tree_id": tree.tree_id,
-                    "x_m": tree.x_m,
-                    "y_m": tree.y_m,
-                    "trunk_height_m": tree.trunk_height_m,
-                    "trunk_radius_m": tree.trunk_radius_m,
-                    "canopy_radius_m": tree.canopy_radius_m,
-                    "lemon_count": tree.lemon_count,
-                    "rotation_rad": tree.rotation_rad,
-                }
-                for tree in world.phase0_trees
-            ],
+        "avionics_bus": {
+            "nominal_bus_voltage_v": sensors.avionics_bus.nominal_bus_voltage_v,
+            "full_bus_voltage_v": sensors.avionics_bus.full_bus_voltage_v,
+            "min_bus_voltage_v": sensors.avionics_bus.min_bus_voltage_v,
+            "low_propellant_warning_pct": sensors.avionics_bus.low_propellant_warning_pct,
+            "critical_propellant_pct": sensors.avionics_bus.critical_propellant_pct,
         },
     }
 
 
 def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
     """Convert an immutable `TelemetrySnapshot` into a JSON-serializable dictionary."""
-    pos = snapshot.drone.pose.position
-    ori = snapshot.drone.pose.orientation
-    qw, qx, qy, qz = snapshot.drone.pose.quaternion_wxyz
-    lin = snapshot.drone.twist.linear
-    ang = snapshot.drone.twist.angular
+    pos = snapshot.booster.pose.position
+    ori = snapshot.booster.pose.orientation
+    qw, qx, qy, qz = snapshot.booster.pose.quaternion_wxyz
+    lin = snapshot.booster.twist.linear
+    ang = snapshot.booster.twist.angular
     acc = snapshot.imu.linear_acceleration
     gyr = snapshot.imu.angular_velocity
-    cmd = snapshot.teleop_applied
+    cmd = snapshot.command_applied
+    prop = snapshot.propulsion
+    aero = snapshot.aerothermal
+    surf = snapshot.surfaces
 
     return {
         "run_id": snapshot.run_id,
         "seq": snapshot.seq,
         "sim_time_s": round(snapshot.sim_time_s, 4),
         "wall_time_ms": snapshot.wall_time_ms,
-        "budget_remaining_s": round(snapshot.budget_remaining_s, 3),
         "mode": snapshot.mode.value,
+        "reentry_phase": snapshot.reentry_phase.value,
         "recording": snapshot.recording,
         "pose": {
             "x": round(pos.x, 4),
             "y": round(pos.y, 4),
             "z": round(pos.z, 4),
+            "agl_m": round(snapshot.booster.agl_m, 4),
             "roll": round(ori.roll, 4),
             "pitch": round(ori.pitch, 4),
             "yaw": round(ori.yaw, 4),
@@ -134,6 +153,35 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "wy": round(ang.y, 4),
             "wz": round(ang.z, 4),
         },
+        "propulsion": {
+            "total_mass_kg": prop.total_mass_kg,
+            "propellant_mass_kg": prop.propellant_mass_kg,
+            "propellant_pct": prop.propellant_pct,
+            "com_z_from_base_m": prop.com_z_from_base_m,
+            "throttle": prop.throttle,
+            "thrust_kn": prop.thrust_kn,
+            "isp_s": prop.isp_s,
+            "tvc_pitch_deg": prop.tvc_pitch_deg,
+            "tvc_yaw_deg": prop.tvc_yaw_deg,
+        },
+        "aerothermal": {
+            "mach": aero.mach,
+            "dynamic_pressure_kpa": aero.dynamic_pressure_kpa,
+            "air_density_kgpm3": aero.air_density_kgpm3,
+            "aoa_retro_deg": aero.aoa_retro_deg,
+            "aero_drag_kn": aero.aero_drag_kn,
+            "heat_flux_kwpm2": aero.heat_flux_kwpm2,
+            "tps_temp_k": aero.tps_temp_k,
+            "plasma_index": aero.plasma_index,
+            "plasma_blackout": aero.plasma_blackout,
+            "g_load_axial": aero.g_load_axial,
+        },
+        "surfaces": {
+            "grid_fins_deg": list(surf.grid_fins_deg),
+            "legs_state": surf.legs_state.value,
+            "legs_deploy_progress": surf.legs_deploy_progress,
+            "leg_contacts": list(surf.leg_contacts),
+        },
         "imu": {
             "ax": round(acc.x, 4),
             "ay": round(acc.y, 4),
@@ -142,39 +190,38 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "gy": round(gyr.y, 4),
             "gz": round(gyr.z, 4),
         },
-        "rangefinder": {
-            "distance_m": round(snapshot.rangefinder.distance_m, 4),
-            "valid": snapshot.rangefinder.valid,
+        "radar_altimeter": {
+            "distance_m": round(snapshot.radar_altimeter.distance_m, 4),
+            "valid": snapshot.radar_altimeter.valid,
         },
-        "teleop_applied": {
+        "avionics_bus": {
+            "bus_voltage_v": snapshot.avionics_bus.bus_voltage_v,
+            "bus_current_a": snapshot.avionics_bus.bus_current_a,
+            "propellant_pct": snapshot.avionics_bus.propellant_pct,
+            "low_propellant_warning": snapshot.avionics_bus.low_propellant_warning,
+            "critical_propellant": snapshot.avionics_bus.critical_propellant,
+        },
+        "command_applied": {
             "vx_mps": round(cmd.vx_mps, 4),
             "vy_mps": round(cmd.vy_mps, 4),
             "vz_mps": round(cmd.vz_mps, 4),
             "yaw_rate_radps": round(cmd.yaw_rate_radps, 4),
         },
         "safety": {
-            "estop_active": snapshot.safety.estop_active,
-            "geofence_clamped": snapshot.safety.geofence_clamped,
+            "fts_active": snapshot.safety.fts_active,
+            "corridor_clamped": snapshot.safety.corridor_clamped,
             "deadman_expired": snapshot.safety.deadman_expired,
-            "budget_exhausted": snapshot.safety.budget_exhausted,
-            "motors_armed": snapshot.safety.motors_armed,
-            "collision_active": snapshot.safety.collision_active,
-            "collided_obstacle": snapshot.safety.collided_obstacle,
-        },
-        "battery": {
-            "soc_pct": snapshot.battery.soc_pct,
-            "voltage_v": snapshot.battery.voltage_v,
-            "current_a": snapshot.battery.current_a,
-            "remaining_s": snapshot.battery.remaining_s,
-            "low_warning": snapshot.battery.low_warning,
-            "critical": snapshot.battery.critical,
+            "propellant_depleted": snapshot.safety.propellant_depleted,
+            "propulsion_armed": snapshot.safety.propulsion_armed,
         },
         "last_landing": (
             {
                 "classification": snapshot.last_landing.classification,
                 "impact_vz_mps": snapshot.last_landing.impact_vz_mps,
-                "landing_error_cm": snapshot.last_landing.landing_error_cm,
+                "tilt_deg": snapshot.last_landing.tilt_deg,
+                "landing_error_m": snapshot.last_landing.landing_error_m,
                 "on_pad": snapshot.last_landing.on_pad,
+                "legs_locked": snapshot.last_landing.legs_locked,
                 "sim_time_s": snapshot.last_landing.sim_time_s,
             }
             if snapshot.last_landing is not None
@@ -185,15 +232,15 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "physics_hz": snapshot.performance.physics_hz,
             "camera_fps": snapshot.performance.camera_fps,
         },
-        "active_trick": snapshot.active_trick,
-        "aruco_markers": [
+        "fiducials": [
             {
                 "marker_id": det.marker_id,
+                "tier": det.tier,
                 "center_px": [round(det.center_px[0], 1), round(det.center_px[1], 1)],
                 "corners_px": [[round(pt[0], 1), round(pt[1], 1)] for pt in det.corners_px],
                 "corner_count": len(det.corners_px),
             }
-            for det in snapshot.aruco_detections
+            for det in snapshot.fiducial_detections
         ],
     }
 
@@ -204,26 +251,27 @@ def serialize_camera_bundle(bundle: CameraBundle) -> dict[str, object]:
         "run_id": bundle.run_id,
         "seq": bundle.seq,
         "sim_time_s": round(bundle.sim_time_s, 4),
-        "front": {
-            "camera_id": bundle.front.camera_id.value,
-            "width_px": bundle.front.width_px,
-            "height_px": bundle.front.height_px,
-            "jpeg_b64": base64.b64encode(bundle.front.jpeg_bytes).decode("ascii"),
+        "interstage": {
+            "camera_id": bundle.interstage.camera_id.value,
+            "width_px": bundle.interstage.width_px,
+            "height_px": bundle.interstage.height_px,
+            "jpeg_b64": base64.b64encode(bundle.interstage.jpeg_bytes).decode("ascii"),
         },
-        "downward": {
-            "camera_id": bundle.downward.camera_id.value,
-            "width_px": bundle.downward.width_px,
-            "height_px": bundle.downward.height_px,
-            "jpeg_b64": base64.b64encode(bundle.downward.jpeg_bytes).decode("ascii"),
+        "belly": {
+            "camera_id": bundle.belly.camera_id.value,
+            "width_px": bundle.belly.width_px,
+            "height_px": bundle.belly.height_px,
+            "jpeg_b64": base64.b64encode(bundle.belly.jpeg_bytes).decode("ascii"),
         },
-        "aruco_markers": [
+        "fiducials": [
             {
                 "marker_id": det.marker_id,
+                "tier": det.tier,
                 "center_px": [round(det.center_px[0], 1), round(det.center_px[1], 1)],
                 "corners_px": [[round(pt[0], 1), round(pt[1], 1)] for pt in det.corners_px],
                 "corner_count": len(det.corners_px),
             }
-            for det in bundle.aruco_detections
+            for det in bundle.fiducial_detections
         ],
     }
 
@@ -241,11 +289,15 @@ def serialize_episode_summary(summary: EpisodeSummary) -> dict[str, object]:
         "sample_count": summary.sample_count,
         "event_count": summary.event_count,
         "max_altitude_m": summary.max_altitude_m,
-        "estop_triggered": summary.estop_triggered,
-        "aruco_frames_with_lock": summary.aruco_frames_with_lock,
+        "peak_mach": summary.peak_mach,
+        "max_q_kpa": summary.max_q_kpa,
+        "peak_heat_flux_kwpm2": summary.peak_heat_flux_kwpm2,
+        "propellant_remaining_kg": summary.propellant_remaining_kg,
+        "fts_triggered": summary.fts_triggered,
+        "vision_frames_with_lock": summary.vision_frames_with_lock,
         "landing_classification": summary.landing_classification,
         "landing_impact_vz_mps": summary.landing_impact_vz_mps,
-        "landing_error_cm": summary.landing_error_cm,
+        "landing_error_m": summary.landing_error_m,
         "landed_on_pad": summary.landed_on_pad,
     }
 
