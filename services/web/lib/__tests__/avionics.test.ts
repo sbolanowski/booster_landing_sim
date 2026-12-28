@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   clampPitchDeg,
+  computeBoosterKinematics,
   computeHomeNavigation,
   computeRocketElevationDeg,
   computeRocketTiltDeg,
@@ -65,6 +66,21 @@ describe("aerospace avionics coordinate and heading math", () => {
     const s15 = Math.sin((15 * Math.PI) / 180);
     expect(computeRocketElevationDeg(c15, 0, s15, 0)).toBeCloseTo(60, 4);
     expect(computeRocketTiltDeg(c15, 0, s15, 0)).toBeCloseTo(30, 4);
+  });
+
+  it("computes horizontal/vertical speed, TWR, and ballistic time-to-impact", () => {
+    const kin = computeBoosterKinematics(3, 4, -12, 20, 670, 34200);
+    expect(kin.horizontalSpeedMps).toBeCloseTo(5, 5);
+    expect(kin.verticalSpeedMps).toBeCloseTo(-12, 5);
+    expect(kin.totalSpeedMps).toBeCloseTo(13, 5);
+    expect(kin.twr).toBeCloseTo(670000 / (34200 * 9.80665), 3);
+    expect(kin.timeToImpactS).not.toBeNull();
+    expect(kin.timeToImpactS!).toBeGreaterThan(1.0);
+    expect(kin.timeToImpactS!).toBeLessThan(2.0);
+
+    // Ascending or resting on pad -> no impact countdown
+    const climbing = computeBoosterKinematics(0, 0, 5, 10, 400, 34200);
+    expect(climbing.timeToImpactS).toBeNull();
   });
 });
 

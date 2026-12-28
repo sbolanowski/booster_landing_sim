@@ -2,6 +2,7 @@
 
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import {
+  computeBoosterKinematics,
   computeHomeNavigation,
   computeRocketElevationDeg,
   computeRocketTiltDeg,
@@ -81,7 +82,6 @@ export function SpaceXReentryHud({
   const vx = telemetry?.velocity.vx ?? 0;
   const vy = telemetry?.velocity.vy ?? 0;
   const vz = telemetry?.velocity.vz ?? 0;
-  const totalSpeedMps = Math.hypot(vx, vy, vz);
   const aglM = telemetry?.pose.agl_m ?? 0;
 
   const detectedIds = new Set((cameras?.fiducials ?? []).map((m) => m.marker_id));
@@ -95,6 +95,22 @@ export function SpaceXReentryHud({
   const aero = telemetry?.aerothermal;
   const surf = telemetry?.surfaces;
   const legContactsCount = (surf?.leg_contacts ?? []).filter(Boolean).length;
+
+  const kin = computeBoosterKinematics(
+    vx,
+    vy,
+    vz,
+    aglM,
+    prop?.thrust_kn ?? 0,
+    prop?.total_mass_kg ?? 34200
+  );
+  const totalSpeedMps = kin.totalSpeedMps;
+  const horizSpeedMps = kin.horizontalSpeedMps;
+  const vsiColor =
+    vz < -8.0 ? "#f87171" : vz < -2.2 ? "#facc15" : vz > 0.5 ? "#60a5fa" : "#e2e8f0";
+  const hvelColor = horizSpeedMps > 6.0 ? "#facc15" : "#60a5fa";
+  const vsiBarClamped = Math.max(-1, Math.min(1, vz / 25));
+  const vsiNeedleY = 245 - vsiBarClamped * 96;
 
   const hudColor = ftsActive ? "#f87171" : THEME_COLORS.neonBlue;
   const hudDim = ftsActive ? "rgba(248,113,113,0.45)" : THEME_COLORS.neonBlueDim;
@@ -341,6 +357,32 @@ export function SpaceXReentryHud({
           {totalSpeedMps.toFixed(1)}
         </text>
 
+        {/* KSP-Style Split Horizontal (H-VEL) & Vertical (V-VEL) Speed Readouts below Left Tape */}
+        <rect
+          x="18"
+          y="266"
+          width="102"
+          height="46"
+          rx="4"
+          fill="rgba(4,8,20,0.9)"
+          stroke={THEME_COLORS.sapphireBorder}
+          strokeWidth="1.2"
+        />
+        <text x="25" y="280" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          H-VEL
+        </text>
+        <text x="114" y="281" textAnchor="end" fill={hvelColor} fontSize="11" fontFamily="monospace" fontWeight="800">
+          {horizSpeedMps.toFixed(1)} m/s
+        </text>
+        <line x1="24" y1="289" x2="114" y2="289" stroke="rgba(15,82,186,0.35)" strokeWidth="1" />
+        <text x="25" y="303" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          V-VEL
+        </text>
+        <text x="114" y="304" textAnchor="end" fill={vsiColor} fontSize="11" fontFamily="monospace" fontWeight="800">
+          {vz >= 0 ? "+" : ""}
+          {vz.toFixed(1)} m/s
+        </text>
+
         {/* Right AGL Altitude Tape (m) */}
         <g clipPath="url(#alt-tape-clip)">
           <line x1="674" y1="110" x2="674" y2="380" stroke={hudColor} strokeWidth="1.5" />
@@ -373,8 +415,55 @@ export function SpaceXReentryHud({
           {aglM.toFixed(1)}
         </text>
 
+        {/* KSP-Style Vertical Speed Gauge Bar (Right of AGL Tape) + TWR / TTI */}
+        <g>
+          <rect
+            x="764"
+            y="149"
+            width="10"
+            height="192"
+            rx="3"
+            fill="rgba(4,8,20,0.85)"
+            stroke={THEME_COLORS.sapphireBorder}
+            strokeWidth="1"
+          />
+          <rect x="765" y="150" width="8" height="95" fill="rgba(31,81,255,0.22)" />
+          <rect x="765" y="245" width="8" height="95" fill="rgba(239,68,68,0.22)" />
+          <line x1="762" y1="245" x2="776" y2="245" stroke="#ffffff" strokeWidth="1.4" />
+          <polygon
+            points={`763,${vsiNeedleY.toFixed(1)} 756,${(vsiNeedleY - 4).toFixed(1)} 756,${(vsiNeedleY + 4).toFixed(1)}`}
+            fill={vsiColor}
+          />
+          <text x="769" y="143" textAnchor="middle" fill="#93c5fd" fontSize="8" fontFamily="monospace" fontWeight="700">
+            VSI
+          </text>
+        </g>
+
+        <rect
+          x="676"
+          y="266"
+          width="80"
+          height="38"
+          rx="4"
+          fill="rgba(4,8,20,0.9)"
+          stroke={THEME_COLORS.sapphireBorder}
+          strokeWidth="1.2"
+        />
+        <text x="682" y="279" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
+          TWR
+        </text>
+        <text x="750" y="280" textAnchor="end" fill={THEME_COLORS.neonBlueBright} fontSize="10" fontFamily="monospace" fontWeight="800">
+          {kin.twr.toFixed(2)}
+        </text>
+        <text x="682" y="297" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
+          TTI
+        </text>
+        <text x="750" y="298" textAnchor="end" fill={kin.timeToImpactS !== null && kin.timeToImpactS < 4 ? "#f87171" : "#facc15"} fontSize="10" fontFamily="monospace" fontWeight="800">
+          {kin.timeToImpactS !== null ? `${kin.timeToImpactS.toFixed(1)}s` : "--"}
+        </text>
+
         {/* 2D TVC Gimbal Vector Bullseye (Bottom-Left above hint) */}
-        <g transform="translate(88, 424)">
+        <g transform="translate(70, 424)">
           <circle
             cx="0"
             cy="0"
@@ -391,50 +480,64 @@ export function SpaceXReentryHud({
           </text>
         </g>
 
-        {/* SpaceX Bottom-Center Reentry & Propulsion Telemetry Bar */}
+        {/* SpaceX Bottom-Center Reentry, Velocity & Propulsion Telemetry Bar */}
         <rect
-          x="196"
-          y="412"
-          width="408"
-          height="38"
+          x="130"
+          y="410"
+          width="498"
+          height="40"
           rx="5"
-          fill="rgba(4,8,20,0.9)"
+          fill="rgba(4,8,20,0.92)"
           stroke={THEME_COLORS.sapphireBorder}
           strokeWidth="1.3"
         />
-        <text x="242" y="427" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="700">
-          MACH
+        <text x="168" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          H-VEL
         </text>
-        <text x="242" y="442" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {(aero?.mach ?? 0).toFixed(2)}
-        </text>
-
-        <text x="316" y="427" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="700">
-          DYN-Q (kPa)
-        </text>
-        <text x="316" y="442" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {(aero?.dynamic_pressure_kpa ?? 0).toFixed(1)}
+        <text x="168" y="441" textAnchor="middle" fill={hvelColor} fontSize="11" fontWeight="800">
+          {horizSpeedMps.toFixed(1)}
         </text>
 
-        <text x="398" y="427" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="700">
-          THRUST (kN)
+        <text x="234" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          V-VEL
         </text>
-        <text x="398" y="442" textAnchor="middle" fill={THEME_COLORS.neonBlueBright} fontSize="11" fontWeight="700">
-          {(prop?.thrust_kn ?? 0).toFixed(0)}
-        </text>
-
-        <text x="480" y="427" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="700">
-          VSI (m/s)
-        </text>
-        <text x="480" y="442" textAnchor="middle" fill="#facc15" fontSize="11" fontWeight="700">
+        <text x="234" y="441" textAnchor="middle" fill={vsiColor} fontSize="11" fontWeight="800">
           {vz >= 0 ? "+" : ""}
           {vz.toFixed(1)}
         </text>
 
-        <text x="556" y="427" textAnchor="middle" fill="#94a3b8" fontSize="8" fontWeight="700">
+        <text x="298" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          MACH
+        </text>
+        <text x="298" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
+          {(aero?.mach ?? 0).toFixed(2)}
+        </text>
+
+        <text x="364" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          DYN-Q
+        </text>
+        <text x="364" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
+          {(aero?.dynamic_pressure_kpa ?? 0).toFixed(1)}kPa
+        </text>
+
+        <text x="444" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          THRUST
+        </text>
+        <text x="444" y="441" textAnchor="middle" fill={THEME_COLORS.neonBlueBright} fontSize="11" fontWeight="800">
+          {Math.round((prop?.throttle ?? 0) * 100)}% • {(prop?.thrust_kn ?? 0).toFixed(0)}kN
+        </text>
+
+        <text x="528" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
+          TWR
+        </text>
+        <text x="528" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
+          {kin.twr.toFixed(2)}
+        </text>
+
+        <text x="590" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
           G-LOAD
         </text>
-        <text x="556" y="442" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
+        <text x="590" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
           {(aero?.g_load_axial ?? 1.0).toFixed(2)}g
         </text>
       </svg>

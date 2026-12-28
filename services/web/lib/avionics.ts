@@ -140,3 +140,52 @@ export function computeRocketTiltDeg(
   const bodyZWorldZ = Math.max(-1, Math.min(1, 1 - 2 * (x * x + y * y)));
   return Math.acos(bodyZWorldZ) * RAD_TO_DEG;
 }
+
+const STANDARD_GRAVITY_MPS2 = 9.80665;
+
+export interface BoosterKinematics {
+  /** Planar horizontal ground speed `hypot(vx, vy)` in m/s. */
+  horizontalSpeedMps: number;
+  /** Signed vertical speed `vz` in m/s (positive climbing, negative descending). */
+  verticalSpeedMps: number;
+  /** Total 3D speed `hypot(vx, vy, vz)` in m/s. */
+  totalSpeedMps: number;
+  /** Instantaneous Thrust-to-Weight Ratio (`T / (m * g0)`). */
+  twr: number;
+  /** Estimated ballistic time-to-impact in seconds while descending (`null` if not descending). */
+  timeToImpactS: number | null;
+}
+
+/**
+ * Compute KSP-style booster kinematics: horizontal speed, vertical speed, total speed,
+ * instantaneous TWR, and ballistic time-to-impact (`TTI`) under standard gravity.
+ */
+export function computeBoosterKinematics(
+  vx: number,
+  vy: number,
+  vz: number,
+  aglM: number,
+  thrustKn: number,
+  totalMassKg: number
+): BoosterKinematics {
+  const horizontalSpeedMps = Math.hypot(vx, vy);
+  const totalSpeedMps = Math.hypot(horizontalSpeedMps, vz);
+  const weightN = Math.max(1, totalMassKg * STANDARD_GRAVITY_MPS2);
+  const twr = (Math.max(0, thrustKn) * 1000) / weightN;
+
+  let timeToImpactS: number | null = null;
+  if (aglM > 0.4 && vz < -0.3) {
+    // Solve 0.5*g*t^2 + |vz|*t - agl = 0 for positive t
+    const downSpeed = -vz;
+    const disc = downSpeed * downSpeed + 2 * STANDARD_GRAVITY_MPS2 * aglM;
+    timeToImpactS = (-downSpeed + Math.sqrt(disc)) / STANDARD_GRAVITY_MPS2;
+  }
+
+  return {
+    horizontalSpeedMps,
+    verticalSpeedMps: vz,
+    totalSpeedMps,
+    twr,
+    timeToImpactS,
+  };
+}

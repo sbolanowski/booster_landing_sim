@@ -305,22 +305,32 @@ export function PrimaryFlightDisplay({
             {actualThrottlePct}%
           </text>
 
-          {/* Left VELOCITY Box (KSP style floating over inner arc edge) */}
+          {/* Left VELOCITY Box (KSP style: Total + Horizontal H-VEL + Vertical V-VEL) */}
           <rect
-            x="6"
-            y="102"
-            width="74"
-            height="38"
+            x="4"
+            y="96"
+            width="80"
+            height="54"
             rx="4"
-            fill="rgba(2, 6, 23, 0.94)"
+            fill="rgba(2, 6, 23, 0.95)"
             stroke="#facc15"
             strokeWidth="1.2"
           />
-          <text x="12" y="114" fill="#facc15" fontSize="7.5" fontFamily="monospace" fontWeight="700">
+          <text x="10" y="107" fill="#facc15" fontSize="7" fontFamily="monospace" fontWeight="700">
             VEL m/s
           </text>
-          <text x="74" y="132" textAnchor="end" fill="#ffffff" fontSize="13.5" fontFamily="monospace" fontWeight="800">
+          <text x="79" y="121" textAnchor="end" fill="#ffffff" fontSize="12.5" fontFamily="monospace" fontWeight="800">
             {totalVel.toFixed(1)}
+          </text>
+          <text x="10" y="133" fill="#94a3b8" fontSize="7" fontFamily="monospace" fontWeight="700">
+            H {Math.hypot(vx, vy).toFixed(1)}
+          </text>
+          <text x="79" y="133" textAnchor="end" fill="#60a5fa" fontSize="7" fontFamily="monospace" fontWeight="700">
+            V {vz >= 0 ? "+" : ""}
+            {vz.toFixed(1)}
+          </text>
+          <text x="10" y="145" fill="#94a3b8" fontSize="6.8" fontFamily="monospace" fontWeight="700">
+            TWR {((thrustKn * 1000) / Math.max(1, (telemetry?.propulsion.total_mass_kg ?? 34200) * 9.80665)).toFixed(2)}
           </text>
 
           {/* RIGHT UPPER CURVED VSI ARC */}
