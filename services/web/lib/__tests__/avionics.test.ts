@@ -7,6 +7,7 @@ import {
   computeRocketElevationDeg,
   computeRocketTiltDeg,
   enuQuaternionToThree,
+  enuToLatLon,
   enuToThreeCoords,
   normalizeHeadingDeg,
   wrapSignedAngleDeg,
@@ -81,6 +82,17 @@ describe("aerospace avionics coordinate and heading math", () => {
     // Ascending or resting on pad -> no impact countdown
     const climbing = computeBoosterKinematics(0, 0, 5, 10, 400, 34200);
     expect(climbing.timeToImpactS).toBeNull();
+  });
+
+  it("projects local ENU offsets into WGS84 Cape Canaveral LZ-1 coordinates", () => {
+    const origin = enuToLatLon(0, 0);
+    expect(origin.latDeg).toBeCloseTo(28.4858, 5);
+    expect(origin.lonDeg).toBeCloseTo(-80.5444, 5);
+
+    // Moving 1000m East and 1000m North increases latitude and moves longitude eastward
+    const moved = enuToLatLon(1000, 1000);
+    expect(moved.latDeg).toBeGreaterThan(28.494);
+    expect(moved.lonDeg).toBeGreaterThan(-80.536);
   });
 });
 

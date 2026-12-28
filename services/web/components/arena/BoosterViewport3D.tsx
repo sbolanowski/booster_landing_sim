@@ -5,11 +5,17 @@ import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 
 import { DigitalTwinCamPip } from "@/components/cameras/DigitalTwinCamPip";
-import { enuQuaternionToThree, enuToThreeCoords } from "@/lib/avionics";
-import { DEG_TO_RAD, THEME_COLORS, TRAIL_MAX_POINTS, VIEWPORT_DEFAULTS } from "@/lib/constants";
+import { enuQuaternionToThree, enuToLatLon, enuToThreeCoords } from "@/lib/avionics";
+import {
+  DEFAULT_API_BASE_URL,
+  DEG_TO_RAD,
+  THEME_COLORS,
+  TRAIL_MAX_POINTS,
+  VIEWPORT_DEFAULTS,
+} from "@/lib/constants";
 import type { CameraBundle, PublicConfig, TelemetryFrame } from "@/lib/contracts";
 
-export type CameraMode = "orbit" | "follow" | "pad" | "top";
+export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast";
 
 interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
@@ -173,8 +179,8 @@ export function BoosterViewport3D({
     if (!container) return;
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color("#01040c");
-    scene.fog = new THREE.FogExp2("#01040c", 0.0014);
+    scene.background = new THREE.Color("#010510");
+    scene.fog = new THREE.FogExp2("#010510", 0.000038);
 
     const camera = new THREE.PerspectiveCamera(
       VIEWPORT_DEFAULTS.fovDeg,
@@ -193,39 +199,72 @@ export function BoosterViewport3D({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.maxDistance = 24000;
     controls.target.set(0, 18, 0);
 
     // Aerospace launch-range lighting
-    scene.add(new THREE.HemisphereLight("#93c5fd", "#0f172a", 1.05));
-    const sun = new THREE.DirectionalLight("#f8fafc", 1.45);
-    sun.position.set(85, 160, 75);
+    scene.add(new THREE.HemisphereLight("#93c5fd", "#0a1326", 1.15));
+    const sun = new THREE.DirectionalLight("#f8fafc", 1.4);
+    sun.position.set(140, 260, 110);
     scene.add(sun);
 
-    // Dark sapphire-tinted range grid ground plane
-    const checkerCanvas = document.createElement("canvas");
-    checkerCanvas.width = 64;
-    checkerCanvas.height = 64;
-    const cCtx = checkerCanvas.getContext("2d");
-    if (cCtx) {
-      cCtx.fillStyle = "#0b1324";
-      cCtx.fillRect(0, 0, 64, 64);
-      cCtx.fillStyle = "#060b16";
-      cCtx.fillRect(0, 0, 32, 32);
-      cCtx.fillRect(32, 32, 32, 32);
-    }
-    const groundTex = new THREE.CanvasTexture(checkerCanvas);
-    groundTex.wrapS = THREE.RepeatWrapping;
-    groundTex.wrapT = THREE.RepeatWrapping;
-    groundTex.repeat.set(VIEWPORT_DEFAULTS.groundDivisions, VIEWPORT_DEFAULTS.groundDivisions);
-    groundTex.magFilter = THREE.NearestFilter;
+    // Dual-LOD Georeferenced SpaceX Dark-Theme Cape Canaveral Earth Map (LC-13 / LZ-1)
+    const localExtentM = config?.earth_map?.local_extent_m ?? 2400;
+    const regionalExtentM = config?.earth_map?.regional_extent_m ?? 48000;
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
-    const rangeGround = new THREE.Mesh(
-      new THREE.PlaneGeometry(VIEWPORT_DEFAULTS.groundSizeM, VIEWPORT_DEFAULTS.groundSizeM),
-      new THREE.MeshStandardMaterial({ map: groundTex, roughness: 0.94 })
+    const texLoader = new THREE.TextureLoader();
+    texLoader.setCrossOrigin("anonymous");
+
+    const regionalMat = new THREE.MeshBasicMaterial({
+      color: "#030917",
+      polygonOffset: true,
+      polygonOffsetFactor: 2,
+      polygonOffsetUnits: 2,
+    });
+    const localMat = new THREE.MeshBasicMaterial({
+      color: "#040c1f",
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+
+    const regionalTex = texLoader.load(
+      `${DEFAULT_API_BASE_URL}/api/v1/maps/regional`,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        regionalMat.color.set("#ffffff");
+        regionalMat.map = tex;
+        regionalMat.needsUpdate = true;
+      }
     );
-    rangeGround.rotation.x = -Math.PI / 2;
-    rangeGround.position.y = -0.01;
-    scene.add(rangeGround);
+    const localTex = texLoader.load(
+      `${DEFAULT_API_BASE_URL}/api/v1/maps/local`,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = maxAniso;
+        localMat.color.set("#ffffff");
+        localMat.map = tex;
+        localMat.needsUpdate = true;
+      }
+    );
+
+    const regionalPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(regionalExtentM, regionalExtentM),
+      regionalMat
+    );
+    regionalPlane.rotation.x = -Math.PI / 2;
+    regionalPlane.position.y = -0.35;
+    scene.add(regionalPlane);
+
+    const localPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(localExtentM, localExtentM),
+      localMat
+    );
+    localPlane.rotation.x = -Math.PI / 2;
+    localPlane.position.y = -0.04;
+    scene.add(localPlane);
 
     // Circular concrete LZ-1 landing pad
     const padRadius = config?.landing_pad.radius_m ?? 18.0;
@@ -629,6 +668,9 @@ export function BoosterViewport3D({
         } else if (cameraModeRef.current === "top") {
           camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.topDownCameraPos), 0.08);
           controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.12);
+        } else if (cameraModeRef.current === "coast") {
+          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.coastCameraPos), 0.07);
+          controls.target.lerp(new THREE.Vector3(0, 12, 0), 0.10);
         }
       }
 
@@ -654,7 +696,10 @@ export function BoosterViewport3D({
       resizeObserver.disconnect();
       controls.dispose();
       padTex.dispose();
-      groundTex.dispose();
+      localTex.dispose();
+      regionalTex.dispose();
+      localMat.dispose();
+      regionalMat.dispose();
       dropLineGeometry.dispose();
       dropLineMaterial.dispose();
       dropRingGeometry.dispose();
@@ -668,8 +713,18 @@ export function BoosterViewport3D({
     { id: "orbit", label: "Free Orbit" },
     { id: "follow", label: "Follow Booster" },
     { id: "pad", label: "LZ-1 Tower" },
-    { id: "top", label: "Top-Down LZ-1" },
+    { id: "top", label: "Top-Down" },
+    { id: "coast", label: "Cape Coast" },
   ];
+
+  const originLat = config?.earth_map?.origin_lat_deg ?? 28.4858;
+  const originLon = config?.earth_map?.origin_lon_deg ?? -80.5444;
+  const gps = enuToLatLon(
+    telemetry?.pose.x ?? 0,
+    telemetry?.pose.y ?? 0,
+    originLat,
+    originLon
+  );
 
   return (
     <section
@@ -710,6 +765,13 @@ export function BoosterViewport3D({
       </div>
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+        {/* Cape Canaveral LC-13 / LZ-1 Live Geodetic Telemetry Badge */}
+        <div className="pointer-events-none absolute bottom-3 left-3 z-10 rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold text-slate-200 ring-1 ring-sapphire/60">
+          <span className="text-neon-bright">
+            {config?.earth_map?.site_label ?? "Cape Canaveral SFS • LC-13 / LZ-1"}
+          </span>{" "}
+          • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W
+        </div>
         {(telemetry?.aerothermal.plasma_blackout || telemetry?.safety.corridor_clamped) && (
           <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2">
             {telemetry.aerothermal.plasma_blackout && (

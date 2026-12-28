@@ -6,6 +6,7 @@ import {
   computeHomeNavigation,
   computeRocketElevationDeg,
   computeRocketTiltDeg,
+  enuToLatLon,
   normalizeHeadingDeg,
 } from "@/lib/avionics";
 import { FULL_CIRCLE_DEG, HUD_CONSTANTS, RAD_TO_DEG, THEME_COLORS } from "@/lib/constants";
@@ -72,6 +73,7 @@ export function SpaceXReentryHud({
     padCenter[1],
     padToleranceM
   );
+  const gps = enuToLatLon(telemetry?.pose.x ?? 0, telemetry?.pose.y ?? 0);
   const homeClampedRelDeg = Math.max(
     -COMPASS_HALF_SPAN_DEG,
     Math.min(COMPASS_HALF_SPAN_DEG, homeNav.relativeDeg)
@@ -569,6 +571,9 @@ export function SpaceXReentryHud({
             <span className="text-red-400">X {telemetry.pose.x.toFixed(1)}</span>
             <span className="text-green-400">Y {telemetry.pose.y.toFixed(1)}</span>
             <span className="text-sky-400">AGL {telemetry.pose.agl_m.toFixed(1)}m</span>
+          </div>
+          <div className="rounded bg-black/85 px-2.5 py-0.5 font-mono text-[9.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+            CAPE CANAVERAL • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W
           </div>
           <div
             className={`flex items-center gap-1.5 rounded px-2.5 py-0.5 text-[10px] font-bold ring-1 ${

@@ -189,3 +189,22 @@ export function computeBoosterKinematics(
     timeToImpactS,
   };
 }
+
+const METERS_PER_DEG_LAT = 111132.954;
+const METERS_PER_DEG_LON_EQ = 111319.491;
+
+/**
+ * Convert local World ENU `(xM=East, yM=North)` offsets relative to SpaceX LC-13 / LZ-1
+ * into WGS84 geodetic coordinates `(latDeg, lonDeg)`.
+ */
+export function enuToLatLon(
+  xM: number,
+  yM: number,
+  originLatDeg = 28.4858,
+  originLonDeg = -80.5444
+): { latDeg: number; lonDeg: number } {
+  const latDeg = originLatDeg + yM / METERS_PER_DEG_LAT;
+  const lonDeg =
+    originLonDeg + xM / (METERS_PER_DEG_LON_EQ * Math.cos((originLatDeg * Math.PI) / 180));
+  return { latDeg, lonDeg };
+}

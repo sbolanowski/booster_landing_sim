@@ -45,12 +45,13 @@ export const HUD_CONSTANTS = {
 
 export const VIEWPORT_DEFAULTS = {
   fovDeg: 50,
-  nearPlaneM: 0.25,
-  farPlaneM: 2800,
+  nearPlaneM: 0.4,
+  farPlaneM: 68000,
   initialCameraPos: [48, 34, 54] as const,
   followOffset: [-34, 14, 36] as const,
   snapPadCameraPos: [30, 18, 30] as const,
   topDownCameraPos: [0.1, 130, 0.1] as const,
+  coastCameraPos: [560, 420, 560] as const,
   groundSizeM: 640,
   groundDivisions: 32,
   padTexturePx: 1024,
