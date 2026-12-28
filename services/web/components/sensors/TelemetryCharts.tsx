@@ -1,6 +1,7 @@
 "use client";
 
-import { RAD_TO_DEG, THEME_COLORS } from "@/lib/constants";
+import { computeRocketElevationDeg, computeRocketTiltDeg } from "@/lib/avionics";
+import { THEME_COLORS } from "@/lib/constants";
 import type { TelemetryFrame } from "@/lib/contracts";
 
 interface SeriesSpec {
@@ -136,7 +137,7 @@ interface TelemetryChartsProps {
   history: TelemetryFrame[];
 }
 
-/** 4-channel live Falcon booster telemetry charts (AGL/Radar, Thrust/TVC, Aerothermal q/Heat, Attitude). */
+/** 4-channel live Falcon booster telemetry charts (H/V Velocity, AGL/Radar, Thrust/Drag, Elevation/Tilt). */
 export function TelemetryCharts({ history }: TelemetryChartsProps) {
   return (
     <section className="flex h-full min-h-0 flex-col rounded-xl border border-sapphire/45 bg-cockpit-panel p-2.5">
@@ -147,6 +148,30 @@ export function TelemetryCharts({ history }: TelemetryChartsProps) {
         <span className="text-[10px] text-slate-400">{history.length} samples</span>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
+        <SparklineChart
+          title="Velocity Profile (H-VEL / V-VEL)"
+          unit="m/s"
+          minSpan={8.0}
+          series={[
+            {
+              label: "H-VEL",
+              color: THEME_COLORS.neonBlueBright,
+              values: history.map((f) => Math.hypot(f.velocity.vx, f.velocity.vy)),
+            },
+            {
+              label: "V-VEL",
+              color: "#facc15",
+              values: history.map((f) => f.velocity.vz),
+            },
+            {
+              label: "TOT",
+              color: AXIS_Y_GREEN,
+              values: history.map((f) =>
+                Math.hypot(f.velocity.vx, f.velocity.vy, f.velocity.vz)
+              ),
+            },
+          ]}
+        />
         <SparklineChart
           title="AGL & Radar Altimeter"
           unit="m"
@@ -161,7 +186,7 @@ export function TelemetryCharts({ history }: TelemetryChartsProps) {
           ]}
         />
         <SparklineChart
-          title="Merlin Thrust & Drag"
+          title="Merlin Thrust & Aero Drag"
           unit="kN"
           minSpan={100}
           series={[
@@ -178,34 +203,29 @@ export function TelemetryCharts({ history }: TelemetryChartsProps) {
           ]}
         />
         <SparklineChart
-          title="Aerothermal q & Heat Flux"
-          unit="kPa/kW"
-          minSpan={2.0}
-          series={[
-            {
-              label: "q",
-              color: AXIS_Z_BLUE,
-              values: history.map((f) => f.aerothermal.dynamic_pressure_kpa),
-            },
-            {
-              label: "q̇",
-              color: "#f97316",
-              values: history.map((f) => f.aerothermal.heat_flux_kwpm2),
-            },
-          ]}
-        />
-        <SparklineChart
-          title="Attitude (R/P/Y)"
-          unit="deg"
+          title="Elevation, Tilt & Dyn-Q"
+          unit="deg/kPa"
           minSpan={15}
           series={[
-            { label: "R", color: AXIS_X_RED, values: history.map((f) => f.pose.roll * RAD_TO_DEG) },
             {
-              label: "P",
-              color: AXIS_Y_GREEN,
-              values: history.map((f) => f.pose.pitch * RAD_TO_DEG),
+              label: "ELV",
+              color: AXIS_Z_BLUE,
+              values: history.map((f) =>
+                computeRocketElevationDeg(f.pose.qw, f.pose.qx, f.pose.qy, f.pose.qz)
+              ),
             },
-            { label: "Y", color: AXIS_Z_BLUE, values: history.map((f) => f.pose.yaw * RAD_TO_DEG) },
+            {
+              label: "TILT",
+              color: AXIS_X_RED,
+              values: history.map((f) =>
+                computeRocketTiltDeg(f.pose.qw, f.pose.qx, f.pose.qy, f.pose.qz)
+              ),
+            },
+            {
+              label: "q",
+              color: "#f97316",
+              values: history.map((f) => f.aerothermal.dynamic_pressure_kpa),
+            },
           ]}
         />
       </div>
