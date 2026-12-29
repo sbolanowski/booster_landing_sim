@@ -11,6 +11,7 @@ import {
 } from "@/lib/avionics";
 import { FULL_CIRCLE_DEG, HUD_CONSTANTS, RAD_TO_DEG, THEME_COLORS } from "@/lib/constants";
 import type { CameraBundle, TelemetryFrame } from "@/lib/contracts";
+import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface SpaceXReentryHudProps {
   cameras: CameraBundle | null;
@@ -108,6 +109,13 @@ export function SpaceXReentryHud({
   );
   const totalSpeedMps = kin.totalSpeedMps;
   const horizSpeedMps = kin.horizontalSpeedMps;
+  const totalSpeedFmt = formatSpeedParts(totalSpeedMps);
+  const horizSpeedFmt = formatSpeedParts(horizSpeedMps);
+  const vertSpeedFmt = formatSpeedParts(vz, true);
+  const aglFmt = formatDistanceParts(Math.max(0, aglM));
+  const poseXFmt = formatDistanceParts(telemetry?.pose.x ?? 0);
+  const poseYFmt = formatDistanceParts(telemetry?.pose.y ?? 0);
+  const homeDistFmt = formatDistanceParts(homeNav.distanceM);
   const vsiColor =
     vz < -8.0 ? "#f87171" : vz < -2.2 ? "#facc15" : vz > 0.5 ? "#60a5fa" : "#e2e8f0";
   const hvelColor = horizSpeedMps > 6.0 ? "#facc15" : "#60a5fa";
@@ -347,7 +355,7 @@ export function SpaceXReentryHud({
           })}
         </g>
         <text x="86" y="88" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
-          VEL m/s
+          VEL {totalSpeedFmt.unit}
         </text>
         <rect
           x="46"
@@ -360,33 +368,32 @@ export function SpaceXReentryHud({
           strokeWidth="1.6"
         />
         <text x="82" y="236" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
-          {totalSpeedMps.toFixed(1)}
+          {totalSpeedFmt.value}
         </text>
 
         {/* Split H-VEL & V-VEL Box docked cleanly BELOW the Left Tape (zero tick overlap) */}
         <rect
-          x="22"
+          x="18"
           y="374"
-          width="106"
+          width="112"
           height="42"
           rx="4"
           fill="rgba(4,8,20,0.9)"
           stroke={THEME_COLORS.sapphireBorder}
           strokeWidth="1.2"
         />
-        <text x="29" y="388" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
+        <text x="25" y="388" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
           H-VEL
         </text>
-        <text x="122" y="389" textAnchor="end" fill={hvelColor} fontSize="10.5" fontFamily="monospace" fontWeight="800">
-          {horizSpeedMps.toFixed(1)} m/s
+        <text x="124" y="389" textAnchor="end" fill={hvelColor} fontSize="10.2" fontFamily="monospace" fontWeight="800">
+          {horizSpeedFmt.text}
         </text>
-        <line x1="28" y1="396" x2="122" y2="396" stroke="rgba(15,82,186,0.35)" strokeWidth="1" />
-        <text x="29" y="409" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
+        <line x1="24" y1="396" x2="124" y2="396" stroke="rgba(15,82,186,0.35)" strokeWidth="1" />
+        <text x="25" y="409" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
           V-VEL
         </text>
-        <text x="122" y="410" textAnchor="end" fill={vsiColor} fontSize="10.5" fontFamily="monospace" fontWeight="800">
-          {vz >= 0 ? "+" : ""}
-          {vz.toFixed(1)} m/s
+        <text x="124" y="410" textAnchor="end" fill={vsiColor} fontSize="10.2" fontFamily="monospace" fontWeight="800">
+          {vertSpeedFmt.text}
         </text>
 
         {/* Right AGL Altitude Tape (m) */}
@@ -405,7 +412,7 @@ export function SpaceXReentryHud({
           })}
         </g>
         <text x="716" y="88" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
-          AGL m
+          AGL {aglFmt.unit}
         </text>
         <rect
           x="682"
@@ -418,7 +425,7 @@ export function SpaceXReentryHud({
           strokeWidth="1.6"
         />
         <text x="718" y="236" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
-          {aglM.toFixed(1)}
+          {aglFmt.value}
         </text>
 
         {/* Vertical Speed Gauge Bar (Right of AGL Tape) + TWR / TTI cleanly below tape */}
@@ -488,14 +495,20 @@ export function SpaceXReentryHud({
         </div>
       </div>
 
-      {/* Top-Right ENU Coordinates & LZ-1 Range/Bearing */}
+      {/* Top-Right ENU Coordinates & LZ-1 Range/Bearing (Fixed-Width Zero-Jitter Slots) */}
       {telemetry && (
-        <div className="pointer-events-none absolute right-3 top-3 flex flex-col items-end gap-1">
-          <div className="flex items-center gap-2 rounded bg-black/85 px-2.5 py-1 text-[10.5px] font-bold ring-1 ring-sapphire/65">
+        <div className="pointer-events-none absolute right-3 top-3 flex flex-col items-end gap-1 font-mono tabular-nums">
+          <div className="flex items-center gap-1.5 rounded bg-black/85 px-2 py-1 text-[10px] font-bold ring-1 ring-sapphire/65">
             <span className="text-slate-400">ENU</span>
-            <span className="text-red-400">X {telemetry.pose.x.toFixed(1)}</span>
-            <span className="text-green-400">Y {telemetry.pose.y.toFixed(1)}</span>
-            <span className="text-sky-400">AGL {telemetry.pose.agl_m.toFixed(1)}m</span>
+            <span className="inline-block w-[68px] text-right whitespace-nowrap text-red-400">
+              X {poseXFmt.value}{poseXFmt.unit}
+            </span>
+            <span className="inline-block w-[64px] text-right whitespace-nowrap text-green-400">
+              Y {poseYFmt.value}{poseYFmt.unit}
+            </span>
+            <span className="inline-block w-[82px] text-right whitespace-nowrap text-sky-400">
+              AGL {aglFmt.value}{aglFmt.unit}
+            </span>
           </div>
           <div className="rounded bg-black/85 px-2.5 py-0.5 font-mono text-[9.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
             CAPE CANAVERAL • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W
@@ -508,7 +521,7 @@ export function SpaceXReentryHud({
             }`}
           >
             <span>◆ LZ-1</span>
-            <span>{homeNav.isOverPad ? "IN TARGET RING" : `${homeNav.distanceM.toFixed(1)}m`}</span>
+            <span>{homeNav.isOverPad ? "IN TARGET RING" : homeDistFmt.text}</span>
             {!homeNav.isOverPad && (
               <span className="text-amber-300/70">
                 {String(Math.round(homeNav.bearingDeg)).padStart(3, "0")}°
@@ -584,18 +597,21 @@ export function SpaceXReentryHud({
           </div>
 
           {/* SpaceX Bottom-Docked Reentry, Velocity & Propulsion Telemetry Bar */}
-          <div className="grid flex-1 grid-cols-7 divide-x divide-sapphire/35 rounded-md bg-slate-950/90 px-1.5 py-2 font-mono ring-1 ring-sapphire/65">
+          <div className="grid flex-1 grid-cols-7 divide-x divide-sapphire/35 rounded-md bg-slate-950/90 px-1.5 py-2 font-mono tabular-nums ring-1 ring-sapphire/65">
             <div className="flex flex-col items-center px-1">
-              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">H-VEL</span>
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">
+                H-VEL ({horizSpeedFmt.unit})
+              </span>
               <span className="mt-0.5 text-[13px] font-extrabold" style={{ color: hvelColor }}>
-                {horizSpeedMps.toFixed(1)}
+                {horizSpeedFmt.value}
               </span>
             </div>
             <div className="flex flex-col items-center px-1">
-              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">V-VEL</span>
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">
+                V-VEL ({vertSpeedFmt.unit})
+              </span>
               <span className="mt-0.5 text-[13px] font-extrabold" style={{ color: vsiColor }}>
-                {vz >= 0 ? "+" : ""}
-                {vz.toFixed(1)}
+                {vertSpeedFmt.value}
               </span>
             </div>
             <div className="flex flex-col items-center px-1">

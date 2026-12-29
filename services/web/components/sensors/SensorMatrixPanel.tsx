@@ -6,6 +6,7 @@ import {
   computeRocketTiltDeg,
 } from "@/lib/avionics";
 import type { PadFiducialSummary, TelemetryFrame } from "@/lib/contracts";
+import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface SensorMatrixPanelProps {
   telemetry: TelemetryFrame | null;
@@ -54,6 +55,17 @@ export function SensorMatrixPanel({
     pose?.qz ?? 0
   );
   const padDistM = Math.hypot(pose?.x ?? 0, pose?.y ?? 0);
+  const padDistFmt = formatDistanceParts(padDistM);
+  const hVelFmt = formatSpeedParts(kin.horizontalSpeedMps);
+  const vVelFmt = formatSpeedParts(kin.verticalSpeedMps, true);
+  const totVelFmt = formatSpeedParts(kin.totalSpeedMps);
+  const xFmt = formatDistanceParts(pose?.x ?? 0);
+  const yFmt = formatDistanceParts(pose?.y ?? 0);
+  const aglFmt = formatDistanceParts(Math.max(0, aglM));
+  const radFmt = formatDistanceParts(Math.max(0, telemetry?.radar_altimeter.distance_m ?? 0));
+  const vxFmt = formatSpeedParts(vel?.vx ?? 0);
+  const vyFmt = formatSpeedParts(vel?.vy ?? 0);
+  const vzFmt = formatSpeedParts(vel?.vz ?? 0);
   const legContacts = surf?.leg_contacts ?? [false, false, false, false];
   const vsiColor =
     kin.verticalSpeedMps < -8.0
@@ -71,24 +83,21 @@ export function SensorMatrixPanel({
             Velocities &amp; Flight Dynamics
           </span>
           <span className="font-mono text-[8.5px] text-slate-300">
-            ELV +{elevDeg.toFixed(1)}° • TILT {tiltDeg.toFixed(1)}° • PAD {padDistM.toFixed(1)}m
+            ELV +{elevDeg.toFixed(1)}° • TILT {tiltDeg.toFixed(1)}° • PAD {padDistFmt.text}
           </span>
         </div>
         <div className="grid grid-cols-5 gap-1 text-center">
           <div className="rounded border border-sapphire/35 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">H-VEL</div>
-            <div className="font-bold text-neon-bright">{kin.horizontalSpeedMps.toFixed(1)}</div>
+            <div className="text-[7.5px] text-slate-400">H-VEL ({hVelFmt.unit})</div>
+            <div className="font-bold text-neon-bright">{hVelFmt.value}</div>
           </div>
           <div className="rounded border border-sapphire/35 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">V-VEL</div>
-            <div className={`font-bold ${vsiColor}`}>
-              {kin.verticalSpeedMps >= 0 ? "+" : ""}
-              {kin.verticalSpeedMps.toFixed(1)}
-            </div>
+            <div className="text-[7.5px] text-slate-400">V-VEL ({vVelFmt.unit})</div>
+            <div className={`font-bold ${vsiColor}`}>{vVelFmt.value}</div>
           </div>
           <div className="rounded border border-sapphire/35 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">TOT m/s</div>
-            <div className="font-bold text-white">{kin.totalSpeedMps.toFixed(1)}</div>
+            <div className="text-[7.5px] text-slate-400">TOT ({totVelFmt.unit})</div>
+            <div className="font-bold text-white">{totVelFmt.value}</div>
           </div>
           <div className="rounded border border-sapphire/35 bg-cockpit-panel py-1">
             <div className="text-[7.5px] text-slate-400">TWR</div>
@@ -210,16 +219,16 @@ export function SensorMatrixPanel({
         <div className="rounded-lg border border-sapphire/40 bg-black p-1.5">
           <div className="mb-0.5 font-bold text-neon">ENU POSE &amp; VEL VECTOR</div>
           <div className="flex justify-between">
-            <span className="text-red-400">X {(pose?.x ?? 0).toFixed(1)}m</span>
-            <span className="text-red-300">vx {(vel?.vx ?? 0).toFixed(1)}</span>
+            <span className="text-red-400">X {xFmt.value}{xFmt.unit}</span>
+            <span className="text-red-300">vx {vxFmt.value}{vxFmt.unit}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-green-400">Y {(pose?.y ?? 0).toFixed(1)}m</span>
-            <span className="text-green-300">vy {(vel?.vy ?? 0).toFixed(1)}</span>
+            <span className="text-green-400">Y {yFmt.value}{yFmt.unit}</span>
+            <span className="text-green-300">vy {vyFmt.value}{vyFmt.unit}</span>
           </div>
           <div className="flex justify-between">
-            <span className="text-sky-400">AGL {aglM.toFixed(1)}m</span>
-            <span className="text-sky-300">vz {(vel?.vz ?? 0).toFixed(1)}</span>
+            <span className="text-sky-400">AGL {aglFmt.value}{aglFmt.unit}</span>
+            <span className="text-sky-300">vz {vzFmt.value}{vzFmt.unit}</span>
           </div>
           <div className="flex justify-between text-slate-300">
             <span>CoM {(prop?.com_z_from_base_m ?? 18.6).toFixed(2)}m</span>
@@ -245,7 +254,7 @@ export function SensorMatrixPanel({
           </div>
           <div className="flex justify-between">
             <span className="text-sky-400">
-              RAD {(telemetry?.radar_altimeter.distance_m ?? 0).toFixed(1)}m{" "}
+              RAD {radFmt.value}{radFmt.unit}{" "}
               {telemetry?.radar_altimeter.valid ? "✓" : "✕"}
             </span>
             <span className="text-slate-200">

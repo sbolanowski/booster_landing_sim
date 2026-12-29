@@ -139,8 +139,21 @@ interface TelemetryChartsProps {
 
 /** 4-channel live Falcon booster telemetry charts (H/V Velocity, AGL/Radar, Thrust/Drag, Elevation/Tilt). */
 export function TelemetryCharts({ history }: TelemetryChartsProps) {
+  const hVelRaw = history.map((f) => Math.hypot(f.velocity.vx, f.velocity.vy));
+  const vVelRaw = history.map((f) => f.velocity.vz);
+  const totVelRaw = history.map((f) => Math.hypot(f.velocity.vx, f.velocity.vy, f.velocity.vz));
+  const maxAbsVel = Math.max(0, ...totVelRaw.map(Math.abs), ...vVelRaw.map(Math.abs));
+  const useKmPerSec = maxAbsVel >= 1000;
+  const velDiv = useKmPerSec ? 1000 : 1;
+
+  const aglRaw = history.map((f) => f.pose.agl_m);
+  const radRaw = history.map((f) => f.radar_altimeter.distance_m);
+  const maxAlt = Math.max(0, ...aglRaw, ...radRaw);
+  const useKmAlt = maxAlt >= 1000;
+  const altDiv = useKmAlt ? 1000 : 1;
+
   return (
-    <section className="flex h-full min-h-0 flex-col rounded-xl border border-sapphire/45 bg-cockpit-panel p-2.5">
+    <section className="flex h-full min-h-0 flex-col rounded-xl border border-sapphire/45 bg-cockpit-panel p-2.5 tabular-nums">
       <div className="mb-1.5 flex items-center justify-between">
         <h2 className="text-[10px] font-bold uppercase tracking-widest text-neon">
           Live Booster Flight Data Recorder Telemetry
@@ -150,38 +163,36 @@ export function TelemetryCharts({ history }: TelemetryChartsProps) {
       <div className="grid min-h-0 flex-1 grid-cols-2 gap-2 lg:grid-cols-4">
         <SparklineChart
           title="Velocity Profile (H-VEL / V-VEL)"
-          unit="m/s"
-          minSpan={8.0}
+          unit={useKmPerSec ? "km/s" : "m/s"}
+          minSpan={useKmPerSec ? 0.1 : 8.0}
           series={[
             {
               label: "H-VEL",
               color: THEME_COLORS.neonBlueBright,
-              values: history.map((f) => Math.hypot(f.velocity.vx, f.velocity.vy)),
+              values: hVelRaw.map((v) => v / velDiv),
             },
             {
               label: "V-VEL",
               color: "#facc15",
-              values: history.map((f) => f.velocity.vz),
+              values: vVelRaw.map((v) => v / velDiv),
             },
             {
               label: "TOT",
               color: AXIS_Y_GREEN,
-              values: history.map((f) =>
-                Math.hypot(f.velocity.vx, f.velocity.vy, f.velocity.vz)
-              ),
+              values: totVelRaw.map((v) => v / velDiv),
             },
           ]}
         />
         <SparklineChart
           title="AGL & Radar Altimeter"
-          unit="m"
-          minSpan={5.0}
+          unit={useKmAlt ? "km" : "m"}
+          minSpan={useKmAlt ? 0.1 : 5.0}
           series={[
-            { label: "AGL", color: THEME_COLORS.neonBlueBright, values: history.map((f) => f.pose.agl_m) },
+            { label: "AGL", color: THEME_COLORS.neonBlueBright, values: aglRaw.map((v) => v / altDiv) },
             {
               label: "RAD",
               color: "#fde047",
-              values: history.map((f) => f.radar_altimeter.distance_m),
+              values: radRaw.map((v) => v / altDiv),
             },
           ]}
         />

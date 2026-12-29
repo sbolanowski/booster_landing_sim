@@ -10,6 +10,7 @@ import {
 } from "@/lib/avionics";
 import { THEME_COLORS } from "@/lib/constants";
 import type { TelemetryFrame } from "@/lib/contracts";
+import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface PrimaryFlightDisplayProps {
   telemetry: TelemetryFrame | null;
@@ -117,6 +118,11 @@ export function PrimaryFlightDisplay({
   );
 
   const actualThrottlePct = Math.round((telemetry?.propulsion.throttle ?? 0) * 100);
+  const surfaceSpeedFmt = formatSpeedParts(kin.totalSpeedMps);
+  const hVelFmt = formatSpeedParts(kin.horizontalSpeedMps);
+  const vVelFmt = formatSpeedParts(vz, true);
+  const aglFmt = formatDistanceParts(Math.max(0, agl));
+  const homeDistFmt = formatDistanceParts(homeNav.distanceM);
   const setpointPct =
     throttleSetpointPct ?? Math.round((telemetry?.command_applied.throttle_cmd ?? 0) * 100);
   const propPct = telemetry?.propulsion.propellant_pct ?? 100;
@@ -223,7 +229,7 @@ export function PrimaryFlightDisplay({
             fontFamily="monospace"
             fontWeight="800"
           >
-            {kin.totalSpeedMps.toFixed(1)} m/s
+            {surfaceSpeedFmt.text}
           </text>
 
           {/* BOTTOM INTEGRATED ELEVATION CROWN (+90.0° Zenith when vertical) */}
@@ -462,20 +468,19 @@ export function PrimaryFlightDisplay({
           <text x="360" y="24" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
             AGL
           </text>
-          <text x="360" y="40" textAnchor="middle" fill="#ffffff" fontSize="13.5" fontFamily="monospace" fontWeight="800">
-            {agl >= 1000 ? `${(agl / 1000).toFixed(1)}k` : `${agl.toFixed(1)}m`}
+          <text x="360" y="40" textAnchor="middle" fill="#ffffff" fontSize="13" fontFamily="monospace" fontWeight="800">
+            {aglFmt.value}{aglFmt.unit}
           </text>
           <text
             x="360"
             y="53"
             textAnchor="middle"
             fill={vz < -6 ? "#f87171" : vz < -2 ? "#facc15" : "#93c5fd"}
-            fontSize="8.5"
+            fontSize="8.2"
             fontFamily="monospace"
             fontWeight="800"
           >
-            VSI {vz >= 0 ? "+" : ""}
-            {vz.toFixed(1)}
+            VSI {vVelFmt.value}
           </text>
 
           {/* RIGHT LOWER PROPELLANT ARC */}
@@ -521,7 +526,7 @@ export function PrimaryFlightDisplay({
             {propPct.toFixed(0)}%
           </text>
           <text x="360" y="322" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
-            {homeNav.isOverPad ? "ON LZ-1" : `LZ-1 ${homeNav.distanceM.toFixed(0)}m`}
+            {homeNav.isOverPad ? "ON LZ-1" : `LZ-1 ${homeDistFmt.value}${homeDistFmt.unit}`}
           </text>
         </svg>
 
@@ -540,20 +545,21 @@ export function PrimaryFlightDisplay({
 
       {/* Clean Overlap-Free Bottom Kinematic Readout Bar (H-VEL, V-VEL, TWR, TTI) */}
       <div className="mt-1 grid grid-cols-4 gap-1 border-t border-sapphire/35 pt-1 text-center font-mono text-[9.5px] tabular-nums">
-        <div className="rounded bg-cockpit-panel px-1 py-0.5">
+        <div className="rounded bg-cockpit-panel px-1 py-0.5 whitespace-nowrap">
           <span className="text-[7.5px] text-slate-400">H-VEL </span>
-          <span className="font-bold text-neon-bright">{kin.horizontalSpeedMps.toFixed(1)}</span>
+          <span className="font-bold text-neon-bright">{hVelFmt.value}</span>
+          <span className="text-[7px] text-slate-400">{hVelFmt.unit === "km/s" ? "k" : ""}</span>
         </div>
-        <div className="rounded bg-cockpit-panel px-1 py-0.5">
+        <div className="rounded bg-cockpit-panel px-1 py-0.5 whitespace-nowrap">
           <span className="text-[7.5px] text-slate-400">V-VEL </span>
           <span
             className={`font-bold ${
               vz < -6 ? "text-red-400" : vz < -2 ? "text-amber-300" : "text-white"
             }`}
           >
-            {vz >= 0 ? "+" : ""}
-            {vz.toFixed(1)}
+            {vVelFmt.value}
           </span>
+          <span className="text-[7px] text-slate-400">{vVelFmt.unit === "km/s" ? "k" : ""}</span>
         </div>
         <div className="rounded bg-cockpit-panel px-1 py-0.5">
           <span className="text-[7.5px] text-slate-400">TWR </span>

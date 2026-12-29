@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
@@ -24,6 +24,7 @@ import {
   VIEWPORT_DEFAULTS,
 } from "@/lib/constants";
 import type { CameraBundle, PublicConfig, TelemetryFrame } from "@/lib/contracts";
+import { formatDistanceParts } from "@/lib/units";
 
 export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
 
@@ -35,6 +36,8 @@ interface BoosterViewport3DProps {
   expectedMarkerIds?: number[];
   showCameraPipControls?: boolean;
   defaultCameraMode?: CameraMode;
+  hideBottomLegend?: boolean;
+  bottomOverlay?: ReactNode;
   className?: string;
 }
 
@@ -367,6 +370,8 @@ export function BoosterViewport3D({
   expectedMarkerIds = [0, 1, 2, 3, 4, 5, 6, 7],
   showCameraPipControls = false,
   defaultCameraMode = "orbit",
+  hideBottomLegend = false,
+  bottomOverlay = null,
   className = "h-full",
 }: BoosterViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -1904,37 +1909,49 @@ export function BoosterViewport3D({
         )
       : null;
 
+  const xFmt = formatDistanceParts(telemetry?.pose.x ?? 0);
+  const yFmt = formatDistanceParts(telemetry?.pose.y ?? 0);
+  const aglFmt = formatDistanceParts(Math.max(0, telemetry?.pose.agl_m ?? 0));
+  const apAltM = livePred ? Math.max(0, livePred.apogeeAltM - 24.6) : 0;
+  const apFmt = formatDistanceParts(apAltM);
+
   return (
     <section
       className={`relative flex min-h-0 flex-col overflow-hidden rounded-xl border border-sapphire/45 bg-black ${className}`}
     >
-      <div className="z-10 flex flex-wrap items-center justify-between gap-1.5 border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5">
-        <div className="flex items-center gap-2.5">
-          <h2 className="text-[11px] font-bold uppercase tracking-wider text-neon">
-            3D Planet-Scale Booster Twin
+      <div className="z-10 flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5">
+        <div className="flex min-w-0 shrink-0 items-center gap-2">
+          <h2 className="shrink-0 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-neon">
+            3D Booster Twin
           </h2>
           {telemetry && (
-            <span className="flex items-center gap-2 font-mono text-[10px] font-bold">
-              <span className="text-red-400">X {telemetry.pose.x.toFixed(1)}</span>
-              <span className="text-green-400">Y {telemetry.pose.y.toFixed(1)}</span>
-              <span className="text-sky-400">
-                AGL{" "}
-                {telemetry.pose.agl_m >= 1000
-                  ? `${(telemetry.pose.agl_m / 1000).toFixed(2)}km`
-                  : `${telemetry.pose.agl_m.toFixed(1)}m`}
+            <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-bold tabular-nums">
+              <span className="inline-flex w-[76px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-red-400 ring-1 ring-sapphire/25">
+                <span className="text-[8.5px] opacity-75">X</span>
+                <span className="whitespace-nowrap">{xFmt.value}{xFmt.unit}</span>
               </span>
-              {livePred && (
-                <span className="text-amber-300">
-                  AP{" "}
-                  {livePred.apogeeAltM >= 1000
-                    ? `${(livePred.apogeeAltM / 1000).toFixed(2)}km`
-                    : `${Math.max(0, livePred.apogeeAltM - 24.6).toFixed(0)}m`}
+              <span className="inline-flex w-[72px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-green-400 ring-1 ring-sapphire/25">
+                <span className="text-[8.5px] opacity-75">Y</span>
+                <span className="whitespace-nowrap">{yFmt.value}{yFmt.unit}</span>
+              </span>
+              <span className="inline-flex w-[88px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-sky-400 ring-1 ring-sapphire/25">
+                <span className="text-[8.5px] opacity-75">AGL</span>
+                <span className="whitespace-nowrap">{aglFmt.value}{aglFmt.unit}</span>
+              </span>
+              <span
+                className={`inline-flex w-[82px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-amber-300 ring-1 ring-sapphire/25 transition-opacity ${
+                  livePred ? "opacity-100" : "opacity-30"
+                }`}
+              >
+                <span className="text-[8.5px] opacity-75">AP</span>
+                <span className="whitespace-nowrap">
+                  {livePred ? `${apFmt.value}${apFmt.unit}` : "--"}
                 </span>
-              )}
-            </span>
+              </span>
+            </div>
           )}
         </div>
-        <div className="flex items-center gap-1">
+        <div className="flex shrink-0 items-center gap-1">
           {modes.map((m) => (
             <button
               key={m.id}
@@ -1945,7 +1962,7 @@ export function BoosterViewport3D({
                 }
                 setCameraMode(m.id);
               }}
-              className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
+              className={`shrink-0 whitespace-nowrap rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
                 cameraMode === m.id
                   ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
                   : "border-sapphire/45 bg-black text-slate-200 hover:bg-sapphire/25 hover:text-white"
@@ -1960,8 +1977,8 @@ export function BoosterViewport3D({
         <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
 
         {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
-        <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
-          <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+        {hideBottomLegend ? (
+          <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
             <span className="flex items-center gap-1">
               <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
             </span>
@@ -1972,13 +1989,29 @@ export function BoosterViewport3D({
               <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
             </span>
           </div>
-          <div className="rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold text-slate-200 ring-1 ring-sapphire/60">
-            <span className="text-neon-bright">
-              {config?.earth_map?.site_label ?? "Kennedy Space Center • LC-13 / LZ-1"}
-            </span>{" "}
-            • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W • Scroll out for Full Earth
+        ) : (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
+            <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+              </span>
+            </div>
+            <div className="rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold tabular-nums text-slate-200 ring-1 ring-sapphire/60">
+              <span className="text-neon-bright">
+                {config?.earth_map?.site_label ?? "Kennedy Space Center • LC-13 / LZ-1"}
+              </span>{" "}
+              • {gps.latDeg.toFixed(4)}°N {Math.abs(gps.lonDeg).toFixed(4)}°W • Scroll out for Full Earth
+            </div>
           </div>
-        </div>
+        )}
+
+        {bottomOverlay}
 
         {telemetry?.aerothermal.plasma_blackout && (
           <div className="pointer-events-none absolute left-1/2 top-3 z-10 flex -translate-x-1/2 items-center gap-2">

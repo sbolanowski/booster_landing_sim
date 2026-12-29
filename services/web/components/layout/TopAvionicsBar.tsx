@@ -98,12 +98,16 @@ export function TopAvionicsBar({
 
       {/* LOX/RP-1 Propellant Gauge + ARM PROPULSION + Master Caution */}
       <div className="hidden items-center gap-2.5 xl:flex">
-        <div className="flex min-w-[235px] flex-col gap-0.5">
+        <div className="flex w-[240px] shrink-0 flex-col gap-0.5 font-mono tabular-nums">
           <div className="flex items-center justify-between text-[9.5px]">
-            <span className="text-slate-200/85">
+            <span className="whitespace-nowrap text-slate-200/85">
               PROP {propPct.toFixed(0)}% • {propKg.toFixed(0)}kg
             </span>
-            <span className={lowPropWarn ? "font-bold text-red-400" : "font-bold text-neon-bright"}>
+            <span
+              className={`w-[64px] text-right font-bold whitespace-nowrap ${
+                lowPropWarn ? "text-red-400" : "text-neon-bright"
+              }`}
+            >
               {thrustKn.toFixed(0)} kN
             </span>
           </div>
@@ -141,9 +145,9 @@ export function TopAvionicsBar({
       </div>
 
       {/* Status Pills & Studio Route */}
-      <div className="flex items-center gap-1.5 text-[9.5px]">
+      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[9.5px] tabular-nums">
         <span
-          className={`rounded px-2 py-0.5 font-bold ${
+          className={`min-w-[136px] whitespace-nowrap rounded px-2 py-0.5 text-center font-bold ${
             activeTelemetry?.safety.fts_active
               ? "border border-red-500 bg-red-500/20 text-red-300"
               : "border border-neon/50 bg-sapphire/20 text-white"
