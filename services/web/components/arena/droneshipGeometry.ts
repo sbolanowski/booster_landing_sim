@@ -135,10 +135,98 @@ function createDroneshipDeckTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** Generate a radial feathered dark-Atlantic Ocean swells & foamy barge-wake texture. */
+function createAtlanticOceanWakeTexture(): THREE.CanvasTexture {
+  const size = 1024;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  if (ctx) {
+    const cx = size * 0.5;
+    const cy = size * 0.5;
+
+    // Deep sapphire Atlantic Ocean radial base fading seamlessly into globe ocean
+    const seaGrad = ctx.createRadialGradient(cx, cy, 40, cx, cy, size * 0.49);
+    seaGrad.addColorStop(0, "rgba(10, 26, 52, 0.96)");
+    seaGrad.addColorStop(0.45, "rgba(7, 20, 42, 0.90)");
+    seaGrad.addColorStop(0.75, "rgba(5, 14, 30, 0.55)");
+    seaGrad.addColorStop(1, "rgba(4, 10, 22, 0.0)");
+    ctx.fillStyle = seaGrad;
+    ctx.fillRect(0, 0, size, size);
+
+    // Subtle wind-driven Atlantic ocean wave swells & specular whitecap streaks
+    ctx.save();
+    for (let i = 0; i < 620; i++) {
+      const ang = (i * 2.39996) % (Math.PI * 2);
+      const rad = Math.sqrt((i + 1) / 620) * (size * 0.45);
+      const wx = cx + Math.cos(ang) * rad;
+      const wy = cy + Math.sin(ang) * rad;
+      const fade = Math.max(0, 1 - rad / (size * 0.47));
+      const len = 10 + (i % 18);
+      const alpha = (0.08 + (i % 7) * 0.025) * fade;
+      ctx.strokeStyle =
+        i % 4 === 0
+          ? `rgba(148, 197, 255, ${alpha.toFixed(3)})`
+          : `rgba(38, 86, 152, ${(alpha * 1.4).toFixed(3)})`;
+      ctx.lineWidth = i % 5 === 0 ? 1.8 : 1.1;
+      ctx.beginPath();
+      ctx.moveTo(wx - len * 0.5, wy - len * 0.18);
+      ctx.quadraticCurveTo(wx, wy + 2.2, wx + len * 0.5, wy + len * 0.18);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Foamy sea-collar & thruster-wash wake surrounding the 91m × 52m barge hull
+    // (ocean plane is 900 m diameter -> 1 px ≈ 0.88 m -> barge is ~103 px × 59 px)
+    const hullW = 106;
+    const hullH = 62;
+    for (let ring = 4; ring >= 1; ring--) {
+      const pad = ring * 10;
+      const a = ring === 1 ? 0.42 : ring === 2 ? 0.24 : ring === 3 ? 0.13 : 0.06;
+      ctx.strokeStyle = `rgba(186, 224, 255, ${a})`;
+      ctx.lineWidth = ring === 1 ? 6 : 4;
+      ctx.beginPath();
+      ctx.roundRect(
+        cx - hullW * 0.5 - pad,
+        cy - hullH * 0.5 - pad,
+        hullW + pad * 2,
+        hullH + pad * 2,
+        14 + pad * 0.4
+      );
+      ctx.stroke();
+    }
+
+    // Bright turquoise-white azimuth thruster wash plumes at the 4 corners
+    const washCorners: ReadonlyArray<readonly [number, number]> = [
+      [cx - 46, cy - 32],
+      [cx - 46, cy + 32],
+      [cx + 46, cy - 32],
+      [cx + 46, cy + 32],
+    ];
+    for (const [tx, ty] of washCorners) {
+      const wash = ctx.createRadialGradient(tx, ty, 2, tx, ty, 26);
+      wash.addColorStop(0, "rgba(219, 240, 255, 0.55)");
+      wash.addColorStop(0.45, "rgba(125, 195, 255, 0.26)");
+      wash.addColorStop(1, "rgba(56, 130, 220, 0)");
+      ctx.fillStyle = wash;
+      ctx.beginPath();
+      ctx.arc(tx, ty, 26, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 8;
+  return tex;
+}
+
 /**
  * Build a SpaceX Autonomous Spaceport Drone Ship (Marmac 304 "OCISLY": 91 m × 52 m)
- * floating in the Atlantic Ocean with animated GLSL waves, white foam wake, 4 yellow
- * station-keeping thrusters, blast walls, radomes, and deck navigation strobes.
+ * floating in the Atlantic Ocean with textured ocean swells, white foaming thruster wake,
+ * 4 yellow station-keeping thrusters, blast walls, radomes, and deck navigation strobes.
  *
  * Local Y=0.30 is the exact steel landing deck top surface (matching MuJoCo pad top).
  */
@@ -281,62 +369,16 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     group.add(radome);
   }
 
-  // 4. Animated GLSL Atlantic Ocean Surface Disk + Foamy Sea Wake around the Droneship
-  //    Feathers seamlessly into the surrounding dark-sapphire satellite ocean texture!
+  // 4. Native Logarithmic-Depth Atlantic Ocean Swell & Foamy Thruster-Wake Surface Disk
   const oceanUniforms = {
     uTime: { value: 0 },
   };
-  const oceanGeom = trackGeom(new THREE.CircleGeometry(3200, 96));
+  const oceanTex = createAtlanticOceanWakeTexture();
+  const oceanGeom = trackGeom(new THREE.CircleGeometry(450, 72));
   oceanGeom.rotateX(-Math.PI / 2);
   const oceanMat = trackMat(
-    new THREE.ShaderMaterial({
-      uniforms: oceanUniforms,
-      vertexShader: `
-        varying vec2 vLocalXZ;
-        void main() {
-          vLocalXZ = position.xz;
-          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-        }
-      `,
-      fragmentShader: `
-        uniform float uTime;
-        varying vec2 vLocalXZ;
-
-        float wave(vec2 p, vec2 dir, float freq, float speed, float t) {
-          return sin(dot(p, dir) * freq + t * speed);
-        }
-
-        void main() {
-          float dist = length(vLocalXZ);
-          // Smooth radial feather into deep Atlantic satellite backdrop
-          float edgeAlpha = 1.0 - smoothstep(950.0, 3150.0, dist);
-          if (edgeAlpha <= 0.002) discard;
-
-          // Multi-directional Atlantic Ocean swell & capillary ripples
-          float w1 = wave(vLocalXZ, vec2(0.82, 0.57), 0.085, 1.15, uTime);
-          float w2 = wave(vLocalXZ, vec2(-0.48, 0.88), 0.145, 1.55, uTime);
-          float w3 = wave(vLocalXZ, vec2(0.24, -0.97), 0.28, 2.2, uTime);
-          float swell = (w1 * 0.50 + w2 * 0.32 + w3 * 0.18);
-
-          vec3 deepSea = vec3(0.012, 0.028, 0.056);
-          vec3 crestSea = vec3(0.032, 0.072, 0.135);
-          vec3 col = mix(deepSea, crestSea, clamp(swell * 0.5 + 0.5, 0.0, 1.0));
-
-          // Subtle whitecap specular glints on swells
-          float glint = pow(clamp(swell * 0.5 + 0.5, 0.0, 1.0), 7.0) * 0.22;
-          col += vec3(0.45, 0.65, 0.90) * glint;
-
-          // Animated foaming wave collar & thruster wash around the 91m x 52m barge hull
-          vec2 boxD = abs(vLocalXZ) - vec2(45.5, 26.0);
-          float hullSdf = length(max(boxD, 0.0)) + min(max(boxD.x, boxD.y), 0.0);
-          float foamBand = exp(-max(0.0, hullSdf) * 0.095) * (0.45 + 0.35 * sin(hullSdf * 0.55 - uTime * 2.4 + w2 * 2.0));
-          float wakeRing = exp(-abs(hullSdf - 14.0 - 2.5 * sin(uTime * 1.1)) * 0.28) * 0.24;
-          float foam = clamp(foamBand + wakeRing, 0.0, 0.78) * step(-2.0, hullSdf);
-          col = mix(col, vec3(0.68, 0.82, 0.96), foam);
-
-          gl_FragColor = vec4(col, edgeAlpha * 0.96);
-        }
-      `,
+    new THREE.MeshBasicMaterial({
+      map: oceanTex,
       transparent: true,
       depthWrite: false,
     })
@@ -351,6 +393,7 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     oceanUniforms,
     dispose: () => {
       deckTex.dispose();
+      oceanTex.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

@@ -926,7 +926,9 @@ export function FlightPlanDiagram({
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                Falcon 9 RTLS Flight Profile (Click any phase to seek)
+                {isAsds
+                  ? "Falcon 9 ASDS Ocean Landing Profile — OCISLY (Click any phase to seek)"
+                  : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
               </span>
               <button
                 type="button"
