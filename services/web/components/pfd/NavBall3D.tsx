@@ -14,17 +14,22 @@ interface NavBall3DProps {
 
 const TEX_W = 2048;
 const TEX_H = 1024;
+const FOV_DEG = 38;
+const HALF_FOV_RAD = ((FOV_DEG / 2) * Math.PI) / 180;
+const TAN_HALF_FOV = Math.tan(HALF_FOV_RAD);
+// Place perspective camera so the unit sphere silhouette fills the circular frame edge-to-edge,
+// magnifying the front face by ~1.4x for crisp, KSP-style numeral readability.
+const CAM_Z = 1.012 / Math.sin(HALF_FOV_RAD);
+
 const Q_ZENITH_TO_CAM = new THREE.Quaternion().setFromAxisAngle(
   new THREE.Vector3(1, 0, 0),
   Math.PI / 2
 );
 
 /**
- * Build a crisp 2048x1024 matte equirectangular NavBall texture with zero specular glare:
- * - Upper hemisphere (+90° Zenith to 0° Horizon): matte Neon-to-Sapphire Blue gradient
- * - Lower hemisphere (0° Horizon to -90° Nadir): matte warm aerospace terracotta-copper gradient
- * - High-contrast white 10° pitch ladder ticks & numerals (`10..80`, `-10..-80`) in every 45° sector
- * - Clean borderless compass headings (`N, 45, 90, 135, 180, 225, 270, 315`) & crimson North meridian
+ * Build a crisp 2048x1024 matte equirectangular NavBall texture with zero specular glare
+ * and `1/cos(lat)` horizontal aspect compensation so pitch & heading numerals remain
+ * large, bold, and completely undistorted even near +70° / +90° zenith.
  */
 function buildNavBallTexture(): THREE.CanvasTexture {
   const canvas = document.createElement("canvas");
@@ -61,18 +66,58 @@ function buildNavBallTexture(): THREE.CanvasTexture {
   };
   const latToY = (latDeg: number): number => ((90 - latDeg) / 180) * TEX_H;
 
+  /**
+   * Draw bold high-contrast text compensated by `1 / cos(lat)` horizontally so digits
+   * maintain exact 1:1 proportions when projected onto the 3D sphere at high latitudes.
+   */
+  const drawSphereLabel = (
+    text: string,
+    x: number,
+    latDeg: number,
+    fontSize: number,
+    fillStyle = "#ffffff",
+    knockoutFill?: string
+  ) => {
+    const y = latToY(latDeg);
+    const cosLat = Math.max(0.32, Math.cos((latDeg * Math.PI) / 180));
+    const scaleX = 1 / cosLat;
+
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scaleX, 1);
+    ctx.font = `900 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+
+    if (knockoutFill) {
+      const m = ctx.measureText(text);
+      const padW = m.width / 2 + 8;
+      const padH = fontSize * 0.56;
+      ctx.fillStyle = knockoutFill;
+      ctx.fillRect(-padW, -padH, padW * 2, padH * 2);
+    }
+
+    ctx.lineWidth = Math.max(4, fontSize * 0.14);
+    ctx.strokeStyle = "rgba(2, 6, 23, 0.55)";
+    ctx.lineJoin = "round";
+    ctx.strokeText(text, 0, 1);
+    ctx.fillStyle = fillStyle;
+    ctx.fillText(text, 0, 1);
+    ctx.restore();
+  };
+
   // Crisp latitude parallels at ±45° and ±80° (Zenith/Nadir cap rings)
   for (const lat of [-80, -45, 45, 80]) {
     const y = latToY(lat);
     ctx.strokeStyle = Math.abs(lat) === 45 ? "rgba(255,255,255,0.68)" : "rgba(255,255,255,0.45)";
-    ctx.lineWidth = Math.abs(lat) === 45 ? 3.5 : 2.2;
+    ctx.lineWidth = Math.abs(lat) === 45 ? 4.0 : 2.6;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(TEX_W, y);
     ctx.stroke();
   }
 
-  // 8 primary azimuth meridians every 45° (North 0° highlighted in warm red)
+  // 8 primary azimuth meridians every 45° (North 0° highlighted in warm crimson)
   const meridians = [0, 45, 90, 135, 180, 225, 270, 315];
   for (const hdg of meridians) {
     const x = headingToX(hdg);
@@ -83,44 +128,43 @@ function buildNavBallTexture(): THREE.CanvasTexture {
       ? "#f87171"
       : isCardinal
         ? "rgba(255,255,255,0.92)"
-        : "rgba(255,255,255,0.62)";
-    ctx.lineWidth = isNorth ? 5.5 : isCardinal ? 4.0 : 2.6;
+        : "rgba(255,255,255,0.52)";
+    ctx.lineWidth = isNorth ? 6.5 : isCardinal ? 4.4 : 2.6;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, TEX_H);
     ctx.stroke();
   }
 
-  // Clean 5° / 10° pitch ladder rungs & crisp numerals inside every 45° sector
+  // Large, crisp 5°/10° pitch ladder rungs & aspect-compensated numerals across 4 clean sectors
   const sectorStepX = TEX_W / 8;
   for (let s = 0; s < 8; s++) {
     const centerX = (s + 0.5) * sectorStepX;
-    for (let lat = -80; lat <= 80; lat += 5) {
+    const showNumeralInSector = s % 2 === 0; // 4 evenly spaced sectors (90° apart) -> zero crowding!
+
+    for (let lat = -70; lat <= 70; lat += 5) {
       if (lat === 0) continue;
       const y = latToY(lat);
       const isMajor = Math.abs(lat) % 10 === 0;
-      const tickHalf = isMajor ? 22 : 11;
+      const cosLat = Math.max(0.32, Math.cos((lat * Math.PI) / 180));
+      const tickHalf = (isMajor ? 22 : 12) / cosLat;
 
-      // Draw short clean graduation ticks on both sides of sector center
-      ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.95)" : "rgba(255,255,255,0.58)";
-      ctx.lineWidth = isMajor ? 3.2 : 2.0;
+      ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.96)" : "rgba(255,255,255,0.62)";
+      ctx.lineWidth = isMajor ? 4.0 : 2.5;
 
-      if (isMajor && Math.abs(lat) <= 80) {
-        // Place bold white pitch numeral centered in sector with clean flanking dashes
-        const fontSize = Math.abs(lat) >= 70 ? 22 : Math.abs(lat) >= 50 ? 25 : 27;
-        ctx.font = `800 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-        ctx.fillStyle = "#ffffff";
-        ctx.textAlign = "center";
-        ctx.textBaseline = "middle";
-        const text = lat > 0 ? `${lat}` : `${lat}`;
-        ctx.fillText(text, centerX, y);
+      if (isMajor && showNumeralInSector) {
+        const fontSize = Math.abs(lat) >= 70 ? 34 : Math.abs(lat) >= 60 ? 38 : 42;
+        const text = `${lat}`;
+        drawSphereLabel(text, centerX, lat, fontSize, "#ffffff");
 
-        const gap = Math.abs(lat) >= 70 ? 24 : 30;
+        // Clean flanking ticks outside the compensated numeral
+        const gap = (text.length * fontSize * 0.34 + 12) / cosLat;
+        const flank = 18 / cosLat;
         ctx.beginPath();
-        ctx.moveTo(centerX - gap - tickHalf, y);
+        ctx.moveTo(centerX - gap - flank, y);
         ctx.lineTo(centerX - gap, y);
         ctx.moveTo(centerX + gap, y);
-        ctx.lineTo(centerX + gap + tickHalf, y);
+        ctx.lineTo(centerX + gap + flank, y);
         ctx.stroke();
       } else {
         ctx.beginPath();
@@ -133,13 +177,13 @@ function buildNavBallTexture(): THREE.CanvasTexture {
 
   // Horizon Equator (0°): sharp solid white band
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 6.5;
+  ctx.lineWidth = 7.5;
   ctx.beginPath();
   ctx.moveTo(0, halfH);
   ctx.lineTo(TEX_W, halfH);
   ctx.stroke();
 
-  // Clean borderless heading labels along Horizon (0°) and +45° latitude (visible upright!)
+  // Bold aspect-compensated compass heading labels along Horizon & ±45° parallels
   const headingLabels: ReadonlyArray<[number, string, boolean]> = [
     [0, "N", true],
     [45, "45", false],
@@ -151,33 +195,31 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     [315, "315", false],
   ];
 
-  const stampHeadingBand = (latDeg: number, fontSize: number, bgFill: string) => {
-    const y = latToY(latDeg);
-    ctx.font = `900 ${fontSize}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-    ctx.textAlign = "center";
-    ctx.textBaseline = "middle";
+  const stampHeadingBand = (latDeg: number, cardinalPx: number, interPx: number, bgFill: string) => {
     for (const [hdg, label, isNorth] of headingLabels) {
       const x = headingToX(hdg);
-      // Erase meridian stroke behind digits cleanly using local hemisphere color (no ugly dark box!)
-      const padW = label.length * fontSize * 0.42 + 12;
-      const padH = fontSize * 0.62;
-      ctx.fillStyle = bgFill;
-      ctx.fillRect(x - padW, y - padH, padW * 2, padH * 2);
-
-      ctx.fillStyle = isNorth ? "#fecaca" : "#ffffff";
-      ctx.fillText(label, x, y + 1);
+      const isCardinal = hdg % 90 === 0;
+      const fontSize = isCardinal ? cardinalPx : interPx;
+      drawSphereLabel(
+        label,
+        x,
+        latDeg,
+        fontSize,
+        isNorth ? "#fecaca" : "#ffffff",
+        bgFill
+      );
     }
   };
 
-  stampHeadingBand(4.5, 32, "#0C449E");
-  stampHeadingBand(45, 30, "#0F52BA");
-  stampHeadingBand(-45, 28, "#8E3916");
+  stampHeadingBand(6.5, 50, 42, "#0C449E");
+  stampHeadingBand(45, 48, 38, "#0F52BA");
+  stampHeadingBand(-45, 44, 36, "#8E3916");
 
   // Crisp +90° Zenith center dot & -90° Nadir dot
-  const yZen = latToY(88.2);
+  const yZen = latToY(87.8);
   ctx.fillStyle = "#ffffff";
   ctx.fillRect(0, 0, TEX_W, yZen);
-  const yNad = latToY(-88.2);
+  const yNad = latToY(-87.8);
   ctx.fillStyle = "#fca5a5";
   ctx.fillRect(0, yNad, TEX_W, TEX_H - yNad);
 
@@ -185,18 +227,20 @@ function buildNavBallTexture(): THREE.CanvasTexture {
   texture.colorSpace = THREE.SRGBColorSpace;
   texture.wrapS = THREE.RepeatWrapping;
   texture.wrapT = THREE.ClampToEdgeWrapping;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.magFilter = THREE.LinearFilter;
   texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
 
 /**
- * Project a World ENU direction vector onto the front hemisphere of the 3D NavBall.
+ * Project a World ENU direction vector onto the perspective-rendered 3D NavBall surface.
  */
 function projectEnuDirToNavBall(
   dirEnu: [number, number, number],
   sphereQuat: THREE.Quaternion,
-  radiusPx: number
+  halfPx: number
 ): { x: number; y: number; visible: boolean } {
   const norm = Math.hypot(dirEnu[0], dirEnu[1], dirEnu[2]);
   if (norm < 1e-4) {
@@ -204,25 +248,27 @@ function projectEnuDirToNavBall(
   }
   const vThree = new THREE.Vector3(dirEnu[0] / norm, dirEnu[2] / norm, -dirEnu[1] / norm);
   vThree.applyQuaternion(sphereQuat);
+  const denom = Math.max(0.5, CAM_Z - vThree.z);
+  const ndcX = vThree.x / (denom * TAN_HALF_FOV);
+  const ndcY = vThree.y / (denom * TAN_HALF_FOV);
   return {
-    x: vThree.x * radiusPx,
-    y: -vThree.y * radiusPx,
-    visible: vThree.z > 0.08,
+    x: ndcX * halfPx,
+    y: -ndcY * halfPx,
+    visible: vThree.z > 0.14 && Math.hypot(ndcX, ndcY) <= 0.96,
   };
 }
 
 /**
  * Crisp matte 3D WebGL Rocket NavBall (zero specular glare or plastic reflections).
  * Vertical standing on LZ-1 centers `+90°` Zenith under the golden boresight wings;
- * pitching/rolling rotates smoothly via exact quaternions with Prograde, Retrograde,
- * and LZ-1 target markers projected directly onto the spherical surface.
+ * perspective projection magnifies center numerals for instant readability.
  */
-export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: NavBall3DProps) {
+export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: NavBall3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const sphereRef = useRef<THREE.Mesh | null>(null);
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.OrthographicCamera | null>(null);
+  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -252,9 +298,8 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
     const scene = new THREE.Scene();
     sceneRef.current = scene;
 
-    const frustum = 1.015;
-    const camera = new THREE.OrthographicCamera(-frustum, frustum, frustum, -frustum, 0.1, 10);
-    camera.position.set(0, 0, 3);
+    const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.1, 10);
+    camera.position.set(0, 0, CAM_Z);
     camera.lookAt(0, 0, 0);
     cameraRef.current = camera;
 
@@ -304,15 +349,15 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
 
   const vel = telemetry?.velocity;
   const speed = vel ? Math.hypot(vel.vx, vel.vy, vel.vz) : 0;
-  const radiusPx = sizePx * 0.47;
+  const half = sizePx / 2;
 
   const prograde =
     vel && speed > 0.35
-      ? projectEnuDirToNavBall([vel.vx, vel.vy, vel.vz], sphereQuat, radiusPx)
+      ? projectEnuDirToNavBall([vel.vx, vel.vy, vel.vz], sphereQuat, half)
       : { x: 0, y: 0, visible: false };
   const retrograde =
     vel && speed > 0.35
-      ? projectEnuDirToNavBall([-vel.vx, -vel.vy, -vel.vz], sphereQuat, radiusPx)
+      ? projectEnuDirToNavBall([-vel.vx, -vel.vy, -vel.vz], sphereQuat, half)
       : { x: 0, y: 0, visible: false };
 
   const padDir =
@@ -320,11 +365,9 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
       ? projectEnuDirToNavBall(
           [padCenter[0] - pose.x, padCenter[1] - pose.y, padCenter[2] - pose.z],
           sphereQuat,
-          radiusPx
+          half
         )
       : { x: 0, y: 0, visible: false };
-
-  const half = sizePx / 2;
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-full bg-black">
@@ -347,23 +390,23 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
         {/* Prograde Marker */}
         {prograde.visible && (
           <g transform={`translate(${(half + prograde.x).toFixed(1)}, ${(half + prograde.y).toFixed(1)})`}>
-            <circle cx="0" cy="0" r="8" fill="none" stroke="#4ade80" strokeWidth="2.2" />
-            <circle cx="0" cy="0" r="1.8" fill="#4ade80" />
-            <line x1="-13" y1="0" x2="-8" y2="0" stroke="#4ade80" strokeWidth="2" />
-            <line x1="8" y1="0" x2="13" y2="0" stroke="#4ade80" strokeWidth="2" />
-            <line x1="0" y1="-13" x2="0" y2="-8" stroke="#4ade80" strokeWidth="2" />
+            <circle cx="0" cy="0" r="10" fill="none" stroke="#4ade80" strokeWidth="2.6" />
+            <circle cx="0" cy="0" r="2.2" fill="#4ade80" />
+            <line x1="-16" y1="0" x2="-10" y2="0" stroke="#4ade80" strokeWidth="2.4" />
+            <line x1="10" y1="0" x2="16" y2="0" stroke="#4ade80" strokeWidth="2.4" />
+            <line x1="0" y1="-16" x2="0" y2="-10" stroke="#4ade80" strokeWidth="2.4" />
           </g>
         )}
 
         {/* Retrograde Marker */}
         {retrograde.visible && (
           <g transform={`translate(${(half + retrograde.x).toFixed(1)}, ${(half + retrograde.y).toFixed(1)})`}>
-            <circle cx="0" cy="0" r="8" fill="none" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="-5" y1="-5" x2="5" y2="5" stroke="#facc15" strokeWidth="1.8" />
-            <line x1="5" y1="-5" x2="-5" y2="5" stroke="#facc15" strokeWidth="1.8" />
-            <line x1="-12" y1="6" x2="-7" y2="4" stroke="#facc15" strokeWidth="1.8" />
-            <line x1="12" y1="6" x2="7" y2="4" stroke="#facc15" strokeWidth="1.8" />
-            <line x1="0" y1="-13" x2="0" y2="-8" stroke="#facc15" strokeWidth="1.8" />
+            <circle cx="0" cy="0" r="10" fill="none" stroke="#facc15" strokeWidth="2.6" />
+            <line x1="-6" y1="-6" x2="6" y2="6" stroke="#facc15" strokeWidth="2.2" />
+            <line x1="6" y1="-6" x2="-6" y2="6" stroke="#facc15" strokeWidth="2.2" />
+            <line x1="-15" y1="7" x2="-9" y2="5" stroke="#facc15" strokeWidth="2.2" />
+            <line x1="15" y1="7" x2="9" y2="5" stroke="#facc15" strokeWidth="2.2" />
+            <line x1="0" y1="-16" x2="0" y2="-10" stroke="#facc15" strokeWidth="2.2" />
           </g>
         )}
 
@@ -371,10 +414,10 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
         {padDir.visible && (
           <g transform={`translate(${(half + padDir.x).toFixed(1)}, ${(half + padDir.y).toFixed(1)})`}>
             <polygon
-              points="0,-8 8,0 0,8 -8,0"
+              points="0,-10 10,0 0,10 -10,0"
               fill="rgba(31,81,255,0.28)"
               stroke="#93c5fd"
-              strokeWidth="2"
+              strokeWidth="2.4"
             />
           </g>
         )}
@@ -383,40 +426,40 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 240 }: Na
         <g transform={`translate(${half}, ${half})`}>
           {/* Left wing */}
           <path
-            d="M -52,0 L -16,0 L -16,12"
+            d="M -64,0 L -20,0 L -20,14"
             fill="none"
             stroke="#020617"
-            strokeWidth="7.5"
+            strokeWidth="8.5"
             strokeLinecap="square"
             strokeLinejoin="miter"
           />
           <path
-            d="M -52,0 L -16,0 L -16,12"
+            d="M -64,0 L -20,0 L -20,14"
             fill="none"
             stroke="#eab308"
-            strokeWidth="3.8"
+            strokeWidth="4.4"
             strokeLinecap="square"
             strokeLinejoin="miter"
           />
           {/* Right wing */}
           <path
-            d="M 52,0 L 16,0 L 16,12"
+            d="M 64,0 L 20,0 L 20,14"
             fill="none"
             stroke="#020617"
-            strokeWidth="7.5"
+            strokeWidth="8.5"
             strokeLinecap="square"
             strokeLinejoin="miter"
           />
           <path
-            d="M 52,0 L 16,0 L 16,12"
+            d="M 64,0 L 20,0 L 20,14"
             fill="none"
             stroke="#eab308"
-            strokeWidth="3.8"
+            strokeWidth="4.4"
             strokeLinecap="square"
             strokeLinejoin="miter"
           />
           {/* Center boresight dot */}
-          <circle cx="0" cy="0" r="5" fill="#eab308" stroke="#020617" strokeWidth="2" />
+          <circle cx="0" cy="0" r="6" fill="#eab308" stroke="#020617" strokeWidth="2.4" />
         </g>
       </svg>
     </div>

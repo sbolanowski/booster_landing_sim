@@ -21,16 +21,16 @@ interface PrimaryFlightDisplayProps {
   onSelectThrottlePct?: (pct: number) => void;
 }
 
-const VB_W = 460;
-const VB_H = 316;
-const CX = 230;
-const CY = 158;
-const NAVBALL_DIAMETER = 224;
-const NAVBALL_R = NAVBALL_DIAMETER / 2; // 112
-const TICK_R_IN = 117;
-const TICK_R_OUT = 124;
-const ARC_R_IN = 128;
-const ARC_R_OUT = 144;
+const VB_W = 396;
+const VB_H = 342;
+const CX = 198;
+const CY = 172;
+const NAVBALL_DIAMETER = 268;
+const NAVBALL_R = NAVBALL_DIAMETER / 2; // 134
+const TICK_R_IN = 138;
+const TICK_R_OUT = 144;
+const ARC_R_IN = 147;
+const ARC_R_OUT = 160;
 const THROTTLE_SEGMENTS = 20;
 
 /** Convert polar angle (degrees, 0° = 3 o'clock, counter-clockwise) into SVG (x, y). */
@@ -157,27 +157,27 @@ export function PrimaryFlightDisplay({
 
   return (
     <section className="flex shrink-0 flex-col rounded-xl border border-sapphire/50 bg-black p-1.5">
-      {/* Compact Header */}
-      <div className="mb-0.5 flex items-center justify-between px-1 text-[9.5px]">
-        <span className="font-bold uppercase tracking-widest text-neon-bright">
-          Rocket NavBall PFD
+      {/* Compact Header (Zero Right-Edge Clipping) */}
+      <div className="mb-0.5 flex items-center justify-between gap-2 px-1 text-[9px]">
+        <span className="truncate font-bold uppercase tracking-wider text-neon-bright">
+          NavBall PFD
         </span>
-        <span className="font-mono text-slate-300/90">
+        <span className="shrink-0 whitespace-nowrap font-mono text-slate-300/90">
           HDG {String(Math.round(headingDeg) % 360).padStart(3, "0")}° • TILT {tiltDeg.toFixed(1)}°
         </span>
       </div>
 
       {/* Main Clean Integrated NavBall Housing */}
       <div
-        className="relative mx-auto w-full max-w-[460px] select-none"
-        style={{ aspectRatio: `${VB_W} / ${VB_H}` }}
+        className="relative mx-auto w-full select-none"
+        style={{ aspectRatio: `${VB_W} / ${VB_H}`, maxHeight: "368px" }}
       >
         <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="absolute inset-0 h-full w-full">
           {/* Outer Sleek Structural Housing Ring */}
           <circle
             cx={CX}
             cy={CY}
-            r={ARC_R_OUT + 6}
+            r={ARC_R_OUT + 5}
             fill="#040814"
             stroke={THEME_COLORS.sapphireBlue}
             strokeWidth="1.6"
@@ -193,26 +193,26 @@ export function PrimaryFlightDisplay({
 
           {/* TOP INTEGRATED SURFACE SPEED & HEADING CROWN (Zero Overlap) */}
           <path
-            d={`M ${CX - 66},28 L ${CX - 54},4 L ${CX + 54},4 L ${CX + 66},28 L ${CX + 52},40 L ${CX - 52},40 Z`}
+            d={`M ${CX - 62},26 L ${CX - 50},3 L ${CX + 50},3 L ${CX + 62},26 L ${CX + 48},37 L ${CX - 48},37 Z`}
             fill="#060c1c"
             stroke={THEME_COLORS.neonBlue}
             strokeWidth="1.5"
           />
           <text
             x={CX}
-            y="16.5"
+            y="14.5"
             textAnchor="middle"
             fill="#93c5fd"
-            fontSize="8.5"
+            fontSize="8.2"
             fontFamily="monospace"
             fontWeight="700"
-            letterSpacing="1.2"
+            letterSpacing="1.0"
           >
             SURFACE • {String(Math.round(headingDeg) % 360).padStart(3, "0")}°
           </text>
           <text
             x={CX}
-            y="33"
+            y="30.5"
             textAnchor="middle"
             fill="#ffffff"
             fontSize="14.5"
@@ -224,14 +224,14 @@ export function PrimaryFlightDisplay({
 
           {/* BOTTOM INTEGRATED ELEVATION CROWN (+90.0° Zenith when vertical) */}
           <path
-            d={`M ${CX - 52},276 L ${CX + 52},276 L ${CX + 62},290 L ${CX + 50},311 L ${CX - 50},311 L ${CX - 62},290 Z`}
+            d={`M ${CX - 50},307 L ${CX + 50},307 L ${CX + 60},320 L ${CX + 48},339 L ${CX - 48},339 L ${CX - 60},320 Z`}
             fill="#060c1c"
             stroke={THEME_COLORS.sapphireBlue}
             strokeWidth="1.5"
           />
           <text
             x={CX}
-            y="290"
+            y="319"
             textAnchor="middle"
             fill="#94a3b8"
             fontSize="7.5"
@@ -242,7 +242,7 @@ export function PrimaryFlightDisplay({
           </text>
           <text
             x={CX}
-            y="305"
+            y="333.5"
             textAnchor="middle"
             fill="#ffffff"
             fontSize="13.5"
@@ -308,7 +308,7 @@ export function PrimaryFlightDisplay({
           {/* Outer Clear Throttle Labels (0 / 20 / 50 / 70 / 100) — Zero Obstruction */}
           {thrLabels.map((mark) => {
             const ang = thrBotDeg - (mark / 100) * thrSweep;
-            const [lx, ly] = polarToSvg(CX, CY, ARC_R_OUT + 18, ang);
+            const [lx, ly] = polarToSvg(CX, CY, ARC_R_OUT + 14, ang);
             return (
               <text
                 key={mark}
@@ -316,7 +316,7 @@ export function PrimaryFlightDisplay({
                 y={ly + 3.5}
                 textAnchor="middle"
                 fill={actualThrottlePct >= mark && mark > 0 ? "#93c5fd" : "#94a3b8"}
-                fontSize="9.5"
+                fontSize="9"
                 fontFamily="monospace"
                 fontWeight="800"
               >
@@ -337,48 +337,48 @@ export function PrimaryFlightDisplay({
           />
 
           {/* Top-Left Clean Throttle Readout (Above Arc, Zero Overlap) */}
-          <text x="48" y="32" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          <text x="36" y="24" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
             THRUST
           </text>
           <text
-            x="48"
-            y="48"
+            x="36"
+            y="40"
             textAnchor="middle"
             fill={actualThrottlePct > 0 ? "#60a5fa" : "#ffffff"}
-            fontSize="14"
+            fontSize="13.5"
             fontFamily="monospace"
             fontWeight="800"
           >
             {actualThrottlePct}%
           </text>
-          <text x="48" y="61" textAnchor="middle" fill="#64748b" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          <text x="36" y="53" textAnchor="middle" fill="#64748b" fontSize="8" fontFamily="monospace" fontWeight="700">
             {thrustKn.toFixed(0)} kN
           </text>
 
-          {/* Bottom-Left Status Pills: RCS & SAS cleanly stacked below left arc (Zero Overlap) */}
-          <g transform="translate(46, 248)">
+          {/* Bottom-Left Status Pills: RCS & SAS cleanly stacked in bottom-left corner */}
+          <g transform="translate(32, 286)">
             <circle
               cx="0"
               cy="0"
-              r="14"
+              r="13"
               fill={rcsActive ? "rgba(15,82,186,0.45)" : "#070d1c"}
               stroke={rcsActive ? THEME_COLORS.neonBlue : "#334155"}
               strokeWidth="1.5"
             />
-            <text x="0" y="3.5" textAnchor="middle" fill={rcsActive ? "#ffffff" : "#64748b"} fontSize="8.5" fontFamily="monospace" fontWeight="800">
+            <text x="0" y="3.5" textAnchor="middle" fill={rcsActive ? "#ffffff" : "#64748b"} fontSize="8" fontFamily="monospace" fontWeight="800">
               RCS
             </text>
           </g>
-          <g transform="translate(46, 284)">
+          <g transform="translate(32, 319)">
             <circle
               cx="0"
               cy="0"
-              r="14"
+              r="13"
               fill={sasActive ? "rgba(15,82,186,0.45)" : "#070d1c"}
               stroke={sasActive ? THEME_COLORS.neonBlue : "#334155"}
               strokeWidth="1.5"
             />
-            <text x="0" y="3.5" textAnchor="middle" fill={sasActive ? "#ffffff" : "#64748b"} fontSize="8.5" fontFamily="monospace" fontWeight="800">
+            <text x="0" y="3.5" textAnchor="middle" fill={sasActive ? "#ffffff" : "#64748b"} fontSize="8" fontFamily="monospace" fontWeight="800">
               SAS
             </text>
           </g>
@@ -425,18 +425,18 @@ export function PrimaryFlightDisplay({
           <line x1={vsiZ1x} y1={vsiZ1y} x2={vsiZ2x} y2={vsiZ2y} stroke="#ffffff" strokeWidth="1.8" />
 
           {/* Top-Right Clean VSI & AGL Readouts (Outside Arc, Zero Overlap) */}
-          <text x="412" y="32" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          <text x="360" y="24" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
             AGL
           </text>
-          <text x="412" y="48" textAnchor="middle" fill="#ffffff" fontSize="14" fontFamily="monospace" fontWeight="800">
-            {agl.toFixed(1)}m
+          <text x="360" y="40" textAnchor="middle" fill="#ffffff" fontSize="13.5" fontFamily="monospace" fontWeight="800">
+            {agl >= 1000 ? `${(agl / 1000).toFixed(1)}k` : `${agl.toFixed(1)}m`}
           </text>
           <text
-            x="412"
-            y="62"
+            x="360"
+            y="53"
             textAnchor="middle"
             fill={vz < -6 ? "#f87171" : vz < -2 ? "#facc15" : "#93c5fd"}
-            fontSize="9"
+            fontSize="8.5"
             fontFamily="monospace"
             fontWeight="800"
           >
@@ -472,21 +472,21 @@ export function PrimaryFlightDisplay({
           })}
 
           {/* Bottom-Right Clean Propellant & LZ-1 Range Readouts */}
-          <text x="412" y="246" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          <text x="360" y="294" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
             LOX/RP-1
           </text>
           <text
-            x="412"
-            y="262"
+            x="360"
+            y="309"
             textAnchor="middle"
             fill={propPct <= 20 ? "#f87171" : "#60a5fa"}
-            fontSize="13.5"
+            fontSize="13"
             fontFamily="monospace"
             fontWeight="800"
           >
             {propPct.toFixed(0)}%
           </text>
-          <text x="412" y="276" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+          <text x="360" y="322" textAnchor="middle" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
             {homeNav.isOverPad ? "ON LZ-1" : `LZ-1 ${homeNav.distanceM.toFixed(0)}m`}
           </text>
         </svg>
@@ -500,7 +500,7 @@ export function PrimaryFlightDisplay({
             height: `${navH.toFixed(2)}%`,
           }}
         >
-          <NavBall3D telemetry={telemetry} padCenter={padCenter} sizePx={240} />
+          <NavBall3D telemetry={telemetry} padCenter={padCenter} sizePx={320} />
         </div>
       </div>
 
