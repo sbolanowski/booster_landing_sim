@@ -300,7 +300,6 @@ export function BoosterViewport3D({
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
   const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
-  const telemetryRecvMsRef = useRef<number>(0);
   const trailRef = useRef<TelemetryFrame[]>([]);
 
   // Persistent episode trajectory accumulator (retains full flight path from liftoff)
@@ -316,7 +315,6 @@ export function BoosterViewport3D({
 
   useEffect(() => {
     telemetryRef.current = telemetry;
-    telemetryRecvMsRef.current = performance.now();
     if (!telemetry) return;
 
     const acc = persistentTrailRef.current;
@@ -1118,13 +1116,23 @@ export function BoosterViewport3D({
     resizeObserver.observe(container);
 
     let animId = 0;
-    let lastFrameMs = performance.now();
     let smoothInitialized = false;
     const smoothPos = new THREE.Vector3();
     const smoothQuat = new THREE.Quaternion();
-    const targetQuat = new THREE.Quaternion();
-    const velThree = new THREE.Vector3();
-    const predPos = new THREE.Vector3();
+    const fromPos = new THREE.Vector3();
+    const toPos = new THREE.Vector3();
+    const fromQuat = new THREE.Quaternion();
+    const toQuat = new THREE.Quaternion();
+    let interpStartMs = performance.now();
+    let interpDurationMs = 55;
+    let lastPacketSeq = -1;
+    let lastPacketSimTime = -1;
+    let lastPacketRecvMs = performance.now();
+
+    // Floating-origin anchor so Line2 GPU Float32 vertices stay near (0,0,0) even at 124 km!
+    const trailOrigin = new THREE.Vector3();
+    let activeTrailGeom = trailGeometry;
+    let activePredGeom = predArcGeometry;
 
     // Free-orbit & free-zoom delta-tracking state for Follow camera mode
     let followInitialized = false;
@@ -1139,8 +1147,6 @@ export function BoosterViewport3D({
     const animate = () => {
       animId = window.requestAnimationFrame(animate);
       const nowMs = performance.now();
-      const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
-      lastFrameMs = nowMs;
 
       const latest = telemetryRef.current;
 
@@ -1152,31 +1158,55 @@ export function BoosterViewport3D({
           latest.pose.qy,
           latest.pose.qz
         );
-        targetQuat.set(tx, ty, tz, tw).normalize();
 
-        // Smooth 60/120 FPS velocity-extrapolated pose interpolation eliminates 20 Hz stutter
+        // Detect packet arrival & distinguish real seek/reset from smooth high-speed motion
+        const packetChanged =
+          latest.seq !== lastPacketSeq ||
+          latest.run_id !== lastRunId ||
+          latest.sim_time_s !== lastPacketSimTime;
+
+        if (packetChanged) {
+          const simDt = latest.sim_time_s - lastPacketSimTime;
+          const isResetOrSeek =
+            !smoothInitialized ||
+            latest.run_id !== lastRunId ||
+            simDt < -0.25 ||
+            simDt > 2.5;
+
+          const wallGapMs = nowMs - lastPacketRecvMs;
+          lastPacketSeq = latest.seq;
+          lastPacketSimTime = latest.sim_time_s;
+          lastPacketRecvMs = nowMs;
+
+          if (isResetOrSeek) {
+            lastRunId = latest.run_id;
+            fromPos.copy(rawPos);
+            toPos.copy(rawPos);
+            smoothPos.copy(rawPos);
+            fromQuat.set(tx, ty, tz, tw).normalize();
+            toQuat.copy(fromQuat);
+            smoothQuat.copy(fromQuat);
+            interpStartMs = nowMs;
+            interpDurationMs = 50;
+            smoothInitialized = true;
+            followInitialized = false;
+            lastPredSeq = -1;
+          } else {
+            // Strictly monotonic interpolation from current visual pose -> new packet pose
+            fromPos.copy(smoothPos);
+            toPos.copy(rawPos);
+            fromQuat.copy(smoothQuat);
+            toQuat.set(tx, ty, tz, tw).normalize();
+            interpStartMs = nowMs;
+            interpDurationMs = Math.max(20, Math.min(130, wallGapMs));
+          }
+        }
+
+        const tInterp = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
+        smoothPos.lerpVectors(fromPos, toPos, tInterp);
+        smoothQuat.slerpQuaternions(fromQuat, toQuat, tInterp);
+
         const speed = Math.hypot(latest.velocity.vx, latest.velocity.vy, latest.velocity.vz);
-        const dtSincePacket = Math.min(0.075, Math.max(0, (nowMs - telemetryRecvMsRef.current) / 1000));
-        if (speed > 0.15) {
-          velThree.set(latest.velocity.vx, latest.velocity.vz, -latest.velocity.vy);
-          predPos.copy(rawPos).addScaledVector(velThree, dtSincePacket);
-        } else {
-          predPos.copy(rawPos);
-        }
-
-        if (!smoothInitialized || latest.run_id !== lastRunId || rawPos.distanceTo(smoothPos) > 120) {
-          lastRunId = latest.run_id;
-          smoothPos.copy(rawPos);
-          smoothQuat.copy(targetQuat);
-          smoothInitialized = true;
-          followInitialized = false;
-          lastPredSeq = -1;
-        } else {
-          const posAlpha = 1 - Math.exp(-28 * frameDt);
-          const rotAlpha = 1 - Math.exp(-24 * frameDt);
-          smoothPos.lerp(predPos, posAlpha);
-          smoothQuat.slerp(targetQuat, rotAlpha);
-        }
 
         boosterGroup.position.copy(smoothPos);
         boosterGroup.quaternion.copy(smoothQuat);
@@ -1246,7 +1276,7 @@ export function BoosterViewport3D({
         dropLineMaterial.color.set(dropColor);
         dropRingMaterial.color.set(dropColor);
 
-        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve (recomputed per packet)
+        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve (floating-origin anchored!)
         if (latest.seq !== lastPredSeq) {
           lastPredSeq = latest.seq;
           if (latest.pose.agl_m > 1.2 || speed > 1.5) {
@@ -1261,15 +1291,37 @@ export function BoosterViewport3D({
             );
             const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
             if (pCount >= 2) {
+              const [ox, oy, oz] = enuToThreeCoords(latest.pose.x, latest.pose.y, latest.pose.z);
+              let written = 0;
+              let prevX = 0;
+              let prevY = 0;
+              let prevZ = 0;
               for (let i = 0; i < pCount; i++) {
                 const [ex, ey, ez] = pred.pointsEnu[i];
                 const [vx, vy, vz] = enuToThreeCoords(ex, ey, ez);
-                predArcFlatCoords[i * 3] = vx;
-                predArcFlatCoords[i * 3 + 1] = vy;
-                predArcFlatCoords[i * 3 + 2] = vz;
+                const lx = vx - ox;
+                const ly = vy - oy;
+                const lz = vz - oz;
+                if (i === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0) {
+                  predArcFlatCoords[written * 3] = lx;
+                  predArcFlatCoords[written * 3 + 1] = ly;
+                  predArcFlatCoords[written * 3 + 2] = lz;
+                  prevX = lx;
+                  prevY = ly;
+                  prevZ = lz;
+                  written++;
+                }
               }
-              predArcGeometry.setPositions(predArcFlatCoords.subarray(0, pCount * 3));
-              predArcLine.visible = true;
+              if (written >= 2) {
+                const nextPredGeom = new LineGeometry();
+                nextPredGeom.setPositions(predArcFlatCoords.subarray(0, written * 3));
+                predArcLine.geometry = nextPredGeom;
+                activePredGeom.dispose();
+                activePredGeom = nextPredGeom;
+                predArcLine.visible = true;
+              } else {
+                predArcLine.visible = false;
+              }
             } else {
               predArcLine.visible = false;
             }
@@ -1294,6 +1346,10 @@ export function BoosterViewport3D({
             apogeeMarker.visible = false;
             impactRing.visible = false;
           }
+        }
+        // Keep predicted arc glued to smoothPos at 60/120 FPS (zero floating gap or Float32 jitter)
+        if (predArcLine.visible) {
+          predArcLine.position.copy(smoothPos);
         }
         if (apogeeMarker.visible) {
           const apScale = Math.max(
@@ -1351,13 +1407,15 @@ export function BoosterViewport3D({
         }
       }
 
-      // Render persistent entire-flight flown trajectory curve using thick Line2 ribbon
+      // Render persistent entire-flight flown trajectory curve using floating-origin Line2 ribbon:
+      // Connects persistedPts[0..count-2] strictly monotonically to smoothPos (ZERO backward fold
+      // and ZERO WebGL2 VAO desync or Float32 jitter at 124 km altitude/range!)
       const trailAcc = persistentTrailRef.current;
       const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
-      if (count === 0) {
+      if (count < 2) {
         trailLine.visible = false;
-        lastTrailCount = 0;
+        lastTrailCount = count;
       } else if (
         count !== lastTrailCount ||
         trailAcc.runId !== lastTrailRunId ||
@@ -1367,33 +1425,62 @@ export function BoosterViewport3D({
         lastTrailRunId = trailAcc.runId;
         lastTrailSimTime = trailAcc.lastSimTime;
 
-        for (let i = 0; i < count; i++) {
+        // Anchor floating origin at current smoothPos so near-booster segments have full precision
+        trailOrigin.copy(smoothPos);
+        trailLine.position.copy(trailOrigin);
+
+        let written = 0;
+        let prevX = Number.NaN;
+        let prevY = Number.NaN;
+        let prevZ = Number.NaN;
+        // Include history strictly up to count-2 (before current packet) so tip never folds back
+        const histEnd = smoothInitialized ? Math.max(1, count - 1) : count;
+        for (let i = 0; i < histEnd; i++) {
           const [px, py, pz] = persistedPts[i];
           const [vx, vy, vz] = enuToThreeCoords(px, py, pz);
-          trailFlatCoords[i * 3] = vx;
-          trailFlatCoords[i * 3 + 1] = vy;
-          trailFlatCoords[i * 3 + 2] = vz;
+          const lx = vx - trailOrigin.x;
+          const ly = vy - trailOrigin.y;
+          const lz = vz - trailOrigin.z;
+          if (written === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.8) {
+            trailFlatCoords[written * 3] = lx;
+            trailFlatCoords[written * 3 + 1] = ly;
+            trailFlatCoords[written * 3 + 2] = lz;
+            prevX = lx;
+            prevY = ly;
+            prevZ = lz;
+            written++;
+          }
         }
-        let totalPts = count;
+        // Final vertex sits cleanly at local (0, 0, 0) = exact smoothPos of the booster!
         if (smoothInitialized) {
-          trailFlatCoords[count * 3] = smoothPos.x;
-          trailFlatCoords[count * 3 + 1] = smoothPos.y;
-          trailFlatCoords[count * 3 + 2] = smoothPos.z;
-          totalPts = count + 1;
+          trailFlatCoords[written * 3] = 0;
+          trailFlatCoords[written * 3 + 1] = 0;
+          trailFlatCoords[written * 3 + 2] = 0;
+          written++;
         }
-        if (totalPts >= 2) {
-          trailGeometry.setPositions(trailFlatCoords.subarray(0, totalPts * 3));
+
+        if (written >= 2) {
+          const nextTrailGeom = new LineGeometry();
+          nextTrailGeom.setPositions(trailFlatCoords.subarray(0, written * 3));
+          trailLine.geometry = nextTrailGeom;
+          activeTrailGeom.dispose();
+          activeTrailGeom = nextTrailGeom;
           trailLine.visible = true;
         } else {
           trailLine.visible = false;
         }
-      } else if (trailLine.visible && smoothInitialized && trailGeometry.instanceCount > 0) {
-        // Update live tip segment smoothly at 60/120 FPS with zero allocations
-        const instEnd = trailGeometry.getAttribute("instanceEnd") as
+      } else if (trailLine.visible && smoothInitialized && activeTrailGeom.instanceCount > 0) {
+        // Smoothly stretch final local tip vertex toward smoothPos at 60/120 FPS (zero allocation)
+        const instEnd = activeTrailGeom.getAttribute("instanceEnd") as
           | THREE.InterleavedBufferAttribute
           | undefined;
         if (instEnd) {
-          instEnd.setXYZ(trailGeometry.instanceCount - 1, smoothPos.x, smoothPos.y, smoothPos.z);
+          instEnd.setXYZ(
+            activeTrailGeom.instanceCount - 1,
+            smoothPos.x - trailOrigin.x,
+            smoothPos.y - trailOrigin.y,
+            smoothPos.z - trailOrigin.z
+          );
           instEnd.data.needsUpdate = true;
         }
       }
@@ -1445,9 +1532,9 @@ export function BoosterViewport3D({
       midTex.dispose();
       localTex.dispose();
       padTex.dispose();
-      trailGeometry.dispose();
+      activeTrailGeom.dispose();
       trailMaterial.dispose();
-      predArcGeometry.dispose();
+      activePredGeom.dispose();
       predArcMaterial.dispose();
       apogeeMarkerGeom.dispose();
       apogeeMarkerMat.dispose();
