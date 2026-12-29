@@ -8,6 +8,12 @@ import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 
 import {
+  ASDS_OCISLY_RUN_ID,
+  ASDS_OCISLY_X_M,
+  ASDS_OCISLY_Y_M,
+  buildAsdsDroneship,
+} from "@/components/arena/droneshipGeometry";
+import {
   buildFalconLandingLeg,
   buildTitaniumGridFin,
   type FalconLegAssembly,
@@ -49,9 +55,18 @@ interface BoosterViewport3DProps {
   className?: string;
 }
 
-/** Map World ENU coordinates (x=East, y=North, z=Up) to Three.js Y-Up scene coordinates. */
-function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
+/**
+ * Map World ENU coordinates (x=East, y=North, z=Up) to Three.js Y-Up scene coordinates
+ * conformed smoothly onto the spherical Earth surface (`R = 6,371 km`) so landings at
+ * LZ-1 (`x=0`) AND offshore ASDS OCISLY (`x=+120 km`) rest flush on Earth's surface.
+ */
+function enuToThreeCurvedCoords(x: number, y: number, z: number): [number, number, number] {
   const [tx, ty, tz] = enuToThreeCoords(x, y, z);
+  return [tx, ty + earthSurfaceYAt(tx, tz, 0), tz];
+}
+
+function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
+  const [tx, ty, tz] = enuToThreeCurvedCoords(x, y, z);
   return new THREE.Vector3(tx, ty, tz);
 }
 
@@ -956,6 +971,12 @@ export function BoosterViewport3D({
     padMesh.renderOrder = 7;
     scene.add(padMesh);
 
+    // Autonomous Spaceport Drone Ship (ASDS "OCISLY") floating 120 km East in the Atlantic Ocean
+    const asdsAssembly = buildAsdsDroneship();
+    const asdsSurfaceY = earthSurfaceYAt(ASDS_OCISLY_X_M, -ASDS_OCISLY_Y_M, 0);
+    asdsAssembly.group.position.set(ASDS_OCISLY_X_M, asdsSurfaceY, -ASDS_OCISLY_Y_M);
+    scene.add(asdsAssembly.group);
+
     // -------------------------------------------------------------------------
     // Articulated Falcon 9 Block 5 First-Stage Booster Assembly
     // -------------------------------------------------------------------------
@@ -1667,14 +1688,18 @@ export function BoosterViewport3D({
             );
             const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
             if (pCount >= 2) {
-              const [ox, oy, oz] = enuToThreeCoords(latest.pose.x, latest.pose.y, latest.pose.z);
+              const [ox, oy, oz] = enuToThreeCurvedCoords(
+                latest.pose.x,
+                latest.pose.y,
+                latest.pose.z
+              );
               let written = 0;
               let prevX = 0;
               let prevY = 0;
               let prevZ = 0;
               for (let i = 0; i < pCount; i++) {
                 const [ex, ey, ez] = pred.pointsEnu[i];
-                const [vx, vy, vz] = enuToThreeCoords(ex, ey, ez);
+                const [vx, vy, vz] = enuToThreeCurvedCoords(ex, ey, ez);
                 const lx = vx - ox;
                 const ly = vy - oy;
                 const lz = vz - oz;
@@ -1833,10 +1858,16 @@ export function BoosterViewport3D({
           const elevDeg = 24.0 + logLow * 31.0; // 24° (high) -> 40° (2.5 km) -> 55° (touchdown)
           const elevRad = elevDeg * DEG_TO_RAD;
 
-          // Orient horizontal azimuth behind-and-side of booster looking toward LZ-1 (0, 0, 0)
-          const horizDist = Math.hypot(smoothPos.x, smoothPos.z);
+          // Orient horizontal azimuth behind-and-side of booster looking toward active landing pad
+          // (LZ-1 at 0,0 for RTLS missions, or OCISLY Droneship at +120 km East for ASDS mission)
+          const isAsdsMission = latest.run_id === ASDS_OCISLY_RUN_ID;
+          const tgtPadX = isAsdsMission ? ASDS_OCISLY_X_M : 0;
+          const tgtPadZ = isAsdsMission ? -ASDS_OCISLY_Y_M : 0;
+          const relPadX = smoothPos.x - tgtPadX;
+          const relPadZ = smoothPos.z - tgtPadZ;
+          const horizDist = Math.hypot(relPadX, relPadZ);
           if (horizDist > 5.0) {
-            followAwayDir.set(smoothPos.x / horizDist, 0, smoothPos.z / horizDist);
+            followAwayDir.set(relPadX / horizDist, 0, relPadZ / horizDist);
             // Keep lateral side consistently on the South (+Z) hemisphere so azimuth never flips
             if (followAwayDir.x >= 0) {
               followSideDir.set(-followAwayDir.z, 0, followAwayDir.x);
@@ -1894,12 +1925,24 @@ export function BoosterViewport3D({
         } else {
           followInitialized = false;
           followAutoOrient = true;
+          const isAsdsNow = latest.run_id === ASDS_OCISLY_RUN_ID;
+          const padOriginX = isAsdsNow ? ASDS_OCISLY_X_M : 0;
+          const padOriginZ = isAsdsNow ? -ASDS_OCISLY_Y_M : 0;
+          const padOriginY = isAsdsNow ? asdsSurfaceY : 0;
           if (cameraModeRef.current === "pad") {
-            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.snapPadCameraPos), 0.08);
-            controls.target.lerp(new THREE.Vector3(0, 14, 0), 0.12);
+            const [sx, sy, sz] = VIEWPORT_DEFAULTS.snapPadCameraPos;
+            camera.position.lerp(
+              new THREE.Vector3(padOriginX + sx, padOriginY + sy, padOriginZ + sz),
+              0.08
+            );
+            controls.target.lerp(new THREE.Vector3(padOriginX, padOriginY + 14, padOriginZ), 0.12);
           } else if (cameraModeRef.current === "top") {
-            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.topDownCameraPos), 0.08);
-            controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.12);
+            const [tx, ty, tz] = VIEWPORT_DEFAULTS.topDownCameraPos;
+            camera.position.lerp(
+              new THREE.Vector3(padOriginX + tx, padOriginY + ty, padOriginZ + tz),
+              0.08
+            );
+            controls.target.lerp(new THREE.Vector3(padOriginX, padOriginY, padOriginZ), 0.12);
           } else if (cameraModeRef.current === "coast") {
             camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.coastCameraPos), 0.07);
             controls.target.lerp(new THREE.Vector3(0, 12, 0), 0.10);
@@ -1965,7 +2008,7 @@ export function BoosterViewport3D({
         const histEnd = smoothInitialized ? Math.max(1, count - 1) : count;
         for (let i = 0; i < histEnd; i++) {
           const [px, py, pz] = persistedPts[i];
-          const [vx, vy, vz] = enuToThreeCoords(px, py, pz);
+          const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
           const lx = vx - trailOrigin.x;
           const ly = vy - trailOrigin.y;
           const lz = vz - trailOrigin.z;
@@ -2062,8 +2105,10 @@ export function BoosterViewport3D({
         }
       }
 
-      // Drive gentle per-star scintillation twinkling & altitude-dependent atmosphere fade
-      starUniforms.uTime.value = performance.now() * 0.001;
+      // Drive gentle per-star scintillation twinkling, Atlantic ocean waves & atmosphere fade
+      const animSec = performance.now() * 0.001;
+      starUniforms.uTime.value = animSec;
+      asdsAssembly.oceanUniforms.uTime.value = animSec;
 
       const smoothstep = (e0: number, e1: number, x: number): number => {
         const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
@@ -2231,14 +2276,16 @@ export function BoosterViewport3D({
       sideCoreGeom.dispose();
       sideCoreMat.dispose();
       outerBellGeom.dispose();
+      asdsAssembly.dispose();
       renderer.dispose();
     };
   }, [config]);
 
+  const isAsdsActive = telemetry?.run_id === ASDS_OCISLY_RUN_ID;
   const modes: ReadonlyArray<{ id: CameraMode; label: string }> = [
     { id: "orbit", label: "Free Orbit" },
     { id: "follow", label: "Follow" },
-    { id: "pad", label: "LZ-1 Pad" },
+    { id: "pad", label: isAsdsActive ? "OCISLY Ship" : "LZ-1 Pad" },
     { id: "top", label: "Top-Down" },
     { id: "coast", label: "KSC Coast" },
     { id: "globe", label: "Full Earth" },
