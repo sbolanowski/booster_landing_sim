@@ -9,14 +9,23 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+import msgpack
+from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
 from sim_core.application import SimulationRuntime
+from sim_core.application.mission_builder import (
+    MissionScenarioSpec,
+    run_headless_mission_scenario,
+)
 from sim_core.config import load_app_config
 from sim_core.config.constants import DEFAULT_ARTIFACTS_DIR_ENV
 from sim_core.domain import BoosterCommand
 from sim_core.infrastructure.mujoco import MuJoCoPhysicsEngine
+from sim_core.infrastructure.mujoco.environment_models import (
+    ASDS_OCISLY_CENTER_X_M,
+    ASDS_OCISLY_CENTER_Y_M,
+)
 from sim_core.infrastructure.storage import ParquetEpisodeStore
 from sim_core.infrastructure.vision import OpenCvPadDetector
 from sim_core.interfaces.serialization import (
@@ -77,6 +86,49 @@ class InternalSasModeRequest(BaseModel):
     """Request payload to select a KSP-style SAS attitude hold vector mode."""
 
     mode: str = "STABILITY"
+
+
+class InternalPropulsionConfigRequest(BaseModel):
+    """Configure live Merlin engine count (1/3/9) and optional Engine-Out fault index."""
+
+    engine_config: int = 1
+    engine_out_index: int | None = None
+
+
+class InternalEnvironmentConfigRequest(BaseModel):
+    """Configure 3D wind shear, Dryden turbulence, Atlantic sea state, and target pad."""
+
+    wind_east_mps: float = 4.5
+    wind_north_mps: float = -2.0
+    wind_shear_scale: float = 1.0
+    turbulence_intensity: float = 0.35
+    sea_state: float = 2.4
+    target_pad: str = "LZ-1"
+
+
+class InternalMissionScenarioRequest(BaseModel):
+    """Custom Mission Builder payload for live launch or headless replay generation."""
+
+    name: str = "custom_mission"
+    target_pad: str = "LZ-1"
+    altitude_m: float = 1500.0
+    offset_east_m: float = 450.0
+    offset_north_m: float = 0.0
+    vx_mps: float = -35.0
+    vy_mps: float = 0.0
+    vz_mps: float = -55.0
+    pitch_deg: float = 10.0
+    propellant_pct: float = 75.0
+    engine_config: int = 1
+    engine_out_index: int | None = None
+    wind_east_mps: float = 6.0
+    wind_north_mps: float = -2.5
+    wind_shear_scale: float = 1.0
+    turbulence_intensity: float = 0.35
+    sea_state: float = 2.4
+    legs_deployed: bool = False
+    grid_fins_deployed: bool = True
+    seed: int = 42
 
 
 class InternalSpawnRequest(BaseModel):
@@ -205,6 +257,105 @@ def create_sim_core_app() -> FastAPI:
         resulting = runtime_holder["runtime"].set_sas_mode(payload.mode)
         return {"sas_mode": resulting}
 
+    @app.post("/internal/propulsion-config")
+    def set_propulsion_config(payload: InternalPropulsionConfigRequest) -> dict[str, object]:
+        """Configure live Merlin engine count (1/3/9) and optional Engine-Out fault."""
+        result = runtime_holder["runtime"].set_engine_config(
+            engine_config=payload.engine_config,
+            engine_out_index=payload.engine_out_index,
+        )
+        return dict(result)
+
+    @app.post("/internal/environment")
+    def set_environment(payload: InternalEnvironmentConfigRequest) -> dict[str, object]:
+        """Configure 3D wind shear, Dryden turbulence, sea state, and target pad."""
+        return runtime_holder["runtime"].set_environment(
+            wind_east_mps=payload.wind_east_mps,
+            wind_north_mps=payload.wind_north_mps,
+            wind_shear_scale=payload.wind_shear_scale,
+            turbulence_intensity=payload.turbulence_intensity,
+            sea_state=payload.sea_state,
+            target_pad=payload.target_pad,
+        )
+
+    @app.post("/internal/scenarios/launch")
+    def launch_mission_live(payload: InternalMissionScenarioRequest) -> dict[str, object]:
+        """Configure live environment/engines and spawn booster at custom Mission Builder state."""
+        runtime = runtime_holder["runtime"]
+        target_pad = "ASDS-01" if payload.target_pad.upper() == "ASDS-01" else "LZ-1"
+        pad_x = ASDS_OCISLY_CENTER_X_M if target_pad == "ASDS-01" else 0.0
+        pad_y = ASDS_OCISLY_CENTER_Y_M if target_pad == "ASDS-01" else 0.0
+
+        runtime.set_environment(
+            wind_east_mps=payload.wind_east_mps,
+            wind_north_mps=payload.wind_north_mps,
+            wind_shear_scale=payload.wind_shear_scale,
+            turbulence_intensity=payload.turbulence_intensity,
+            sea_state=payload.sea_state,
+            target_pad=target_pad,
+        )
+        runtime.set_engine_config(payload.engine_config, payload.engine_out_index)
+        runtime.set_grid_fins_deployed(payload.grid_fins_deployed)
+
+        max_prop = config.booster.mass.max_reentry_propellant_kg
+        prop_kg = max(600.0, max_prop * (max(5.0, min(100.0, payload.propellant_pct)) / 100.0))
+        base_z = config.booster.spawn.testbench_com_z_m
+
+        run_id = runtime.request_airborne_spawn(
+            position_xyz=(
+                pad_x + payload.offset_east_m,
+                pad_y + payload.offset_north_m,
+                base_z + max(0.0, payload.altitude_m),
+            ),
+            velocity_xyz=(payload.vx_mps, payload.vy_mps, payload.vz_mps),
+            pitch_rad=math.radians(payload.pitch_deg),
+            legs_deployed=payload.legs_deployed,
+            armed=True,
+            propellant_kg=prop_kg,
+        )
+        return {"launched": True, "run_id": run_id, "target_pad": target_pad}
+
+    @app.post("/internal/scenarios/simulate")
+    async def simulate_mission_replay(
+        payload: InternalMissionScenarioRequest,
+    ) -> dict[str, object]:
+        """Run a headless 6-DoF MuJoCo Mission Builder flight and persist a replayable episode."""
+        spec = MissionScenarioSpec(
+            name=payload.name,
+            target_pad=payload.target_pad,
+            altitude_m=payload.altitude_m,
+            offset_east_m=payload.offset_east_m,
+            offset_north_m=payload.offset_north_m,
+            vx_mps=payload.vx_mps,
+            vy_mps=payload.vy_mps,
+            vz_mps=payload.vz_mps,
+            pitch_deg=payload.pitch_deg,
+            propellant_pct=payload.propellant_pct,
+            engine_config=payload.engine_config,
+            engine_out_index=payload.engine_out_index,
+            wind_east_mps=payload.wind_east_mps,
+            wind_north_mps=payload.wind_north_mps,
+            wind_shear_scale=payload.wind_shear_scale,
+            turbulence_intensity=payload.turbulence_intensity,
+            sea_state=payload.sea_state,
+            legs_deployed=payload.legs_deployed,
+            grid_fins_deployed=payload.grid_fins_deployed,
+            seed=payload.seed,
+        )
+        def _execute_headless() -> object:
+            sim_physics = MuJoCoPhysicsEngine(config=config, artifacts_dir=artifacts_dir)
+            sim_store = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
+            summary = run_headless_mission_scenario(
+                config=config,
+                physics=sim_physics,
+                store=sim_store,
+                spec=spec,
+            )
+            return serialize_episode_summary(summary)
+
+        summary_dict = await asyncio.to_thread(_execute_headless)
+        return {"simulated": True, "summary": summary_dict}
+
     @app.post("/internal/reset")
     def reset_simulation(payload: InternalResetRequest) -> dict[str, object]:
         """Schedule a deterministic booster simulation reset."""
@@ -241,15 +392,22 @@ def create_sim_core_app() -> FastAPI:
         }
 
     @app.websocket("/internal/ws/telemetry")
-    async def ws_telemetry(websocket: WebSocket) -> None:
-        """Stream latest booster telemetry snapshots at configured cadence."""
+    async def ws_telemetry(
+        websocket: WebSocket,
+        format: str = Query(default="msgpack"),
+    ) -> None:
+        """Stream latest booster telemetry snapshots in MessagePack binary (or JSON)."""
         await websocket.accept()
         period_s = 1.0 / config.simulation.timing.telemetry_rate_hz
         runtime = runtime_holder["runtime"]
+        use_binary = format.lower() == "msgpack"
         try:
             while True:
                 payload = serialize_telemetry(runtime.get_latest_telemetry())
-                await websocket.send_json(payload)
+                if use_binary:
+                    await websocket.send_bytes(msgpack.packb(payload, use_bin_type=True))
+                else:
+                    await websocket.send_json(payload)
                 await asyncio.sleep(period_s)
         except WebSocketDisconnect:
             return

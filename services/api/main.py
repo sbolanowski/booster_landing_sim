@@ -23,12 +23,15 @@ from api.schemas import (
     ArmRequest,
     AuditEventSchema,
     BoosterCommandRequest,
+    EnvironmentConfigRequest,
     EpisodeDetailResponse,
     EpisodeSummarySchema,
     GridFinsRequest,
     HealthResponse,
     LegsRequest,
+    MissionScenarioRequest,
     OverrideRequest,
+    PropulsionConfigRequest,
     RecordingRequest,
     ResetRequest,
     SasModeRequest,
@@ -107,7 +110,7 @@ def create_api_app(
 
     queue_size = resolved_config.simulation.transport.ws_client_queue_size
     telemetry_hub = StreamHub(
-        upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/telemetry"),
+        upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/telemetry?format=msgpack"),
         queue_size=queue_size,
     )
     camera_hub = StreamHub(
@@ -151,7 +154,9 @@ def create_api_app(
     app.state.camera_hub = camera_hub
 
     async def _proxy_post(
-        path: str, json_body: dict[str, object] | None = None
+        path: str,
+        json_body: dict[str, object] | None = None,
+        timeout_s: float = _UPSTREAM_TIMEOUT_S,
     ) -> dict[str, object]:
         """Forward a control POST request to `sim_core` when running in live mode."""
         if resolved_mode != SIM_MODE_LIVE:
@@ -161,7 +166,7 @@ def create_api_app(
             )
         client = http_client_holder["client"]
         try:
-            response = await client.post(path, json=json_body)
+            response = await client.post(path, json=json_body, timeout=timeout_s)
             response.raise_for_status()
             data: dict[str, object] = response.json()
             return data
@@ -299,6 +304,36 @@ def create_api_app(
         """Spawn the live booster into an airborne approach initial state (e.g. 1 km / 500 m)."""
         return await _proxy_post("/internal/spawn", request.model_dump())
 
+    @app.get("/api/v1/system/stream-stats")
+    def get_stream_stats() -> dict[str, object]:
+        """Report binary MessagePack vs JSON streaming efficiency & connected clients."""
+        return {
+            "telemetry": telemetry_hub.stats(),
+            "cameras": camera_hub.stats(),
+        }
+
+    @app.post("/api/v1/simulation/propulsion-config")
+    async def set_propulsion_config(request: PropulsionConfigRequest) -> dict[str, object]:
+        """Configure live Merlin engine cluster (1 / 3 / 9) and optional Engine-Out fault."""
+        return await _proxy_post("/internal/propulsion-config", request.model_dump())
+
+    @app.post("/api/v1/simulation/environment")
+    async def set_environment(request: EnvironmentConfigRequest) -> dict[str, object]:
+        """Configure 3D wind shear, Dryden turbulence, Atlantic sea state, and target pad."""
+        return await _proxy_post("/internal/environment", request.model_dump())
+
+    @app.post("/api/v1/scenarios/launch")
+    async def launch_mission_scenario(request: MissionScenarioRequest) -> dict[str, object]:
+        """Launch a custom Mission Builder scenario immediately in live MuJoCo simulation."""
+        return await _proxy_post("/internal/scenarios/launch", request.model_dump(), timeout_s=10.0)
+
+    @app.post("/api/v1/scenarios/simulate")
+    async def simulate_mission_scenario(request: MissionScenarioRequest) -> dict[str, object]:
+        """Run a headless 6-DoF MuJoCo Mission Builder flight and persist it for Replay."""
+        return await _proxy_post(
+            "/internal/scenarios/simulate", request.model_dump(), timeout_s=90.0
+        )
+
     @app.post("/api/v1/simulation/recording")
     async def toggle_recording(request: RecordingRequest) -> dict[str, object]:
         """Start or stop Flight Data Recorder persistence to disk."""
@@ -335,18 +370,32 @@ def create_api_app(
         )
 
     @app.websocket("/ws/telemetry")
-    async def ws_telemetry(websocket: WebSocket) -> None:
-        """Stream live booster telemetry snapshots to a Mission Control browser client."""
+    async def ws_telemetry(
+        websocket: WebSocket,
+        format: str = Query(default="json"),
+    ) -> None:
+        """Stream live booster telemetry in compact MessagePack binary (`?format=msgpack`) or JSON."""
         await websocket.accept()
-        queue = telemetry_hub.subscribe()
-        try:
-            while True:
-                raw_payload = await queue.get()
-                await websocket.send_text(raw_payload)
-        except WebSocketDisconnect:
-            return
-        finally:
-            telemetry_hub.unsubscribe(queue)
+        if format.lower() == "msgpack":
+            bqueue = telemetry_hub.subscribe_binary()
+            try:
+                while True:
+                    raw_bin = await bqueue.get()
+                    await websocket.send_bytes(raw_bin)
+            except WebSocketDisconnect:
+                return
+            finally:
+                telemetry_hub.unsubscribe_binary(bqueue)
+        else:
+            queue = telemetry_hub.subscribe()
+            try:
+                while True:
+                    raw_payload = await queue.get()
+                    await websocket.send_text(raw_payload)
+            except WebSocketDisconnect:
+                return
+            finally:
+                telemetry_hub.unsubscribe(queue)
 
     @app.websocket("/ws/cameras")
     async def ws_cameras(websocket: WebSocket) -> None:
