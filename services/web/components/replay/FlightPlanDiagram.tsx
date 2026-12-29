@@ -68,7 +68,7 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [128, 98],
     angleDeg: 52,
     calloutSide: "left",
-    calloutXY: [72, 98],
+    calloutXY: [84, 98],
     isBurn: true,
   },
   {
@@ -78,7 +78,7 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [272, 54],
     angleDeg: 74,
     calloutSide: "left",
-    calloutXY: [192, 46],
+    calloutXY: [194, 36],
     isBurn: false,
   },
   {
@@ -98,7 +98,7 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [222, 104],
     angleDeg: 14,
     calloutSide: "right",
-    calloutXY: [262, 104],
+    calloutXY: [268, 104],
     isBurn: false,
   },
   {
@@ -108,7 +108,7 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [210, 164],
     angleDeg: -10,
     calloutSide: "right",
-    calloutXY: [262, 164],
+    calloutXY: [268, 162],
     isBurn: true,
   },
   {
@@ -118,7 +118,7 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [210, 198],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [262, 198],
+    calloutXY: [268, 198],
     isBurn: false,
   },
 ];
@@ -127,37 +127,37 @@ const FULL_LAUNCH_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
     keyword: "LC-39A LIFTOFF",
     icon: "launch",
-    arcPath: "M 54 198 C 56 168, 66 138, 88 112",
-    nodeXY: [54, 186],
+    arcPath: "M 58 198 C 60 168, 70 138, 92 114",
+    nodeXY: [58, 186],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [94, 184],
+    calloutXY: [96, 186],
     isBurn: true,
   },
   {
     keyword: "GRAVITY TURN",
     icon: "ascent",
-    arcPath: "M 88 112 C 118 86, 158 70, 200 62",
-    nodeXY: [122, 92],
+    arcPath: "M 92 114 C 122 88, 160 72, 202 62",
+    nodeXY: [124, 95],
     angleDeg: 48,
     calloutSide: "left",
-    calloutXY: [74, 92],
+    calloutXY: [88, 95],
     isBurn: true,
   },
   {
     keyword: "STAGE SEP",
     icon: "stage_sep",
-    arcPath: "M 200 62 C 254 52, 306 48, 336 52",
-    nodeXY: [224, 58],
+    arcPath: "M 202 62 C 254 52, 306 48, 336 52",
+    nodeXY: [224, 57],
     angleDeg: 66,
     calloutSide: "left",
-    calloutXY: [152, 56],
+    calloutXY: [176, 36],
     isBurn: false,
   },
   {
     keyword: "BOOSTBACK",
     icon: "boostback",
-    arcPath: "M 336 52 C 354 30, 334 12, 294 20 C 268 25, 250 38, 236 58",
+    arcPath: "M 336 52 C 354 30, 334 12, 294 20 C 268 25, 250 38, 236 60",
     nodeXY: [322, 22],
     angleDeg: -145,
     calloutSide: "right",
@@ -167,31 +167,31 @@ const FULL_LAUNCH_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
     keyword: "GRID FINS",
     icon: "grid_fins",
-    arcPath: "M 236 58 C 222 76, 214 96, 210 116",
-    nodeXY: [226, 78],
-    angleDeg: 22,
-    calloutSide: "left",
-    calloutXY: [164, 78],
+    arcPath: "M 236 60 C 222 78, 214 96, 210 112",
+    nodeXY: [221, 84],
+    angleDeg: 20,
+    calloutSide: "right",
+    calloutXY: [272, 84],
     isBurn: false,
   },
   {
     keyword: "ENTRY BURN",
     icon: "entry_burn",
-    arcPath: "M 210 116 L 210 142",
-    nodeXY: [210, 126],
+    arcPath: "M 210 112 L 210 138",
+    nodeXY: [210, 122],
     angleDeg: 6,
     calloutSide: "right",
-    calloutXY: [262, 126],
+    calloutXY: [272, 122],
     isBurn: true,
   },
   {
     keyword: "AERO GLIDE",
     icon: "aero_glide",
-    arcPath: "M 210 142 L 210 168",
-    nodeXY: [210, 155],
+    arcPath: "M 210 138 L 210 168",
+    nodeXY: [210, 156],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [262, 155],
+    calloutXY: [272, 156],
     isBurn: false,
   },
   {
@@ -201,7 +201,7 @@ const FULL_LAUNCH_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     nodeXY: [210, 194],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [262, 194],
+    calloutXY: [272, 194],
     isBurn: true,
   },
 ];
@@ -211,16 +211,16 @@ const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     keyword: "STAGE SEP",
     icon: "stage_sep",
     arcPath: "M 196 76 C 244 64, 304 54, 334 54",
-    nodeXY: [212, 74],
+    nodeXY: [212, 73],
     angleDeg: 68,
     calloutSide: "left",
-    calloutXY: [140, 74],
+    calloutXY: [148, 68],
     isBurn: false,
   },
   {
     keyword: "BOOSTBACK",
     icon: "boostback",
-    arcPath: "M 334 54 C 354 32, 334 14, 294 22 C 272 26, 254 40, 242 58",
+    arcPath: "M 334 54 C 354 32, 334 14, 294 22 C 272 26, 254 40, 240 58",
     nodeXY: [322, 24],
     angleDeg: -145,
     calloutSide: "right",
@@ -230,51 +230,51 @@ const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
     keyword: "GRID FINS",
     icon: "grid_fins",
-    arcPath: "M 242 58 C 224 80, 214 98, 210 116",
-    nodeXY: [252, 46],
+    arcPath: "M 240 58 C 224 78, 214 92, 210 104",
+    nodeXY: [248, 45],
     angleDeg: 24,
     calloutSide: "left",
-    calloutXY: [168, 44],
+    calloutXY: [176, 35],
     isBurn: false,
   },
   {
     keyword: "ENTRY BURN",
     icon: "entry_burn",
-    arcPath: "M 210 116 L 210 140",
-    nodeXY: [210, 122],
+    arcPath: "M 210 104 L 210 130",
+    nodeXY: [210, 112],
     angleDeg: 6,
     calloutSide: "right",
-    calloutXY: [262, 124],
+    calloutXY: [268, 112],
     isBurn: true,
   },
   {
     keyword: "AERO GLIDE",
     icon: "aero_glide",
-    arcPath: "M 210 140 L 210 164",
-    nodeXY: [210, 151],
+    arcPath: "M 210 130 L 210 158",
+    nodeXY: [210, 142],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [262, 151],
+    calloutXY: [268, 142],
     isBurn: false,
   },
   {
     keyword: "LANDING BURN",
     icon: "landing_burn",
-    arcPath: "M 210 164 L 210 188",
-    nodeXY: [210, 176],
+    arcPath: "M 210 158 L 210 186",
+    nodeXY: [210, 171],
     angleDeg: -12,
     calloutSide: "right",
-    calloutXY: [262, 176],
+    calloutXY: [268, 171],
     isBurn: true,
   },
   {
     keyword: "LZ-1 PAD",
     icon: "landing_zone",
-    arcPath: "M 210 188 L 210 202",
+    arcPath: "M 210 186 L 210 202",
     nodeXY: [210, 198],
     angleDeg: 0,
     calloutSide: "right",
-    calloutXY: [262, 198],
+    calloutXY: [268, 198],
     isBurn: false,
   },
 ];
@@ -303,41 +303,41 @@ const F9_ASDS_OCEAN_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
     keyword: "ENTRY BURN",
     icon: "entry_burn",
-    arcPath: "M 336 96 C 344 114, 348 128, 350 142",
-    nodeXY: [344, 118],
+    arcPath: "M 336 96 C 344 110, 348 120, 350 130",
+    nodeXY: [342, 110],
     angleDeg: -16,
     calloutSide: "left",
-    calloutXY: [288, 118],
+    calloutXY: [288, 110],
     isBurn: true,
   },
   {
     keyword: "AERO GLIDE",
     icon: "aero_glide",
-    arcPath: "M 350 142 L 352 164",
-    nodeXY: [351, 152],
+    arcPath: "M 350 130 L 352 158",
+    nodeXY: [351, 142],
     angleDeg: -6,
     calloutSide: "left",
-    calloutXY: [288, 152],
+    calloutXY: [288, 142],
     isBurn: false,
   },
   {
     keyword: "HOVERSLAM",
     icon: "landing_burn",
-    arcPath: "M 352 164 L 352 186",
-    nodeXY: [352, 175],
+    arcPath: "M 352 158 L 352 184",
+    nodeXY: [352, 171],
     angleDeg: -4,
     calloutSide: "left",
-    calloutXY: [288, 176],
+    calloutXY: [288, 171],
     isBurn: true,
   },
   {
     keyword: "ASDS-01 PAD",
     icon: "droneship",
-    arcPath: "M 352 186 L 352 200",
-    nodeXY: [352, 196],
+    arcPath: "M 352 184 L 352 200",
+    nodeXY: [352, 198],
     angleDeg: 0,
     calloutSide: "left",
-    calloutXY: [288, 199],
+    calloutXY: [288, 198],
     isBurn: false,
   },
 ];
@@ -677,8 +677,11 @@ export function FlightPlanDiagram({
 
       <rect width="460" height="220" fill="#02040a" />
 
-      {/* Launch Pad dotted ellipse & exhaust cloud (left base) */}
-      <g opacity={is75km || isAsds ? 0.35 : 0.9}>
+      {/* Launch Pad dotted ellipse & exhaust cloud (centered under launch column) */}
+      <g
+        transform={`translate(${isFullLaunch ? -8 : 0}, 0)`}
+        opacity={is75km || isAsds ? 0.35 : 0.9}
+      >
         <ellipse
           cx="66"
           cy="202"
@@ -694,6 +697,13 @@ export function FlightPlanDiagram({
           fill="rgba(148,163,184,0.28)"
         />
       </g>
+
+      {/* For Full Orbital Launch: subtle dashed Stage 2 + Payload orbital branch */}
+      {isFullLaunch && (
+        <g fill="none" stroke="rgba(147, 197, 253, 0.34)" strokeWidth="0.95" strokeDasharray="2.5 3">
+          <path d="M 224 57 C 288 49, 360 48, 434 54" />
+        </g>
+      )}
 
       {/* For 75 km RTLS Reentry: faint dashed pre-separation ascent curve + upper stage branch */}
       {is75km && (
@@ -1012,9 +1022,11 @@ export function FlightPlanDiagram({
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                {isAsds
-                  ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
-                  : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
+                {isFullLaunch
+                  ? "Falcon 9 Full Orbital Launch & RTLS — LC-39A to LZ-1 (Click any phase to seek)"
+                  : isAsds
+                    ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
+                    : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
               </span>
               <button
                 type="button"
