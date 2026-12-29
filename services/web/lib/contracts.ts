@@ -73,6 +73,7 @@ export interface PublicConfig {
     mid_extent_m?: number;
     regional_extent_m: number;
     peninsula_extent_m?: number;
+    continental_extent_m?: number;
   };
   landing_pad: {
     name: string;

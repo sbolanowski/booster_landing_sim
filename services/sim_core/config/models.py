@@ -513,7 +513,7 @@ class GroundConfig:
 
 @dataclass(frozen=True)
 class EarthMapConfig:
-    """Multi-LOD georeferenced Kennedy Space Center, Florida & global spherical Earth settings."""
+    """Multi-LOD georeferenced KSC, Florida, North America & 8K spherical Earth settings."""
 
     site_label: str
     origin_lat_deg: float
@@ -526,13 +526,15 @@ class EarthMapConfig:
     regional_zoom: int
     peninsula_extent_m: float
     peninsula_zoom: int
+    continental_extent_m: float
+    continental_zoom: int
     globe_zoom: int
     texture_size_px: int
     tile_url_template: str
     enable_remote_tiles: bool
 
     def __post_init__(self) -> None:
-        """Validate geographic origin, 5-tier LOD extents, and Web Mercator zoom bounds."""
+        """Validate geographic origin, 6-tier LOD extents, and Web Mercator zoom bounds."""
         if not (-85.0 <= self.origin_lat_deg <= 85.0):
             raise ConfigurationError("earth_map.origin_lat_deg must lie within [-85, 85].")
         if not (-180.0 <= self.origin_lon_deg <= 180.0):
@@ -543,21 +545,24 @@ class EarthMapConfig:
             < self.mid_extent_m
             < self.regional_extent_m
             < self.peninsula_extent_m
+            < self.continental_extent_m
         ):
             raise ConfigurationError(
-                "earth_map extents must satisfy 0 < local < mid < regional < peninsula."
+                "earth_map extents must satisfy "
+                "0 < local < mid < regional < peninsula < continental."
             )
         if not (
             1
             <= self.globe_zoom
-            < self.peninsula_zoom
+            <= self.continental_zoom
+            <= self.peninsula_zoom
             <= self.regional_zoom
             <= self.mid_zoom
             <= self.local_zoom
             <= 19
         ):
             raise ConfigurationError(
-                "earth_map zooms must satisfy 1 <= globe < peninsula <= regional <= mid <= local."
+                "earth_map zooms must be monotonically ordered within [1, 19]."
             )
         if self.texture_size_px < MIN_IMAGE_DIMENSION_PX:
             raise ConfigurationError("earth_map.texture_size_px is too small.")
