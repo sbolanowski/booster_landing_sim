@@ -709,6 +709,7 @@ export function BoosterViewport3D({
     });
     const atmoMesh = new THREE.Mesh(atmoGeom, atmoMat);
     atmoMesh.position.copy(earthMesh.position);
+    atmoMesh.renderOrder = 8;
     scene.add(atmoMesh);
 
     const atmoInnerGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.0014, 128, 96);
@@ -745,6 +746,7 @@ export function BoosterViewport3D({
     });
     const atmoInnerMesh = new THREE.Mesh(atmoInnerGeom, atmoInnerMat);
     atmoInnerMesh.position.copy(earthMesh.position);
+    atmoInnerMesh.renderOrder = 8;
     scene.add(atmoInnerMesh);
 
     // 2. Seamless 5-Tier Curvature-Conformed, Alpha-Feathered Satellite Patches
@@ -957,33 +959,63 @@ export function BoosterViewport3D({
     nozzleBell.position.y = -nozzleLen / 2;
     tvcPivot.add(nozzleBell);
 
+    const outerPlumeLen = 13.5;
+    const outerPlumeGeom = new THREE.ConeGeometry(nozzleR * 1.65, outerPlumeLen, 28, 1, true);
+    // Point apex AWAY from nozzle (-Y) and anchor base directly at nozzle exit (y = 0)
+    // so throttle scaling never detaches the plume or clips into the octaweb!
+    outerPlumeGeom.rotateX(Math.PI);
+    outerPlumeGeom.translate(0, -outerPlumeLen / 2, 0);
     const outerPlumeMat = new THREE.MeshBasicMaterial({
       color: "#fb923c",
       transparent: true,
       opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const outerPlume = new THREE.Mesh(
-      new THREE.ConeGeometry(nozzleR * 1.55, 11.5, 24, 1, true),
-      outerPlumeMat
-    );
-    outerPlume.rotation.x = Math.PI;
-    outerPlume.position.y = -nozzleLen - 5.75;
+    const outerPlume = new THREE.Mesh(outerPlumeGeom, outerPlumeMat);
+    outerPlume.position.y = -nozzleLen + 0.08;
+    // Render AFTER all transparent Earth LOD patches (1..5), atmosphere (8), and lines (10..11)
+    // so dark ocean / terrain patches never overwrite or clip the engine exhaust plume!
+    outerPlume.renderOrder = 15;
+    outerPlume.frustumCulled = false;
     tvcPivot.add(outerPlume);
 
+    const corePlumeLen = 7.4;
+    const corePlumeGeom = new THREE.ConeGeometry(nozzleR * 0.92, corePlumeLen, 24);
+    corePlumeGeom.rotateX(Math.PI);
+    corePlumeGeom.translate(0, -corePlumeLen / 2, 0);
     const corePlumeMat = new THREE.MeshBasicMaterial({
       color: "#fef08a",
       transparent: true,
       opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
-    const corePlume = new THREE.Mesh(
-      new THREE.ConeGeometry(nozzleR * 0.85, 6.2, 20),
-      corePlumeMat
-    );
-    corePlume.rotation.x = Math.PI;
-    corePlume.position.y = -nozzleLen - 3.1;
+    const corePlume = new THREE.Mesh(corePlumeGeom, corePlumeMat);
+    corePlume.position.y = -nozzleLen + 0.06;
+    corePlume.renderOrder = 16;
+    corePlume.frustumCulled = false;
     tvcPivot.add(corePlume);
+
+    const vacGlowLen = 19.0;
+    const vacGlowGeom = new THREE.ConeGeometry(nozzleR * 2.8, vacGlowLen, 28, 1, true);
+    vacGlowGeom.rotateX(Math.PI);
+    vacGlowGeom.translate(0, -vacGlowLen / 2, 0);
+    const vacGlowMat = new THREE.MeshBasicMaterial({
+      color: "#f97316",
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const vacGlowPlume = new THREE.Mesh(vacGlowGeom, vacGlowMat);
+    vacGlowPlume.position.y = -nozzleLen + 0.1;
+    vacGlowPlume.renderOrder = 14;
+    vacGlowPlume.frustumCulled = false;
+    tvcPivot.add(vacGlowPlume);
 
     boosterGroup.add(tvcPivot);
 
@@ -992,6 +1024,7 @@ export function BoosterViewport3D({
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
     const plasmaSheath = new THREE.Mesh(
@@ -1007,6 +1040,8 @@ export function BoosterViewport3D({
       plasmaMat
     );
     plasmaSheath.position.y = baseY + 1.2;
+    plasmaSheath.renderOrder = 14;
+    plasmaSheath.frustumCulled = false;
     boosterGroup.add(plasmaSheath);
 
     const finY = bCfg?.grid_fin_z_from_com_m ?? 18.2;
@@ -1160,6 +1195,7 @@ export function BoosterViewport3D({
     const apogeeMarkerMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
     const apogeeMarker = new THREE.Mesh(apogeeMarkerGeom, apogeeMarkerMat);
     apogeeMarker.visible = false;
+    apogeeMarker.renderOrder = 12;
     scene.add(apogeeMarker);
 
     const impactRingGeom = new THREE.RingGeometry(0.75, 1.0, 48);
@@ -1168,10 +1204,12 @@ export function BoosterViewport3D({
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.9,
+      depthWrite: false,
     });
     const impactRing = new THREE.Mesh(impactRingGeom, impactRingMat);
     impactRing.rotation.x = -Math.PI / 2;
     impactRing.visible = false;
+    impactRing.renderOrder = 9;
     scene.add(impactRing);
 
     // Vertical Drop-Line & Ground Target Footprint Ring on LZ-1
@@ -1186,9 +1224,11 @@ export function BoosterViewport3D({
       gapSize: 0.5,
       transparent: true,
       opacity: 0.85,
+      depthWrite: false,
     });
     const dropLine = new THREE.Line(dropLineGeometry, dropLineMaterial);
     dropLine.frustumCulled = false;
+    dropLine.renderOrder = 9;
     dropLine.computeLineDistances();
     scene.add(dropLine);
 
@@ -1198,10 +1238,12 @@ export function BoosterViewport3D({
       side: THREE.DoubleSide,
       transparent: true,
       opacity: 0.85,
+      depthWrite: false,
     });
     const dropRing = new THREE.Mesh(dropRingGeometry, dropRingMaterial);
     dropRing.rotation.x = -Math.PI / 2;
     dropRing.position.set(0, 0.34, 0);
+    dropRing.renderOrder = 9;
     scene.add(dropRing);
 
     const padCenterX = config?.landing_pad.center_m[0] ?? 0;
@@ -1372,16 +1414,26 @@ export function BoosterViewport3D({
           latest.safety.propulsion_armed && !latest.safety.fts_active && throttle > 0.015;
         outerPlume.visible = armedActive;
         corePlume.visible = armedActive;
+        vacGlowPlume.visible = armedActive;
         if (armedActive) {
           const jitter = 0.94 + 0.12 * Math.sin(nowMs * 0.045);
-          const plumeScale = (0.45 + 0.85 * throttle) * jitter;
-          outerPlume.scale.set(1, plumeScale, 1);
-          corePlume.scale.set(1, plumeScale, 1);
-          outerPlumeMat.opacity = Math.min(0.88, 0.35 + 0.55 * throttle);
-          corePlumeMat.opacity = Math.min(0.96, 0.5 + 0.45 * throttle);
+          const vacFactor = 1.0 - Math.exp(-Math.max(0, latest.pose.agl_m) / 14000.0);
+          const widthScale = 1.0 + 0.55 * vacFactor;
+          const plumeScale = (0.48 + 0.92 * throttle) * (1.0 + 0.35 * vacFactor) * jitter;
+          outerPlume.scale.set(widthScale, plumeScale, widthScale);
+          corePlume.scale.set(1.0 + 0.25 * vacFactor, plumeScale * 0.95, 1.0 + 0.25 * vacFactor);
+          vacGlowPlume.scale.set(
+            widthScale * (1.05 + 0.55 * vacFactor),
+            plumeScale * (1.1 + 0.25 * vacFactor),
+            widthScale * (1.05 + 0.55 * vacFactor)
+          );
+          outerPlumeMat.opacity = Math.min(0.86, 0.36 + 0.52 * throttle);
+          corePlumeMat.opacity = Math.min(0.98, 0.58 + 0.40 * throttle);
+          vacGlowMat.opacity = Math.min(0.42, (0.14 + 0.26 * vacFactor) * throttle);
         } else {
           outerPlumeMat.opacity = 0;
           corePlumeMat.opacity = 0;
+          vacGlowMat.opacity = 0;
         }
 
         const pIdx = latest.aerothermal.plasma_index;
@@ -1800,6 +1852,12 @@ export function BoosterViewport3D({
       impactRingMat.dispose();
       orbitalBeaconGeom.dispose();
       orbitalBeaconMat.dispose();
+      outerPlumeGeom.dispose();
+      outerPlumeMat.dispose();
+      corePlumeGeom.dispose();
+      corePlumeMat.dispose();
+      vacGlowGeom.dispose();
+      vacGlowMat.dispose();
       dropLineGeometry.dispose();
       dropLineMaterial.dispose();
       dropRingGeometry.dispose();
