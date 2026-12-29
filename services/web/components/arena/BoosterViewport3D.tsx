@@ -1422,13 +1422,15 @@ export function BoosterViewport3D({
     let lastPacketRecvMs = performance.now();
     let lastFrameMs = performance.now();
 
-    // Smoothly damped 60/120 FPS targets for Apogee & Impact markers (eliminates 10 Hz lag/doubling)
+    // Smoothly damped 60/120 FPS Apogee target & exact Predicted-Arc tip lock for Impact Ring
     const apogeeTargetPos = new THREE.Vector3();
     let apogeeSmoothInit = false;
-    const impactTargetPos = new THREE.Vector3();
-    let impactSmoothInit = false;
+    const predEndLocal = new THREE.Vector3();
+    let predHasImpact = false;
 
-    // Floating-origin anchor so Line2 GPU Float32 vertices stay near (0,0,0) even at 124 km!
+    // Stable per-run anchor so historical Line2 vertices NEVER tremble/shimmer on tick!
+    let trailAnchorInit = false;
+    let trailAnchorRunId = "";
     const trailOrigin = new THREE.Vector3();
     let activeTrailGeom = trailGeometry;
     let activePredGeom = predArcGeometry;
@@ -1503,7 +1505,6 @@ export function BoosterViewport3D({
             smoothInitialized = true;
             followInitialized = false;
             apogeeSmoothInit = false;
-            impactSmoothInit = false;
             lastPredSeq = -1;
           } else {
             // C^1-continuous Cubic Hermite spline using real physical velocity tangents!
@@ -1674,6 +1675,7 @@ export function BoosterViewport3D({
           predArcLine.visible = false;
           apogeeMarker.visible = false;
           impactRing.visible = false;
+          predHasImpact = false;
         } else if (latest.seq !== lastPredSeq || !predArcLine.visible) {
           lastPredSeq = latest.seq;
           if (latest.pose.agl_m > 1.2 || speed > 1.5) {
@@ -1699,11 +1701,17 @@ export function BoosterViewport3D({
               let prevZ = 0;
               for (let i = 0; i < pCount; i++) {
                 const [ex, ey, ez] = pred.pointsEnu[i];
-                const [vx, vy, vz] = enuToThreeCurvedCoords(ex, ey, ez);
+                // Clamp ground contact cleanly to pad/deck elevation (+0.36 m) so the
+                // cyan arc terminates right on the surface instead of poking below the deck.
+                const [vx, vy, vz] = enuToThreeCurvedCoords(ex, ey, Math.max(0.36, ez));
                 const lx = vx - ox;
                 const ly = vy - oy;
                 const lz = vz - oz;
-                if (i === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0) {
+                if (
+                  i === 0 ||
+                  i === pCount - 1 ||
+                  Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0
+                ) {
                   predArcRawCoords[written * 3] = lx;
                   predArcRawCoords[written * 3 + 1] = ly;
                   predArcRawCoords[written * 3 + 2] = lz;
@@ -1759,14 +1767,26 @@ export function BoosterViewport3D({
                   activePredGeom.dispose();
                   activePredGeom = nextPredGeom;
                   predArcLine.visible = true;
+
+                  // Exact final vertex of predArcLine so impactRing stays 100% locked to the tip
+                  const lastIdx = (smoothCount - 1) * 3;
+                  predEndLocal.set(
+                    predArcSmoothCoords[lastIdx],
+                    predArcSmoothCoords[lastIdx + 1],
+                    predArcSmoothCoords[lastIdx + 2]
+                  );
+                  predHasImpact = Boolean(pred.impactEnu);
                 } else {
                   predArcLine.visible = false;
+                  predHasImpact = false;
                 }
               } else {
                 predArcLine.visible = false;
+                predHasImpact = false;
               }
             } else {
               predArcLine.visible = false;
+              predHasImpact = false;
             }
 
             // Compare spherical altitude (fixes curvature offset at 124 km downrange!) and strictly
@@ -1790,31 +1810,16 @@ export function BoosterViewport3D({
               apogeeSmoothInit = false;
             }
 
-            if (pred.impactEnu) {
-              const impThree = enuToThree(...pred.impactEnu);
-              impactTargetPos.set(
-                impThree.x,
-                earthSurfaceYAt(impThree.x, impThree.z, 0.6),
-                impThree.z
-              );
-              if (!impactSmoothInit) {
-                impactRing.position.copy(impactTargetPos);
-                impactSmoothInit = true;
-              }
-              impactRing.visible = true;
-            } else {
-              impactRing.visible = false;
-              impactSmoothInit = false;
-            }
+            impactRing.visible = predArcLine.visible && predHasImpact;
           } else {
             predArcLine.visible = false;
             apogeeMarker.visible = false;
             apogeeSmoothInit = false;
             impactRing.visible = false;
-            impactSmoothInit = false;
+            predHasImpact = false;
           }
         }
-        // Keep predicted arc glued to smoothPos & damp markers smoothly at 60/120 FPS
+        // Keep predicted arc glued to smoothPos & lock impactRing strictly to the exact arc end
         const markerAlpha = 1 - Math.exp(-16 * frameDt);
         if (predArcLine.visible) {
           predArcLine.position.copy(smoothPos);
@@ -1827,13 +1832,20 @@ export function BoosterViewport3D({
           );
           apogeeMarker.scale.setScalar(apScale);
         }
-        if (impactRing.visible) {
-          impactRing.position.lerp(impactTargetPos, markerAlpha);
+        if (predArcLine.visible && predHasImpact) {
+          impactRing.visible = true;
+          impactRing.position.copy(smoothPos).add(predEndLocal);
+          impactRing.position.y = Math.max(
+            impactRing.position.y,
+            earthSurfaceYAt(impactRing.position.x, impactRing.position.z, 0.36)
+          );
           const impScale = Math.max(
-            4.0,
-            Math.min(220_000, camera.position.distanceTo(impactRing.position) * 0.014)
+            2.6,
+            Math.min(220_000, camera.position.distanceTo(impactRing.position) * 0.012)
           );
           impactRing.scale.setScalar(impScale);
+        } else {
+          impactRing.visible = false;
         }
 
         // Camera Modes: Follow uses exact delta-tracking + altitude-adaptive surface tilt
@@ -1978,8 +1990,9 @@ export function BoosterViewport3D({
         }
       }
 
-      // Render persistent entire-flight flown trajectory curve using floating-origin Line2 ribbon,
-      // trimmed cleanly at the 1.8 m booster clearance capsule so it never pierces the fuselage!
+      // Render persistent entire-flight flown trajectory curve using a STABLE anchor origin
+      // (frozen to the active landing target so past vertices NEVER tremble/shimmer on tick!)
+      // while trimming cleanly at the 1.8 m oriented booster clearance capsule.
       const trailAcc = persistentTrailRef.current;
       const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
@@ -1996,57 +2009,61 @@ export function BoosterViewport3D({
         lastTrailRunId = trailAcc.runId;
         lastTrailSimTime = trailAcc.lastSimTime;
 
-        // Anchor floating origin at current smoothPos so near-booster segments have full precision
-        trailOrigin.copy(smoothPos);
-        trailLine.position.copy(trailOrigin);
+        // Anchor trailOrigin ONCE per run at the active landing pad (LZ-1 or ASDS-01) so
+        // historical points remain bit-for-bit stationary in world space with sub-mm precision!
+        if (!trailAnchorInit || trailAnchorRunId !== trailAcc.runId) {
+          const isAsdsTrail = trailAcc.runId === ASDS_OCISLY_RUN_ID;
+          const ax = isAsdsTrail ? ASDS_OCISLY_X_M : 0;
+          const az = isAsdsTrail ? -ASDS_OCISLY_Y_M : 0;
+          trailOrigin.set(ax, earthSurfaceYAt(ax, az, 0), az);
+          trailLine.position.copy(trailOrigin);
+          trailAnchorInit = true;
+          trailAnchorRunId = trailAcc.runId;
+        }
 
-        let written = 0;
-        let prevX = Number.NaN;
-        let prevY = Number.NaN;
-        let prevZ = Number.NaN;
-        // Include history strictly up to count-2 (before current packet) so tip never folds back
+        // Write immutable persisted points directly (already >= 1.2 m spaced -> deterministic!)
         const histEnd = smoothInitialized ? Math.max(1, count - 1) : count;
+        let written = 0;
         for (let i = 0; i < histEnd; i++) {
           const [px, py, pz] = persistedPts[i];
           const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
-          const lx = vx - trailOrigin.x;
-          const ly = vy - trailOrigin.y;
-          const lz = vz - trailOrigin.z;
-          if (written === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.8) {
-            trailRawCoords[written * 3] = lx;
-            trailRawCoords[written * 3 + 1] = ly;
-            trailRawCoords[written * 3 + 2] = lz;
-            prevX = lx;
-            prevY = ly;
-            prevZ = lz;
-            written++;
-          }
+          trailRawCoords[written * 3] = vx - trailOrigin.x;
+          trailRawCoords[written * 3 + 1] = vy - trailOrigin.y;
+          trailRawCoords[written * 3 + 2] = vz - trailOrigin.z;
+          written++;
         }
         // Final raw point aims cleanly toward booster center before trimming at 1.8 m hull gap
         if (smoothInitialized) {
-          trailRawCoords[written * 3] = 0;
-          trailRawCoords[written * 3 + 1] = 0;
-          trailRawCoords[written * 3 + 2] = 0;
+          trailRawCoords[written * 3] = smoothPos.x - trailOrigin.x;
+          trailRawCoords[written * 3 + 1] = smoothPos.y - trailOrigin.y;
+          trailRawCoords[written * 3 + 2] = smoothPos.z - trailOrigin.z;
           written++;
         }
 
         if (written >= 2) {
+          // Use subdivisions=2 so stride stays strictly 1 across all 3,200 points (zero jumping!)
           const smoothCount = writeCatmullRomCurve(
             trailRawCoords,
             written,
             trailSmoothCoords,
             trailSmoothMaxPts,
-            3
+            2
           );
           // Trim trailing end cleanly at 1.8 m outside the booster's oriented capsule
+          const boosterLocalX = smoothPos.x - trailOrigin.x;
+          const boosterLocalY = smoothPos.y - trailOrigin.y;
+          const boosterLocalZ = smoothPos.z - trailOrigin.z;
           const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
           const tCapSMin = baseY - nozzleLen + radius;
           const tCapSMax = topY - radius;
           const tCapClearR = radius + 1.8;
           const trailDistCap = (lx: number, ly: number, lz: number): number => {
-            const proj = lx * trailAxis.x + ly * trailAxis.y + lz * trailAxis.z;
+            const dx = lx - boosterLocalX;
+            const dy = ly - boosterLocalY;
+            const dz = lz - boosterLocalZ;
+            const proj = dx * trailAxis.x + dy * trailAxis.y + dz * trailAxis.z;
             const s = Math.max(tCapSMin, Math.min(tCapSMax, proj));
-            return Math.hypot(lx - trailAxis.x * s, ly - trailAxis.y * s, lz - trailAxis.z * s);
+            return Math.hypot(dx - trailAxis.x * s, dy - trailAxis.y * s, dz - trailAxis.z * s);
           };
 
           let lastOut = -1;
@@ -2105,10 +2122,9 @@ export function BoosterViewport3D({
         }
       }
 
-      // Drive gentle per-star scintillation twinkling, Atlantic ocean waves & atmosphere fade
-      const animSec = performance.now() * 0.001;
-      starUniforms.uTime.value = animSec;
-      asdsAssembly.oceanUniforms.uTime.value = animSec;
+      // Drive gentle per-star scintillation twinkling, Atlantic ocean wave drift & atmosphere fade
+      starUniforms.uTime.value = performance.now() * 0.001;
+      asdsAssembly.update(frameDt);
 
       const smoothstep = (e0: number, e1: number, x: number): number => {
         const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
@@ -2285,7 +2301,7 @@ export function BoosterViewport3D({
   const modes: ReadonlyArray<{ id: CameraMode; label: string }> = [
     { id: "orbit", label: "Free Orbit" },
     { id: "follow", label: "Follow" },
-    { id: "pad", label: isAsdsActive ? "OCISLY Ship" : "LZ-1 Pad" },
+    { id: "pad", label: isAsdsActive ? "ASDS-01 Deck" : "LZ-1 Pad" },
     { id: "top", label: "Top-Down" },
     { id: "coast", label: "KSC Coast" },
     { id: "globe", label: "Full Earth" },
