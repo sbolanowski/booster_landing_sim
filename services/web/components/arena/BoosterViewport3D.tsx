@@ -453,9 +453,9 @@ export function BoosterViewport3D({
       color: "#040914",
       emissive: "#000000",
       emissiveIntensity: 0.0,
-      specular: new THREE.Color("#1d4ed8"),
-      shininess: 20,
-      bumpScale: 24000,
+      specular: new THREE.Color("#091326"),
+      shininess: 6,
+      bumpScale: 3.2,
     });
     const earthMesh = new THREE.Mesh(earthGeom, earthMat);
     earthMesh.position.set(0, -EARTH_RADIUS_M - 24.0, 0);

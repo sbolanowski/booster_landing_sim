@@ -508,7 +508,7 @@ def _fetch_equirectangular_globe(
         borderMode=cv2.BORDER_WRAP,
     )
 
-    # Generate compact 2048x1024 topographic relief bump map (0 on ocean, raised on land ridges)
+    # Generate compact 2048x1024 smooth lossless topographic relief bump map (0 on ocean)
     bump_w = min(2048, eq_w)
     bump_h = bump_w // 2
     b_xs = (np.arange(bump_w, dtype=np.float32) + 0.5) / bump_w * (merc_size - 1)
@@ -526,6 +526,10 @@ def _fetch_equirectangular_globe(
         interpolation=cv2.INTER_LINEAR,
         borderMode=cv2.BORDER_WRAP,
     )
+    # Gentle smoothing prevents harsh micro-facets while keeping oceans strictly flat 0
+    ocean_flat = bump_eq < 3
+    bump_eq = cv2.GaussianBlur(bump_eq, (3, 3), 0.7)
+    bump_eq[ocean_flat] = 0
 
     north_cap_rows = round(((90.0 - 85.05) / 180.0) * eq_h)
     if north_cap_rows > 0:
@@ -643,7 +647,8 @@ def ensure_cape_canaveral_maps(
         "continental": gen_dir / "cape_canaveral_continental.jpg",
         "globe": gen_dir / "cape_canaveral_globe.jpg",
     }
-    bump_path = gen_dir / "cape_canaveral_globe_bump.jpg"
+    # Keep globe_bump as lossless PNG to guarantee zero 8x8 JPEG block artifacts on coastlines
+    bump_path = gen_dir / "cape_canaveral_globe_bump.png"
     sources: dict[str, str] = {}
 
     for layer, target_path in layer_files.items():
