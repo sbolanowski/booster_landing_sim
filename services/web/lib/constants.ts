@@ -32,7 +32,7 @@ export const RAD_TO_DEG = 180 / Math.PI;
 export const DEG_TO_RAD = Math.PI / 180;
 export const FULL_CIRCLE_DEG = 360;
 export const REPLAY_TICK_BASE_HZ = 20;
-export const REPLAY_SPEED_OPTIONS = [0.5, 1, 2, 4] as const;
+export const REPLAY_SPEED_OPTIONS = [0.5, 1, 2, 4, 8] as const;
 
 export const BURN_PULSE_DURATION_MS = 1400;
 export const BURN_PULSE_VZ_MPS = 5.5;

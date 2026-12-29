@@ -31,6 +31,7 @@ interface BoosterViewport3DProps {
   cameras?: CameraBundle | null;
   expectedMarkerIds?: number[];
   showCameraPipControls?: boolean;
+  defaultCameraMode?: CameraMode;
   className?: string;
 }
 
@@ -289,11 +290,12 @@ export function BoosterViewport3D({
   cameras = null,
   expectedMarkerIds = [0, 1, 2, 3, 4, 5, 6, 7],
   showCameraPipControls = false,
+  defaultCameraMode = "orbit",
   className = "h-full",
 }: BoosterViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
-  const [cameraMode, setCameraMode] = useState<CameraMode>("orbit");
-  const cameraModeRef = useRef<CameraMode>("orbit");
+  const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
+  const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const telemetryRecvMsRef = useRef<number>(0);
   const trailRef = useRef<TelemetryFrame[]>([]);
@@ -1117,6 +1119,7 @@ export function BoosterViewport3D({
     const prevFollowPos = new THREE.Vector3();
     const followDelta = new THREE.Vector3();
     let lastPredSeq = -1;
+    let lastRunId = "";
 
     const animate = () => {
       animId = window.requestAnimationFrame(animate);
@@ -1146,11 +1149,13 @@ export function BoosterViewport3D({
           predPos.copy(rawPos);
         }
 
-        if (!smoothInitialized || rawPos.distanceTo(smoothPos) > 120) {
+        if (!smoothInitialized || latest.run_id !== lastRunId || rawPos.distanceTo(smoothPos) > 120) {
+          lastRunId = latest.run_id;
           smoothPos.copy(rawPos);
           smoothQuat.copy(targetQuat);
           smoothInitialized = true;
           followInitialized = false;
+          lastPredSeq = -1;
         } else {
           const posAlpha = 1 - Math.exp(-28 * frameDt);
           const rotAlpha = 1 - Math.exp(-24 * frameDt);
