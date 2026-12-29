@@ -2,7 +2,7 @@
 
 import { BoosterViewport3D } from "@/components/arena/BoosterViewport3D";
 import { ReplayPanel } from "@/components/replay/ReplayPanel";
-import { TelemetryCharts } from "@/components/sensors/TelemetryCharts";
+import { SpaceXBroadcastOverlay } from "@/components/replay/SpaceXBroadcastOverlay";
 import type { PublicConfig } from "@/lib/contracts";
 import type { ReplayPlayerState } from "@/lib/hooks/useReplayPlayer";
 
@@ -11,9 +11,15 @@ interface ReplayViewProps {
   replay: ReplayPlayerState;
 }
 
-/** Full-screen Replay & Audit layout pairing Flight Data Recorder controls with 3D Falcon Twin. */
+/**
+ * Full-screen Replay & Flight Plans layout pairing the mission selector & phases
+ * inspector with a full-height 3D Falcon Twin and SpaceX live webcast bottom overlay.
+ */
 export function ReplayView({ config, replay }: ReplayViewProps) {
   const selectedEp = replay.episodes.find((ep) => ep.run_id === replay.selectedRunId);
+  const currentSimTimeS = replay.currentFrame?.sim_time_s ?? 0;
+  const totalDurationS = selectedEp?.duration_s ?? 0;
+
   return (
     <div className="grid h-full min-h-0 grid-cols-12 gap-2.5">
       <div className="col-span-12 min-h-0 overflow-hidden lg:col-span-4">
@@ -22,8 +28,8 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
           selectedRunId={replay.selectedRunId}
           totalFrames={replay.frames.length}
           currentIndex={replay.currentIndex}
-          currentSimTimeS={replay.currentFrame?.sim_time_s ?? 0}
-          totalDurationS={selectedEp?.duration_s ?? 0}
+          currentSimTimeS={currentSimTimeS}
+          totalDurationS={totalDurationS}
           isPlaying={replay.isPlaying}
           speedMultiplier={replay.speedMultiplier}
           events={replay.events}
@@ -37,18 +43,23 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
           onChangeSpeed={replay.setSpeedMultiplier}
         />
       </div>
-      <div className="col-span-12 grid min-h-0 grid-rows-12 gap-2.5 lg:col-span-8">
-        <div className="row-span-7 min-h-0">
-          <BoosterViewport3D
-            telemetry={replay.currentFrame}
-            config={config}
-            trail={replay.trailSlice}
-            defaultCameraMode="follow"
-          />
-        </div>
-        <div className="row-span-5 min-h-0 overflow-hidden">
-          <TelemetryCharts history={replay.historyWindow} />
-        </div>
+      <div className="col-span-12 min-h-0 lg:col-span-8">
+        <BoosterViewport3D
+          telemetry={replay.currentFrame}
+          config={config}
+          trail={replay.trailSlice}
+          defaultCameraMode="follow"
+          hideBottomLegend
+          bottomOverlay={
+            <SpaceXBroadcastOverlay
+              telemetry={replay.currentFrame}
+              episode={selectedEp}
+              events={replay.events}
+              currentSimTimeS={currentSimTimeS}
+              totalDurationS={totalDurationS}
+            />
+          }
+        />
       </div>
     </div>
   );
