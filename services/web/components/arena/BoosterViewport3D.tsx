@@ -452,79 +452,76 @@ export function BoosterViewport3D({
 
   useEffect(() => {
     telemetryRef.current = telemetry;
-    if (!telemetry) return;
-
+    trailRef.current = trail;
     const acc = persistentTrailRef.current;
-    const isRunChangedOrScrubBack =
+
+    if (trail.length > 0) {
+      const lastFrame = trail[trail.length - 1];
+      const needsFullRebuild =
+        lastFrame.run_id !== acc.runId ||
+        lastFrame.sim_time_s < acc.lastSimTime - 0.15 ||
+        lastFrame.sim_time_s > acc.lastSimTime + 1.5 ||
+        acc.points.length <= 1;
+
+      if (needsFullRebuild) {
+        persistentTrailRef.current = {
+          runId: lastFrame.run_id,
+          lastSimTime: lastFrame.sim_time_s,
+          points: buildSpacedPoints(trail),
+        };
+      } else if (lastFrame.sim_time_s > acc.lastSimTime) {
+        const pts = acc.points;
+        // Scan backward to find first frame newer than acc.lastSimTime (O(delta) instead of O(N))
+        let startIdx = trail.length - 1;
+        while (startIdx > 0 && trail[startIdx - 1].sim_time_s > acc.lastSimTime) {
+          startIdx--;
+        }
+        for (let i = startIdx; i < trail.length; i++) {
+          const f = trail[i];
+          if (f.sim_time_s <= acc.lastSimTime) continue;
+          const last = pts[pts.length - 1];
+          if (
+            !last ||
+            Math.hypot(f.pose.x - last[0], f.pose.y - last[1], f.pose.z - last[2]) >= 1.5
+          ) {
+            if (pts.length < TRAIL_MAX_POINTS) {
+              pts.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
+            }
+          }
+        }
+        acc.lastSimTime = lastFrame.sim_time_s;
+      }
+      return;
+    }
+
+    if (!telemetry) return;
+    if (
       telemetry.run_id !== acc.runId ||
       telemetry.sim_time_s < acc.lastSimTime - 0.15 ||
-      (telemetry.sim_time_s < 0.15 && acc.points.length > 5);
-
-    if (isRunChangedOrScrubBack) {
+      (telemetry.sim_time_s < 0.15 && acc.points.length > 5)
+    ) {
       acc.runId = telemetry.run_id;
       acc.lastSimTime = telemetry.sim_time_s;
-      const incomingTrail = trailRef.current;
-      if (
-        incomingTrail.length > 1 &&
-        incomingTrail[incomingTrail.length - 1]?.run_id === telemetry.run_id
-      ) {
-        acc.points = buildSpacedPoints(incomingTrail);
-      } else {
-        acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]];
-      }
+      acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]];
       return;
     }
 
     acc.lastSimTime = telemetry.sim_time_s;
     const pts = acc.points;
     const last = pts[pts.length - 1];
-    const dist = last
-      ? Math.hypot(
-          telemetry.pose.x - last[0],
-          telemetry.pose.y - last[1],
-          telemetry.pose.z - last[2]
-        )
-      : Infinity;
-    if (dist >= 1.5 && pts.length < TRAIL_MAX_POINTS) {
-      pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]);
-    }
-  }, [telemetry]);
-
-  useEffect(() => {
-    trailRef.current = trail;
-    if (trail.length === 0) return;
-    const lastFrame = trail[trail.length - 1];
-    const acc = persistentTrailRef.current;
-    // Only full-rebuild on run switch, backward scrub, or cold start; forward playback
-    // appends strictly spaced points so fast 4x/8x playback never causes trail jumps/flicker!
     if (
-      lastFrame.run_id !== acc.runId ||
-      lastFrame.sim_time_s < acc.lastSimTime - 0.15 ||
-      acc.points.length <= 1
+      !last ||
+      Math.hypot(
+        telemetry.pose.x - last[0],
+        telemetry.pose.y - last[1],
+        telemetry.pose.z - last[2]
+      ) >= 1.5
     ) {
-      persistentTrailRef.current = {
-        runId: lastFrame.run_id,
-        lastSimTime: lastFrame.sim_time_s,
-        points: buildSpacedPoints(trail),
-      };
-    } else if (lastFrame.sim_time_s > acc.lastSimTime) {
-      const pts = acc.points;
-      for (let i = 0; i < trail.length; i++) {
-        const f = trail[i];
-        if (f.sim_time_s <= acc.lastSimTime) continue;
-        const last = pts[pts.length - 1];
-        if (
-          !last ||
-          Math.hypot(f.pose.x - last[0], f.pose.y - last[1], f.pose.z - last[2]) >= 1.5
-        ) {
-          if (pts.length < TRAIL_MAX_POINTS) {
-            pts.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
-          }
-        }
+      if (pts.length < TRAIL_MAX_POINTS) {
+        pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]);
       }
-      acc.lastSimTime = lastFrame.sim_time_s;
     }
-  }, [trail]);
+  }, [telemetry, trail]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -2309,13 +2306,22 @@ export function BoosterViewport3D({
             const ez = az + (bz - az) * tHit;
             const tipLen = Math.hypot(ex - ax, ey - ay, ez - az);
             if (tipLen >= 0.25) {
-              for (let k = 0; k < TRAIL_TIP_PTS; k++) {
-                const u = k / (TRAIL_TIP_PTS - 1);
-                trailTipCoords[k * 3] = ax + (ex - ax) * u;
-                trailTipCoords[k * 3 + 1] = ay + (ey - ay) * u;
-                trailTipCoords[k * 3 + 2] = az + (ez - az) * u;
+              const tipAttr = trailTipGeometry.getAttribute(
+                "instanceStart"
+              ) as THREE.InterleavedBufferAttribute;
+              const arr = tipAttr.data.array as Float32Array;
+              for (let seg = 0; seg < TRAIL_TIP_PTS - 1; seg++) {
+                const u0 = seg / (TRAIL_TIP_PTS - 1);
+                const u1 = (seg + 1) / (TRAIL_TIP_PTS - 1);
+                const base = seg * 6;
+                arr[base + 0] = ax + (ex - ax) * u0;
+                arr[base + 1] = ay + (ey - ay) * u0;
+                arr[base + 2] = az + (ez - az) * u0;
+                arr[base + 3] = ax + (ex - ax) * u1;
+                arr[base + 4] = ay + (ey - ay) * u1;
+                arr[base + 5] = az + (ez - az) * u1;
               }
-              trailTipGeometry.setPositions(trailTipCoords);
+              tipAttr.data.needsUpdate = true;
               trailTipLine.visible = true;
             } else {
               trailTipLine.visible = false;
