@@ -1153,11 +1153,15 @@ export function BoosterViewport3D({
     const orbitalBeaconMat = new THREE.MeshBasicMaterial({
       color: "#facc15",
       side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.98,
       depthWrite: false,
     });
     const orbitalBeaconOutlineGeom = new THREE.EdgesGeometry(orbitalBeaconGeom);
     const orbitalBeaconOutlineMat = new THREE.LineBasicMaterial({
       color: "#020617",
+      transparent: true,
+      opacity: 0.95,
       depthWrite: false,
     });
     const orbitalBeacon = new THREE.Mesh(orbitalBeaconGeom, orbitalBeaconMat);
@@ -1165,9 +1169,10 @@ export function BoosterViewport3D({
       orbitalBeaconOutlineGeom,
       orbitalBeaconOutlineMat
     );
+    orbitalBeaconOutline.renderOrder = 26;
     orbitalBeacon.add(orbitalBeaconOutline);
     orbitalBeacon.visible = false;
-    orbitalBeacon.renderOrder = 18;
+    orbitalBeacon.renderOrder = 25;
     orbitalBeacon.frustumCulled = false;
     scene.add(orbitalBeacon);
 
