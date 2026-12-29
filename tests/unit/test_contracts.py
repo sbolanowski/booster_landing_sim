@@ -28,6 +28,7 @@ from api.schemas import (
     RadarAltimeterSchema,
     RangeSafetySchema,
     TelemetryFrameSchema,
+    UpperStageSchema,
     VelocitySchema,
 )
 from sim_core.domain import (
@@ -71,6 +72,7 @@ _CONTRACT_PAIRS: tuple[tuple[type[BaseModel], str], ...] = (
     (LandingQualitySchema, "LandingQualityData"),
     (PerformanceSchema, "PerformanceData"),
     (OceanDeckSchema, "OceanDeckData"),
+    (UpperStageSchema, "UpperStageData"),
     (PadFiducialSchema, "PadFiducialSummary"),
     (TelemetryFrameSchema, "TelemetryFrame"),
     (CameraFrameSchema, "CameraFramePayload"),

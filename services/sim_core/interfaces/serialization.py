@@ -268,6 +268,26 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "pitch_rad": snapshot.ocean_deck.pitch_rad,
             "deck_z_m": snapshot.ocean_deck.deck_z_m,
         },
+        "upper_stage": (
+            {
+                "present": snapshot.upper_stage.present,
+                "attached": snapshot.upper_stage.attached,
+                "x": round(snapshot.upper_stage.x, 4),
+                "y": round(snapshot.upper_stage.y, 4),
+                "z": round(snapshot.upper_stage.z, 4),
+                "qw": round(snapshot.upper_stage.qw, 5),
+                "qx": round(snapshot.upper_stage.qx, 5),
+                "qy": round(snapshot.upper_stage.qy, 5),
+                "qz": round(snapshot.upper_stage.qz, 5),
+                "mvac_throttle": round(snapshot.upper_stage.mvac_throttle, 4),
+                "fairing_sep_progress": round(snapshot.upper_stage.fairing_sep_progress, 4),
+                "stage2_mass_kg": round(snapshot.upper_stage.stage2_mass_kg, 2),
+                "payload_mass_kg": round(snapshot.upper_stage.payload_mass_kg, 2),
+                "separation_dist_m": round(snapshot.upper_stage.separation_dist_m, 3),
+            }
+            if snapshot.upper_stage is not None
+            else None
+        ),
         "fiducials": [
             {
                 "marker_id": det.marker_id,

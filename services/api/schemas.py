@@ -235,6 +235,25 @@ class OceanDeckSchema(BaseModel):
     deck_z_m: float = 0.36
 
 
+class UpperStageSchema(BaseModel):
+    """Full-stack Stage 2, Merlin Vacuum engine, split fairing, and satellite payload state."""
+
+    present: bool = False
+    attached: bool = False
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    qw: float = 1.0
+    qx: float = 0.0
+    qy: float = 0.0
+    qz: float = 0.0
+    mvac_throttle: float = 0.0
+    fairing_sep_progress: float = 0.0
+    stage2_mass_kg: float = 0.0
+    payload_mass_kg: float = 0.0
+    separation_dist_m: float = 0.0
+
+
 class ImuSchema(BaseModel):
     """Body-frame 6-axis IMU reading schema."""
 
@@ -330,6 +349,7 @@ class TelemetryFrameSchema(BaseModel):
     last_landing: LandingQualitySchema | None = None
     performance: PerformanceSchema = Field(default_factory=PerformanceSchema)
     ocean_deck: OceanDeckSchema = Field(default_factory=OceanDeckSchema)
+    upper_stage: UpperStageSchema | None = None
     fiducials: list[PadFiducialSchema]
 
 

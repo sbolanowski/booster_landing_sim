@@ -19,6 +19,7 @@ from sim_core.domain.entities import (
     PropulsionTelemetry,
     RadarAltimeterSample,
     TelemetrySnapshot,
+    UpperStageTelemetry,
 )
 from sim_core.domain.enums import (
     CameraId,
@@ -85,5 +86,6 @@ __all__ = [
     "SafetyViolationError",
     "TelemetrySnapshot",
     "Twist3D",
+    "UpperStageTelemetry",
     "Vector3",
 ]

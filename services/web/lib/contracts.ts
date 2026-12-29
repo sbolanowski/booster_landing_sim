@@ -182,6 +182,23 @@ export interface OceanDeckData {
   deck_z_m: number;
 }
 
+export interface UpperStageData {
+  present: boolean;
+  attached: boolean;
+  x: number;
+  y: number;
+  z: number;
+  qw: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  mvac_throttle: number;
+  fairing_sep_progress: number;
+  stage2_mass_kg: number;
+  payload_mass_kg: number;
+  separation_dist_m: number;
+}
+
 export interface ImuData {
   ax: number;
   ay: number;
@@ -279,6 +296,7 @@ export interface TelemetryFrame {
   last_landing: LandingQualityData | null;
   performance: PerformanceData;
   ocean_deck?: OceanDeckData;
+  upper_stage?: UpperStageData | null;
   fiducials: PadFiducialSummary[];
 }
 
@@ -397,6 +415,20 @@ export interface ReplayRow {
   deck_roll_rad?: number;
   deck_pitch_rad?: number;
   deck_z_m?: number;
+  s2_present?: boolean;
+  s2_attached?: boolean;
+  s2_x?: number;
+  s2_y?: number;
+  s2_z?: number;
+  s2_qw?: number;
+  s2_qx?: number;
+  s2_qy?: number;
+  s2_qz?: number;
+  s2_mvac_throttle?: number;
+  s2_fairing_sep?: number;
+  s2_mass_kg?: number;
+  s2_payload_kg?: number;
+  s2_sep_dist_m?: number;
   imu_ax: number;
   imu_ay: number;
   imu_az: number;
@@ -590,6 +622,24 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       pitch_rad: row.deck_pitch_rad ?? 0,
       deck_z_m: row.deck_z_m ?? 0.36,
     },
+    upper_stage: row.s2_present
+      ? {
+          present: true,
+          attached: Boolean(row.s2_attached),
+          x: row.s2_x ?? row.x,
+          y: row.s2_y ?? row.y,
+          z: row.s2_z ?? row.z,
+          qw: row.s2_qw ?? 1,
+          qx: row.s2_qx ?? 0,
+          qy: row.s2_qy ?? 0,
+          qz: row.s2_qz ?? 0,
+          mvac_throttle: row.s2_mvac_throttle ?? 0,
+          fairing_sep_progress: row.s2_fairing_sep ?? 0,
+          stage2_mass_kg: row.s2_mass_kg ?? 0,
+          payload_mass_kg: row.s2_payload_kg ?? 0,
+          separation_dist_m: row.s2_sep_dist_m ?? 0,
+        }
+      : null,
     fiducials: markerIds.map((id) => ({
       marker_id: id,
       tier: id < 4 ? "MACRO" : "MICRO",

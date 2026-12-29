@@ -155,6 +155,26 @@ class OceanDeckTelemetry:
 
 
 @dataclass(frozen=True)
+class UpperStageTelemetry:
+    """Full-stack Stage 2 + MVac + Split Payload Fairing + Satellite orbital state."""
+
+    present: bool = False
+    attached: bool = False
+    x: float = 0.0
+    y: float = 0.0
+    z: float = 0.0
+    qw: float = 1.0
+    qx: float = 0.0
+    qy: float = 0.0
+    qz: float = 0.0
+    mvac_throttle: float = 0.0
+    fairing_sep_progress: float = 0.0
+    stage2_mass_kg: float = 0.0
+    payload_mass_kg: float = 0.0
+    separation_dist_m: float = 0.0
+
+
+@dataclass(frozen=True)
 class ImuSample:
     """Synthetic onboard 6-axis Inertial Measurement Unit reading in Booster Body frame."""
 
@@ -284,6 +304,7 @@ class TelemetrySnapshot:
     last_landing: LandingQuality | None = None
     performance: PerformanceMetrics = field(default_factory=PerformanceMetrics)
     ocean_deck: OceanDeckTelemetry = field(default_factory=OceanDeckTelemetry)
+    upper_stage: UpperStageTelemetry | None = None
 
 
 @dataclass(frozen=True)
