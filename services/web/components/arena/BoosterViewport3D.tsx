@@ -1684,6 +1684,29 @@ export function BoosterViewport3D({
               s2InterpInit = false;
             }
           } else {
+            // CRITICAL: Advance the previous interpolation interval to `tPrev` BEFORE starting
+            // the new interval! Otherwise whenever render FPS <= packet rate (e.g. 4x/8x replay
+            // or software WebGL), `t` resets to 0 on every frame and freezes smoothPos/smoothQuat/Stage 2!
+            const tPrev = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
+            const tp2 = tPrev * tPrev;
+            const tp3 = tp2 * tPrev;
+            const hp00 = 2 * tp3 - 3 * tp2 + 1;
+            const hp10 = tp3 - 2 * tp2 + tPrev;
+            const hp01 = -2 * tp3 + 3 * tp2;
+            const hp11 = tp3 - tp2;
+            smoothPos.set(
+              hp00 * fromPos.x + hp10 * fromTan.x + hp01 * toPos.x + hp11 * toTan.x,
+              hp00 * fromPos.y + hp10 * fromTan.y + hp01 * toPos.y + hp11 * toTan.y,
+              hp00 * fromPos.z + hp10 * fromTan.z + hp01 * toPos.z + hp11 * toTan.z
+            );
+            smoothQuat.slerpQuaternions(fromQuat, toQuat, tPrev);
+            if (s2InterpInit) {
+              s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, tPrev);
+              s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, tPrev);
+              s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * tPrev;
+              s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * tPrev;
+            }
+
             // C^1-continuous Cubic Hermite spline using real physical velocity tangents!
             // Produces true curved trajectories through turns, Boostback, and Hoverslam flare.
             const effSimDt = Math.max(0.01, Math.min(1.0, simDt > 0 ? simDt : 0.05));
