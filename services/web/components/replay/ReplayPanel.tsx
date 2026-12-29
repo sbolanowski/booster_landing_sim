@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import { FlightPlanDiagram } from "@/components/replay/FlightPlanDiagram";
 import { REPLAY_SPEED_OPTIONS } from "@/lib/constants";
 import type { AuditEvent, EpisodeSummary } from "@/lib/contracts";
 
@@ -121,7 +122,8 @@ export function ReplayPanel({
   onSeekToTime,
   onChangeSpeed,
 }: ReplayPanelProps) {
-  const [phasesOpen, setPhasesOpen] = useState(true);
+  const [diagramOpen, setDiagramOpen] = useState(true);
+  const [phasesOpen, setPhasesOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
 
   const phases = useMemo<ParsedPhase[]>(() => {
@@ -180,7 +182,7 @@ export function ReplayPanel({
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
           {/* 1. Flight Plan Mission List */}
-          <div className="max-h-[42%] space-y-1.5 overflow-y-auto pr-0.5">
+          <div className="max-h-[34%] shrink-0 space-y-1.5 overflow-y-auto pr-0.5">
             {episodes.map((ep) => {
               const selected = ep.run_id === selectedRunId;
               const meta = FLIGHT_PLAN_CATALOG[ep.run_id];
@@ -311,9 +313,44 @@ export function ReplayPanel({
                 className="mt-1 w-full accent-neon"
               />
 
-              {/* Expandable Flight Phases Dropdown (Click any phase to jump!) */}
-              <div className="mt-2 flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden">
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded border border-sapphire/35 bg-cockpit-panel/70">
+              {/* Independent Collapsible Dropdowns:
+                  A) SpaceX Trajectory Diagram (new separate dropdown!)
+                  B) Flight Plan Phases List
+                  C) Flight Audit Events */}
+              <div className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-0.5">
+                {/* A. Separate Collapsible SpaceX Flight-Plan Diagram Dropdown */}
+                <div className="flex flex-col overflow-hidden rounded border border-neon/45 bg-cockpit-panel/75">
+                  <button
+                    type="button"
+                    onClick={() => setDiagramOpen((v) => !v)}
+                    className="flex w-full items-center justify-between border-b border-sapphire/30 px-2 py-1.5 text-left font-mono text-[10px] font-bold uppercase tracking-wider text-neon-bright hover:bg-sapphire/20"
+                  >
+                    <span>
+                      {diagramOpen ? "▾" : "▸"} Diagrama del Plan de Vuelo
+                    </span>
+                    {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
+                      <span className="rounded bg-neon/20 px-1.5 py-0.5 text-[8.5px] font-extrabold text-sky-300 ring-1 ring-neon/50">
+                        FASE #{String(phases[activePhaseIdx].index).padStart(2, "0")} ACTIVA
+                      </span>
+                    )}
+                  </button>
+
+                  {diagramOpen && (
+                    <div className="p-1.5">
+                      <FlightPlanDiagram
+                        runId={selectedRunId}
+                        phases={phases}
+                        activePhaseIdx={activePhaseIdx}
+                        currentSimTimeS={currentSimTimeS}
+                        totalDurationS={totalDurationS}
+                        onSelectPhaseTime={onSeekToTime}
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* B. Separate Expandable Flight Phases List Dropdown */}
+                <div className="flex flex-col overflow-hidden rounded border border-sapphire/35 bg-cockpit-panel/70">
                   <button
                     type="button"
                     onClick={() => setPhasesOpen((v) => !v)}
@@ -323,14 +360,14 @@ export function ReplayPanel({
                       {phasesOpen ? "▾" : "▸"} Fases del Plan de Vuelo ({phases.length})
                     </span>
                     {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
-                      <span className="max-w-[55%] truncate text-[9px] text-amber-300">
-                        ACTIVA: #{phases[activePhaseIdx].index}
+                      <span className="max-w-[52%] truncate text-[9px] text-sky-300">
+                        #{phases[activePhaseIdx].index} {phases[activePhaseIdx].title}
                       </span>
                     )}
                   </button>
 
                   {phasesOpen && (
-                    <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5 font-mono text-[10px]">
+                    <div className="max-h-56 space-y-1 overflow-y-auto p-1.5 font-mono text-[10px]">
                       {phases.length > 0 ? (
                         phases.map((ph, idx) => {
                           const isActive = idx === activePhaseIdx;
