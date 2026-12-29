@@ -129,11 +129,19 @@ interface OctawebEngineRingProps {
   thrustKn: number;
   throttle: number;
   armed: boolean;
+  engineConfig?: number;
+  engineOutIndex?: number | null;
 }
 
 /** Iconic SpaceX Falcon 9 9-Engine Octaweb live burn indicator ring synchronized with 3D plumes. */
-function OctawebEngineRing({ thrustKn, throttle, armed }: OctawebEngineRingProps) {
-  const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
+function OctawebEngineRing({
+  thrustKn,
+  throttle,
+  armed,
+  engineConfig,
+  engineOutIndex,
+}: OctawebEngineRingProps) {
+  const burn = getActiveMerlinEngines(thrustKn, throttle, armed, engineConfig, engineOutIndex);
   const ringFrac = burn.activeCount > 0 ? Math.max(0.08, Math.min(1, burn.perEngineThrottle)) : 0;
   const outerAngles = Array.from({ length: 8 }, (_, i) => (i * 45 * Math.PI) / 180);
 
@@ -456,7 +464,13 @@ export function SpaceXBroadcastOverlay({
               fraction={gLoad / 6.0}
               accentColor="#ffffff"
             />
-            <OctawebEngineRing thrustKn={thrustKn} throttle={throttle} armed={armed} />
+            <OctawebEngineRing
+              thrustKn={thrustKn}
+              throttle={throttle}
+              armed={armed}
+              engineConfig={telemetry?.propulsion.engine_config}
+              engineOutIndex={telemetry?.propulsion.engine_out_index}
+            />
           </div>
           <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.20em] text-slate-300/85 tabular-nums">
             {burn.activeCount}/9 MERLIN • {thrustKn.toFixed(0)} kN

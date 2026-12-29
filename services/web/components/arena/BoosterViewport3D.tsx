@@ -19,6 +19,7 @@ import {
   type FalconLegAssembly,
 } from "@/components/arena/falconGeometry";
 import { TranslucentTelemetryOverlay } from "@/components/arena/TranslucentTelemetryOverlay";
+import { buildBoosterVolumetricVfx } from "@/components/arena/volumetricVfx";
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import {
   enuQuaternionToThree,
@@ -1202,6 +1203,19 @@ export function BoosterViewport3D({
     plasmaSheath.frustumCulled = false;
     boosterGroup.add(plasmaSheath);
 
+    // Volumetric 3D VFX: cold-gas N2 RCS jets, Mach 1.0 Prandtl-Glauert cone,
+    // enveloping plasma + sparks, pad dust/steam/ocean spray, and progressive carbon soot
+    const volumetricVfx = buildBoosterVolumetricVfx({
+      radius,
+      baseY,
+      octaTopY,
+      tankH,
+      interBotY,
+      interH,
+    });
+    boosterGroup.add(volumetricVfx.localGroup);
+    scene.add(volumetricVfx.worldGroup);
+
     const finY = bCfg?.grid_fin_z_from_com_m ?? 18.2;
     const finSpan = bCfg?.grid_fin_span_m ?? 1.58;
     const finChord = bCfg?.grid_fin_chord_m ?? 1.24;
@@ -1554,7 +1568,13 @@ export function BoosterViewport3D({
         const throttle = latest.propulsion.throttle;
         const thrustKn = latest.propulsion.thrust_kn;
         const armed = latest.safety.propulsion_armed && !latest.safety.fts_active;
-        const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
+        const burn = getActiveMerlinEngines(
+          thrustKn,
+          throttle,
+          armed,
+          latest.propulsion.engine_config,
+          latest.propulsion.engine_out_index
+        );
 
         outerPlume.visible = burn.centerLit;
         corePlume.visible = burn.centerLit;
@@ -1607,7 +1627,47 @@ export function BoosterViewport3D({
         }
 
         const pIdx = latest.aerothermal.plasma_index;
-        plasmaMat.opacity = pIdx > 0.01 ? Math.min(0.78, pIdx * 0.82) : 0.0;
+        plasmaMat.opacity = pIdx > 0.01 ? Math.min(0.62, pIdx * 0.68) : 0.0;
+
+        // Progressive fuselage thermal soot: use telemetry soot_index if present, else infer
+        // realistic thermal darkening after Entry Burn in legacy replay files!
+        let sootLevel = latest.aerothermal.soot_index ?? 0;
+        if (sootLevel <= 0.001) {
+          const hist = trailRef.current;
+          let heatAccum = 0;
+          for (let h = 0; h < hist.length; h += 4) {
+            const hf = hist[h].aerothermal.heat_flux_kwpm2;
+            const mh = hist[h].aerothermal.mach;
+            const th = hist[h].propulsion.throttle;
+            if (hf > 20) heatAccum += (hf - 20) * 0.00055;
+            if (mh > 1.2 && th > 0.15) heatAccum += th * 0.012;
+          }
+          sootLevel = Math.min(0.92, heatAccum);
+        }
+
+        const isOverOcean =
+          (latest.ocean_deck?.target_pad === "ASDS-01") ||
+          Math.hypot(latest.pose.x - ASDS_OCISLY_X_M, latest.pose.y - ASDS_OCISLY_Y_M) < 1200;
+        const localGroundY = earthSurfaceYAt(smoothPos.x, smoothPos.z, 0.36);
+
+        volumetricVfx.update({
+          dtS: frameDt,
+          simTimeS: latest.sim_time_s,
+          aglM: latest.pose.agl_m,
+          mach: latest.aerothermal.mach,
+          throttle: burn.activeCount > 0 ? throttle : 0,
+          thrustKn,
+          plasmaIndex: pIdx,
+          heatFluxKwpm2: latest.aerothermal.heat_flux_kwpm2,
+          sootIndex: sootLevel,
+          prandtlGlauertIndex: latest.aerothermal.prandtl_glauert_index ?? 0,
+          rcsThrusters: latest.surfaces.rcs_thrusters ?? [],
+          isOverOcean,
+          boosterWorldPos: smoothPos,
+          groundSurfaceY: localGroundY,
+          boosterQuat: smoothQuat,
+          angVelBody: [latest.velocity.wx, latest.velocity.wy, latest.velocity.wz],
+        });
 
         const finsProg = Math.max(
           0,
@@ -1622,10 +1682,17 @@ export function BoosterViewport3D({
 
         const prog = latest.surfaces.legs_deploy_progress;
         const legAngle = stowedAngleRad + prog * (deployedAngleRad - stowedAngleRad);
+        const crushArr = latest.surfaces.leg_crush_pct ?? [0, 0, 0, 0];
         legAssemblies.forEach((legAsm, idx) => {
-          legAsm.updateKinematics(legAngle);
+          const crush = crushArr[idx] ?? 0;
+          // Visually compress leg stance slightly if aluminum honeycomb crush-core collapsed
+          legAsm.updateKinematics(legAngle + crush * 0.08);
           const contacted = latest.surfaces.leg_contacts[idx] ?? false;
-          legAsm.footMat.emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
+          if (crush > 0.05) {
+            legAsm.footMat.emissive.set(crush > 0.5 ? "#ef4444" : "#f59e0b");
+          } else {
+            legAsm.footMat.emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
+          }
         });
 
         // (Orbital beacon visibility is computed AFTER camera tracking below so high-speed
@@ -2126,7 +2193,19 @@ export function BoosterViewport3D({
 
       // Drive gentle per-star scintillation twinkling, Atlantic ocean wave drift & atmosphere fade
       starUniforms.uTime.value = performance.now() * 0.001;
-      asdsAssembly.update(frameDt);
+      const od = telemetryRef.current?.ocean_deck;
+      const simT = telemetryRef.current?.sim_time_s;
+      asdsAssembly.update(
+        frameDt,
+        od
+          ? {
+              heaveM: od.heave_m,
+              rollRad: od.roll_rad,
+              pitchRad: od.pitch_rad,
+              simTimeS: simT,
+            }
+          : undefined
+      );
 
       const smoothstep = (e0: number, e1: number, x: number): number => {
         const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
@@ -2295,6 +2374,7 @@ export function BoosterViewport3D({
       sideCoreMat.dispose();
       outerBellGeom.dispose();
       asdsAssembly.dispose();
+      volumetricVfx.dispose();
       renderer.dispose();
     };
   }, [config]);

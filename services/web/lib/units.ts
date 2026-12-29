@@ -109,7 +109,9 @@ export interface MerlinOctawebBurnState {
 export function getActiveMerlinEngines(
   thrustKn: number,
   throttle: number,
-  armed: boolean
+  armed: boolean,
+  engineConfig?: number,
+  engineOutIndex?: number | null
 ): MerlinOctawebBurnState {
   const firing = armed && throttle > 0.015 && thrustKn > 10;
   if (!firing) {
@@ -120,26 +122,35 @@ export function getActiveMerlinEngines(
       perEngineThrottle: 0,
     };
   }
-  if (thrustKn > 4200) {
-    return {
-      activeCount: 9,
-      centerLit: true,
-      outerLit: [true, true, true, true, true, true, true, true],
-      perEngineThrottle: Math.max(0.2, Math.min(1.15, thrustKn / (9 * 850))),
-    };
+  const resolvedCfg: 1 | 3 | 9 =
+    engineConfig === 9 || thrustKn > 4200
+      ? 9
+      : engineConfig === 3 || thrustKn > 950
+        ? 3
+        : 1;
+
+  let centerLit = true;
+  const outer: [boolean, boolean, boolean, boolean, boolean, boolean, boolean, boolean] =
+    resolvedCfg === 9
+      ? [true, true, true, true, true, true, true, true]
+      : resolvedCfg === 3
+        ? [true, false, false, false, true, false, false, false]
+        : [false, false, false, false, false, false, false, false];
+
+  if (engineOutIndex !== undefined && engineOutIndex !== null) {
+    if (engineOutIndex === 0) {
+      centerLit = false;
+    } else if (engineOutIndex >= 1 && engineOutIndex <= 8) {
+      outer[engineOutIndex - 1] = false;
+    }
   }
-  if (thrustKn > 950) {
-    return {
-      activeCount: 3,
-      centerLit: true,
-      outerLit: [true, false, false, false, true, false, false, false],
-      perEngineThrottle: Math.max(0.22, Math.min(1.15, thrustKn / (3 * 880))),
-    };
-  }
+
+  const litCount = (centerLit ? 1 : 0) + outer.filter(Boolean).length;
+  const denom = Math.max(1, litCount) * 850;
   return {
-    activeCount: 1,
-    centerLit: true,
-    outerLit: [false, false, false, false, false, false, false, false],
-    perEngineThrottle: Math.max(0.18, Math.min(1.1, Math.max(throttle, thrustKn / 850))),
+    activeCount: resolvedCfg,
+    centerLit,
+    outerLit: outer,
+    perEngineThrottle: Math.max(0.18, Math.min(1.15, Math.max(throttle, thrustKn / denom))),
   };
 }

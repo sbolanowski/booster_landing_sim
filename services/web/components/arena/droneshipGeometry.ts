@@ -9,10 +9,17 @@ export const ASDS_OCISLY_RUN_ID = "demo_f9_asds_ocean_70km";
 export const ASDS_OCISLY_X_M = 120_000;
 export const ASDS_OCISLY_Y_M = 0;
 
+export interface AsdsDeckMotionPose {
+  heaveM: number;
+  rollRad: number;
+  pitchRad: number;
+  simTimeS?: number;
+}
+
 export interface AsdsDroneshipAssembly {
   group: THREE.Group;
-  /** Advance continuous world-space Atlantic Ocean swells each frame. */
-  update: (dtS: number) => void;
+  /** Advance continuous Atlantic Ocean swells and synchronize 6-DoF barge heave/pitch/roll. */
+  update: (dtS: number, deckPose?: AsdsDeckMotionPose) => void;
   dispose: () => void;
 }
 
@@ -474,6 +481,10 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     })
   );
 
+  // Floating 6-DoF Barge Hull Group (pitches, rolls & heaves synchronized with MuJoCo wave model)
+  const bargeHullGroup = new THREE.Group();
+  group.add(bargeHullGroup);
+
   // 1. Main Marine Steel Hull (top sits flush at deckTopY = 0.30 m)
   const bargeMesh = new THREE.Mesh(
     trackGeom(new THREE.BoxGeometry(deckLen, hullHeight, deckWid)),
@@ -481,7 +492,7 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   );
   bargeMesh.position.set(0, deckTopY - hullHeight * 0.5, 0);
   bargeMesh.renderOrder = 7;
-  group.add(bargeMesh);
+  bargeHullGroup.add(bargeMesh);
 
   // Sapphire Blue marine waterline band (matching project palette)
   const waterlineMesh = new THREE.Mesh(
@@ -490,7 +501,7 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   );
   waterlineMesh.position.set(0, waterY + 0.18, 0);
   waterlineMesh.renderOrder = 7;
-  group.add(waterlineMesh);
+  bargeHullGroup.add(waterlineMesh);
 
   // 2. Four Matte-Carbon & Sapphire Corner Station-Keeping Azimuth Thrusters
   const thrusterGeo = trackGeom(new THREE.BoxGeometry(4.0, 2.0, 2.8));
@@ -508,23 +519,23 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     const housing = new THREE.Mesh(thrusterGeo, thrusterHousingMat);
     housing.position.set(tx, deckTopY + 1.0, tz);
     housing.renderOrder = 8;
-    group.add(housing);
+    bargeHullGroup.add(housing);
 
     const accent = new THREE.Mesh(thrusterAccentGeo, sapphireTrimMat);
     accent.position.set(tx, deckTopY + 1.85, tz);
     accent.renderOrder = 8;
-    group.add(accent);
+    bargeHullGroup.add(accent);
 
     const pod = new THREE.Mesh(thrusterPodGeo, darkSteelMat);
     pod.position.set(tx, deckTopY - 0.65, tz + sz * 0.85);
     pod.renderOrder = 8;
-    group.add(pod);
+    bargeHullGroup.add(pod);
 
     // Glowing Neon Blue aviation deck corner beacon
     const beacon = new THREE.Mesh(trackGeom(new THREE.SphereGeometry(0.42, 10, 10)), beaconMat);
     beacon.position.set(sx * (deckLen * 0.5 - 1.2), deckTopY + 0.6, sz * (deckWid * 0.5 - 1.2));
     beacon.renderOrder = 9;
-    group.add(beacon);
+    bargeHullGroup.add(beacon);
   }
 
   // 3. Bow & Stern Steel Blast Deflectors, Telemetry Shelters & Twin Satcom Radomes
@@ -536,17 +547,17 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     const wall = new THREE.Mesh(blastWallGeo, darkSteelMat);
     wall.position.set(endSign * (deckLen * 0.5 - 8.2), deckTopY + 2.0, 0);
     wall.renderOrder = 8;
-    group.add(wall);
+    bargeHullGroup.add(wall);
 
     const shelter = new THREE.Mesh(shelterGeo, shelterMat);
     shelter.position.set(endSign * (deckLen * 0.5 - 4.0), deckTopY + 1.4, -5.2 * endSign);
     shelter.renderOrder = 8;
-    group.add(shelter);
+    bargeHullGroup.add(shelter);
 
     const radome = new THREE.Mesh(radomeGeo, shelterMat);
     radome.position.set(endSign * (deckLen * 0.5 - 3.8), deckTopY + 3.2, 6.0 * endSign);
     radome.renderOrder = 8;
-    group.add(radome);
+    bargeHullGroup.add(radome);
   }
 
   // 4. Seamless World-Space GLSL Atlantic Ocean Surface Disk (zero tiling, log-depth native!)
@@ -576,8 +587,24 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
 
   return {
     group,
-    update: (dtS: number) => {
-      oceanShader.uniforms.uTime.value += dtS;
+    update: (dtS: number, deckPose?: AsdsDeckMotionPose) => {
+      if (deckPose?.simTimeS !== undefined) {
+        oceanShader.uniforms.uTime.value = deckPose.simTimeS;
+      } else {
+        oceanShader.uniforms.uTime.value += dtS;
+      }
+      if (deckPose) {
+        // Synchronize 6-DoF Atlantic heave, pitch & roll 1-to-1 with MuJoCo OceanDeckTelemetry
+        bargeHullGroup.position.y = deckPose.heaveM;
+        bargeHullGroup.rotation.x = deckPose.rollRad;
+        bargeHullGroup.rotation.z = -deckPose.pitchRad;
+      } else {
+        // Gentle idle Atlantic swell bobbing when no deck pose is supplied
+        const t = oceanShader.uniforms.uTime.value;
+        bargeHullGroup.position.y = 0.28 * Math.sin(0.67 * t + 0.35);
+        bargeHullGroup.rotation.x = 0.025 * Math.sin(0.79 * t + 0.9);
+        bargeHullGroup.rotation.z = -0.018 * Math.sin(0.61 * t + 1.45);
+      }
     },
     dispose: () => {
       deckTex.dispose();

@@ -67,6 +67,14 @@ export function SensorMatrixPanel({
   const vyFmt = formatSpeedParts(vel?.vy ?? 0);
   const vzFmt = formatSpeedParts(vel?.vz ?? 0);
   const legContacts = surf?.leg_contacts ?? [false, false, false, false];
+  const windVec = aero?.wind_enu_mps ?? [0, 0, 0];
+  const windSpeedMps = Math.hypot(windVec[0] ?? 0, windVec[1] ?? 0);
+  const gustMps = aero?.wind_gust_mps ?? 0;
+  const sootPct = Math.round((aero?.soot_index ?? 0) * 100);
+  const slosh = prop?.slosh_offset_m ?? [0, 0];
+  const sloshMagCm = Math.hypot(slosh[0] ?? 0, slosh[1] ?? 0) * 100;
+  const od = telemetry?.ocean_deck;
+  const crushTripped = surf?.crush_core_tripped ?? false;
   const vsiColor =
     kin.verticalSpeedMps < -8.0
       ? "text-red-400"
@@ -194,21 +202,21 @@ export function SensorMatrixPanel({
             </div>
           </div>
           <div className="rounded border border-sapphire/30 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">HEAT q̇</div>
-            <div className="font-bold text-amber-300">
-              {(aero?.heat_flux_kwpm2 ?? 0).toFixed(1)}
-            </div>
-          </div>
-          <div className="rounded border border-sapphire/30 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">TPS / AoA</div>
-            <div className="font-bold text-white">
-              {(aero?.tps_temp_k ?? 293).toFixed(0)}K
-            </div>
-          </div>
-          <div className="rounded border border-sapphire/30 bg-cockpit-panel py-1">
-            <div className="text-[7.5px] text-slate-400">ρ AIR</div>
+            <div className="text-[7.5px] text-slate-400">WIND/GUST</div>
             <div className="font-bold text-sky-300">
-              {(aero?.air_density_kgpm3 ?? 1.225).toFixed(3)}
+              {windSpeedMps.toFixed(0)}/{gustMps.toFixed(0)}m/s
+            </div>
+          </div>
+          <div className="rounded border border-sapphire/30 bg-cockpit-panel py-1">
+            <div className="text-[7.5px] text-slate-400">TPS / SOOT</div>
+            <div className="font-bold text-amber-300">
+              {(aero?.tps_temp_k ?? 293).toFixed(0)}K·{sootPct}%
+            </div>
+          </div>
+          <div className="rounded border border-sapphire/30 bg-cockpit-panel py-1">
+            <div className="text-[7.5px] text-slate-400">SLOSH/SEA</div>
+            <div className={`font-bold ${crushTripped ? "text-amber-300" : "text-sky-300"}`}>
+              {sloshMagCm.toFixed(0)}cm·{(od?.heave_m ?? 0).toFixed(1)}m
             </div>
           </div>
         </div>
