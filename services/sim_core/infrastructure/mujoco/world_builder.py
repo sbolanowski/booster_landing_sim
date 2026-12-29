@@ -26,12 +26,38 @@ def _grid_fin_body_xml(
     span_m: float,
     chord_m: float,
 ) -> str:
-    """Build one articulated titanium lattice Grid Fin child body near the interstage."""
-    mount_r = fuselage_radius_m + 0.08
+    """Build one articulated open-lattice cast-titanium Grid Fin near the interstage."""
+    mount_r = fuselage_radius_m + 0.05
     mx = mount_r * math.cos(azimuth_rad)
     my = mount_r * math.sin(azimuth_rad)
     half_span = span_m * 0.5
     half_chord = chord_m * 0.5
+    x0 = 0.14
+    x1 = x0 + span_m
+    xc = 0.5 * (x0 + x1)
+    bar_t = 0.032
+    depth_half = 0.095
+
+    # Open perimeter frame + diagonal cast-titanium waffle vanes visible in interstage_cam
+    vane_geoms: list[str] = []
+    vane_len = min(span_m, chord_m) * 0.52
+    for v_idx, (vx, vy, ang) in enumerate(
+        (
+            (x0 + span_m * 0.25, 0.0, 0.7854),
+            (x0 + span_m * 0.50, 0.0, 0.7854),
+            (x0 + span_m * 0.75, 0.0, 0.7854),
+            (x0 + span_m * 0.25, 0.0, -0.7854),
+            (x0 + span_m * 0.50, 0.0, -0.7854),
+            (x0 + span_m * 0.75, 0.0, -0.7854),
+        )
+    ):
+        vane_geoms.append(
+            f'        <geom name="fin_{idx}_vane_{v_idx}" type="box" '
+            f'pos="{vx:.4f} {vy:.4f} 0" euler="0 0 {ang:.4f}" '
+            f'size="{vane_len:.4f} {bar_t * 0.65:.4f} {depth_half * 0.90:.4f}" '
+            'material="titanium_mat" contype="0" conaffinity="0"/>'
+        )
+    vanes_xml = "\n".join(vane_geoms)
 
     return (
         f'      <body name="grid_fin_{idx}" pos="{mx:.4f} {my:.4f} {fin_z_m:.4f}" '
@@ -39,21 +65,26 @@ def _grid_fin_body_xml(
         f'        <inertial pos="{half_span:.3f} 0 0" mass="115.0" diaginertia="28 28 12"/>\n'
         f'        <joint name="fin_{idx}_hinge" type="hinge" axis="1 0 0" '
         'range="-0.65 0.65" damping="4500" armature="90"/>\n'
-        f'        <geom name="fin_{idx}_hub" type="cylinder" pos="0.08 0 0" '
-        'euler="0 1.570796 0" size="0.18 0.10" material="titanium_mat" '
+        f'        <geom name="fin_{idx}_hub" type="cylinder" pos="0.06 0 0" '
+        'euler="0 1.570796 0" size="0.16 0.11" material="carbon_black_mat" '
         'contype="0" conaffinity="0"/>\n'
-        f'        <geom name="fin_{idx}_frame" type="box" '
-        f'pos="{0.14 + half_span:.4f} 0 0" '
-        f'size="{half_span:.4f} {half_chord:.4f} 0.045" '
+        f'        <geom name="fin_{idx}_rim_l" type="box" '
+        f'pos="{xc:.4f} {-half_chord:.4f} 0" '
+        f'size="{half_span:.4f} {bar_t:.4f} {depth_half:.4f}" '
         'material="titanium_mat" contype="0" conaffinity="0"/>\n'
-        f'        <geom name="fin_{idx}_rib_a" type="box" '
-        f'pos="{0.14 + half_span:.4f} 0 0.055" '
-        f'size="{half_span * 0.92:.4f} 0.045 0.02" '
-        'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
-        f'        <geom name="fin_{idx}_rib_b" type="box" '
-        f'pos="{0.14 + half_span:.4f} 0 -0.055" '
-        f'size="{half_span * 0.92:.4f} 0.045 0.02" '
-        'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
+        f'        <geom name="fin_{idx}_rim_r" type="box" '
+        f'pos="{xc:.4f} {half_chord:.4f} 0" '
+        f'size="{half_span:.4f} {bar_t:.4f} {depth_half:.4f}" '
+        'material="titanium_mat" contype="0" conaffinity="0"/>\n'
+        f'        <geom name="fin_{idx}_rim_root" type="box" '
+        f'pos="{x0:.4f} 0 0" '
+        f'size="{bar_t:.4f} {half_chord:.4f} {depth_half:.4f}" '
+        'material="titanium_mat" contype="0" conaffinity="0"/>\n'
+        f'        <geom name="fin_{idx}_rim_tip" type="box" '
+        f'pos="{x1:.4f} 0 0" '
+        f'size="{bar_t:.4f} {half_chord * 0.72:.4f} {depth_half:.4f}" '
+        'material="titanium_mat" contype="0" conaffinity="0"/>\n'
+        f"{vanes_xml}\n"
         "      </body>"
     )
 
@@ -66,9 +97,10 @@ def _landing_leg_body_xml(
     leg_len_m: float,
     foot_r_m: float,
 ) -> str:
-    """Build one hinged deployable carbon-fiber Landing Leg with compliant footpad collider."""
+    """Build one Falcon 9 A-frame carbon-fiber Landing Leg with compliant footpad collider."""
     hx = hinge_r_m * math.cos(azimuth_rad)
     hy = hinge_r_m * math.sin(azimuth_rad)
+    base_y = 0.62
 
     return (
         f'      <body name="leg_{idx}" pos="{hx:.4f} {hy:.4f} {hinge_z_m:.4f}" '
@@ -77,15 +109,17 @@ def _landing_leg_body_xml(
         'diaginertia="2600 2600 180"/>\n'
         f'        <joint name="leg_{idx}_hinge" type="hinge" axis="0 -1 0" '
         'range="0.05 3.10" damping="220000" armature="2800"/>\n'
-        f'        <geom name="leg_{idx}_strut_main" type="capsule" '
-        f'fromto="0 0 0 0 0 {-leg_len_m:.4f}" size="0.21" '
+        f'        <geom name="leg_{idx}_arm_l" type="capsule" '
+        f'fromto="0 {-base_y:.4f} 0 0.04 -0.10 {-leg_len_m * 0.96:.4f}" size="0.16" '
         'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
-        f'        <geom name="leg_{idx}_fairing" type="box" '
-        f'pos="0.06 0 {-leg_len_m * 0.44:.4f}" '
-        f'size="0.08 0.34 {leg_len_m * 0.42:.4f}" '
+        f'        <geom name="leg_{idx}_arm_r" type="capsule" '
+        f'fromto="0 {base_y:.4f} 0 0.04 0.10 {-leg_len_m * 0.96:.4f}" size="0.16" '
+        'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
+        f'        <geom name="leg_{idx}_blade_lower" type="capsule" '
+        f'fromto="0.04 0 {-leg_len_m * 0.42:.4f} 0.04 0 {-leg_len_m:.4f}" size="0.20" '
         'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
         f'        <geom name="leg_{idx}_foot_visual" type="cylinder" '
-        f'pos="0 0 {-leg_len_m:.4f}" size="{foot_r_m * 1.15:.4f} 0.09" '
+        f'pos="0.04 0 {-leg_len_m:.4f}" size="{foot_r_m * 0.85:.4f} 0.08" '
         'material="titanium_mat" contype="0" conaffinity="0"/>\n'
         f'        <geom name="leg_{idx}_foot" type="sphere" '
         f'pos="0 0 {-leg_len_m:.4f}" size="{foot_r_m:.4f}" '
@@ -272,8 +306,6 @@ def build_booster_mjcf_xml(
         'reflectance="0" specular="0.05"/>\n'
         '    <material name="titanium_mat" rgba="0.46 0.51 0.58 1.0" '
         'reflectance="0" specular="0.2"/>\n'
-        '    <material name="sapphire_stripe_mat" rgba="0.06 0.32 0.73 1.0" '
-        'reflectance="0" specular="0"/>\n'
         '    <material name="plume_mat" rgba="1.00 0.62 0.14 0.78" '
         'emission="0.85" reflectance="0" specular="0"/>\n'
         "  </asset>\n\n"
@@ -303,10 +335,6 @@ def build_booster_mjcf_xml(
         f'      <geom name="propellant_tank_hull" type="cylinder" '
         f'pos="0 0 {tank_mid_z:.4f}" size="{radius:.4f} {tank_half_h:.4f}" '
         'material="tank_white_mat" contype="0" conaffinity="0"/>\n'
-        f'      <geom name="raceway_dorsal" type="box" '
-        f'pos="{radius + 0.04:.4f} 0 {tank_mid_z:.4f}" '
-        f'size="0.06 0.14 {tank_half_h * 0.92:.4f}" '
-        'material="sapphire_stripe_mat" contype="0" conaffinity="0"/>\n'
         f'      <geom name="interstage_hull" type="cylinder" '
         f'pos="0 0 {inter_mid_z:.4f}" size="{radius * 1.01:.4f} {inter_half_h:.4f}" '
         'material="carbon_black_mat" contype="0" conaffinity="0"/>\n\n'
