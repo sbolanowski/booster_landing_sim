@@ -9,7 +9,7 @@ import {
   normalizeHeadingDeg,
 } from "@/lib/avionics";
 import { THEME_COLORS } from "@/lib/constants";
-import type { TelemetryFrame } from "@/lib/contracts";
+import type { SasMode, TelemetryFrame } from "@/lib/contracts";
 import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface PrimaryFlightDisplayProps {
@@ -22,6 +22,98 @@ interface PrimaryFlightDisplayProps {
   onSelectThrottlePct?: (pct: number) => void;
   /** Optional click handler to toggle flight-control attitude override directly from the OVR pill. */
   onToggleOverride?: () => void;
+  /** Optional click handler to command a KSP-style SAS attitude hold vector mode. */
+  onSelectSasMode?: (mode: SasMode) => void;
+}
+
+interface SasButtonSpec {
+  mode: SasMode;
+  label: string;
+  title: string;
+  color: string;
+}
+
+const KSP_SAS_BUTTONS: ReadonlyArray<SasButtonSpec> = [
+  { mode: "STABILITY", label: "STAB", title: "Stability Assist (Manual WASD)", color: "#60a5fa" },
+  { mode: "PROGRADE", label: "PRO", title: "Hold Prograde (Nose along velocity)", color: "#4ade80" },
+  { mode: "RETROGRADE", label: "RET", title: "Hold Retrograde (Tail/Engine into airflow)", color: "#facc15" },
+  { mode: "TARGET_PAD", label: "LZ-1", title: "Point toward LZ-1 Landing Pad", color: "#93c5fd" },
+  { mode: "NORMAL", label: "NRM", title: "Hold Orbital Normal (r × v)", color: "#e879f9" },
+  { mode: "ANTINORMAL", label: "ANRM", title: "Hold Anti-Normal (-(r × v))", color: "#e879f9" },
+  { mode: "RADIAL_OUT", label: "RAD+", title: "Hold Radial Out (Zenith / Up)", color: "#22d3ee" },
+  { mode: "RADIAL_IN", label: "RAD-", title: "Hold Radial In (Nadir / Down)", color: "#22d3ee" },
+];
+
+function SasModeIcon({ mode, color }: { mode: SasMode; color: string }) {
+  return (
+    <svg viewBox="-12 -12 24 24" className="h-3.5 w-3.5 shrink-0">
+      {mode === "STABILITY" && (
+        <>
+          <circle cx="0" cy="0" r="7.5" fill="none" stroke={color} strokeWidth="1.9" />
+          <line x1="-10" y1="0" x2="-4" y2="0" stroke={color} strokeWidth="1.9" />
+          <line x1="4" y1="0" x2="10" y2="0" stroke={color} strokeWidth="1.9" />
+          <circle cx="0" cy="0" r="2" fill={color} />
+        </>
+      )}
+      {mode === "PROGRADE" && (
+        <>
+          <circle cx="0" cy="0" r="6" fill="none" stroke={color} strokeWidth="2" />
+          <circle cx="0" cy="0" r="1.6" fill={color} />
+          <line x1="-10" y1="0" x2="-6" y2="0" stroke={color} strokeWidth="2" />
+          <line x1="6" y1="0" x2="10" y2="0" stroke={color} strokeWidth="2" />
+          <line x1="0" y1="-10" x2="0" y2="-6" stroke={color} strokeWidth="2" />
+        </>
+      )}
+      {mode === "RETROGRADE" && (
+        <>
+          <circle cx="0" cy="0" r="6" fill="none" stroke={color} strokeWidth="2" />
+          <line x1="-3.5" y1="-3.5" x2="3.5" y2="3.5" stroke={color} strokeWidth="1.8" />
+          <line x1="3.5" y1="-3.5" x2="-3.5" y2="3.5" stroke={color} strokeWidth="1.8" />
+          <line x1="-9.5" y1="4.5" x2="-5.5" y2="3" stroke={color} strokeWidth="1.8" />
+          <line x1="9.5" y1="4.5" x2="5.5" y2="3" stroke={color} strokeWidth="1.8" />
+          <line x1="0" y1="-10" x2="0" y2="-6" stroke={color} strokeWidth="1.8" />
+        </>
+      )}
+      {mode === "TARGET_PAD" && (
+        <>
+          <polygon points="0,-8 8,0 0,8 -8,0" fill="none" stroke={color} strokeWidth="2" />
+          <circle cx="0" cy="0" r="2" fill={color} />
+        </>
+      )}
+      {mode === "NORMAL" && (
+        <>
+          <polygon points="0,-8 7.5,6 -7.5,6" fill="none" stroke={color} strokeWidth="2" />
+          <circle cx="0" cy="1.8" r="1.7" fill={color} />
+        </>
+      )}
+      {mode === "ANTINORMAL" && (
+        <>
+          <polygon points="0,8 7.5,-6 -7.5,-6" fill="none" stroke={color} strokeWidth="2" />
+          <line x1="0" y1="8" x2="0" y2="11" stroke={color} strokeWidth="1.8" />
+          <line x1="-7.5" y1="-6" x2="-10.5" y2="-8.5" stroke={color} strokeWidth="1.8" />
+          <line x1="7.5" y1="-6" x2="10.5" y2="-8.5" stroke={color} strokeWidth="1.8" />
+        </>
+      )}
+      {mode === "RADIAL_OUT" && (
+        <>
+          <circle cx="0" cy="0" r="5.5" fill="none" stroke={color} strokeWidth="2" />
+          <line x1="-9" y1="-9" x2="-4" y2="-4" stroke={color} strokeWidth="1.8" />
+          <line x1="9" y1="-9" x2="4" y2="-4" stroke={color} strokeWidth="1.8" />
+          <line x1="-9" y1="9" x2="-4" y2="4" stroke={color} strokeWidth="1.8" />
+          <line x1="9" y1="9" x2="4" y2="4" stroke={color} strokeWidth="1.8" />
+        </>
+      )}
+      {mode === "RADIAL_IN" && (
+        <>
+          <circle cx="0" cy="0" r="6.5" fill="none" stroke={color} strokeWidth="2" />
+          <line x1="-4" y1="-4" x2="0" y2="0" stroke={color} strokeWidth="1.8" />
+          <line x1="4" y1="-4" x2="0" y2="0" stroke={color} strokeWidth="1.8" />
+          <line x1="-4" y1="4" x2="0" y2="0" stroke={color} strokeWidth="1.8" />
+          <line x1="4" y1="4" x2="0" y2="0" stroke={color} strokeWidth="1.8" />
+        </>
+      )}
+    </svg>
+  );
 }
 
 const VB_W = 396;
@@ -82,6 +174,7 @@ export function PrimaryFlightDisplay({
   throttleSetpointPct,
   onSelectThrottlePct,
   onToggleOverride,
+  onSelectSasMode,
 }: PrimaryFlightDisplayProps) {
   const pose = telemetry?.pose;
   const qw = pose?.qw ?? 1;
@@ -129,8 +222,9 @@ export function PrimaryFlightDisplay({
   const armed = telemetry?.safety.propulsion_armed ?? false;
   const fts = telemetry?.safety.fts_active ?? false;
   const overrideActive = telemetry?.safety.attitude_override ?? false;
+  const activeSasMode: SasMode = telemetry?.safety.sas_mode ?? "STABILITY";
   const rcsActive = armed && !fts;
-  const sasActive = armed && !fts && !overrideActive;
+  const sasActive = armed && !fts && (!overrideActive || activeSasMode !== "STABILITY");
 
   // Left Throttle Arc: clean sweep from 220° (0% bottom-left) up to 122° (100% top-left)
   const thrBotDeg = 220;
@@ -179,7 +273,7 @@ export function PrimaryFlightDisplay({
 
       {/* Main Clean Integrated NavBall Housing (Exact VB_W/VB_H ratio so sphere stays 1:1) */}
       <div
-        className="relative mx-auto w-full max-w-[426px] select-none"
+        className="relative mx-auto w-full max-w-[356px] select-none"
         style={{ aspectRatio: `${VB_W} / ${VB_H}` }}
       >
         <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="absolute inset-0 h-full w-full">
@@ -571,6 +665,35 @@ export function PrimaryFlightDisplay({
             {kin.timeToImpactS !== null ? `${kin.timeToImpactS.toFixed(1)}s` : "--"}
           </span>
         </div>
+      </div>
+
+      {/* KSP-Style NavBall SAS Attitude-Hold Vector Mode Buttons */}
+      <div className="mt-1 grid grid-cols-4 gap-1 border-t border-sapphire/35 pt-1 font-mono text-[8.5px]">
+        {KSP_SAS_BUTTONS.map((btn) => {
+          const isActive = activeSasMode === btn.mode;
+          return (
+            <button
+              key={btn.mode}
+              type="button"
+              disabled={!onSelectSasMode || fts}
+              title={btn.title}
+              onClick={() => {
+                if (!onSelectSasMode) return;
+                const nextMode: SasMode =
+                  isActive && btn.mode !== "STABILITY" ? "STABILITY" : btn.mode;
+                onSelectSasMode(nextMode);
+              }}
+              className={`flex items-center justify-center gap-1 rounded border px-1 py-1 font-bold tracking-wide transition disabled:opacity-40 ${
+                isActive
+                  ? "border-neon bg-sapphire/45 text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
+                  : "border-sapphire/40 bg-cockpit-panel text-slate-300 hover:border-neon/70 hover:bg-sapphire/25 hover:text-white"
+              }`}
+            >
+              <SasModeIcon mode={btn.mode} color={isActive ? "#ffffff" : btn.color} />
+              <span>{btn.label}</span>
+            </button>
+          );
+        })}
       </div>
     </section>
   );

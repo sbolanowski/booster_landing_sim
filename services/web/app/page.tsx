@@ -9,6 +9,8 @@ import { TopAvionicsBar, type CockpitScreen } from "@/components/layout/TopAvion
 import { PrimaryFlightDisplay } from "@/components/pfd/PrimaryFlightDisplay";
 import { ReplayView } from "@/components/replay/ReplayView";
 import { SensorsSuiteView } from "@/components/sensors/SensorsSuiteView";
+import { setSasMode } from "@/lib/apiClient";
+import type { SasMode } from "@/lib/contracts";
 import { useBoosterControl } from "@/lib/hooks/useBoosterControl";
 import { useLiveStreams } from "@/lib/hooks/useLiveStreams";
 import { useReplayPlayer } from "@/lib/hooks/useReplayPlayer";
@@ -64,6 +66,13 @@ export default function CockpitPage() {
     }
   };
 
+  const handleSelectSasMode =
+    !live.isReplayOnly && !isReplayScreen
+      ? (mode: SasMode) => {
+          void setSasMode(mode).catch(() => undefined);
+        }
+      : undefined;
+
   return (
     <div className="flex h-screen w-screen flex-col gap-2.5 overflow-hidden bg-black p-2.5 text-neon">
       <TopAvionicsBar
@@ -108,6 +117,7 @@ export default function CockpitPage() {
                     ? () => void control.toggleAttitudeOverride(overrideEnabled)
                     : undefined
                 }
+                onSelectSasMode={handleSelectSasMode}
               />
               <CompactFlightDeck
                 config={live.config}
@@ -145,6 +155,7 @@ export default function CockpitPage() {
                     ? () => void control.toggleAttitudeOverride(overrideEnabled)
                     : undefined
                 }
+                onSelectSasMode={handleSelectSasMode}
               />
               <CompactFlightDeck
                 config={live.config}

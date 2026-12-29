@@ -7,6 +7,7 @@ import type {
   EpisodeSummary,
   HealthResponse,
   PublicConfig,
+  SasMode,
 } from "@/lib/contracts";
 
 async function fetchJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -73,6 +74,13 @@ export function setAttitudeOverride(
   return fetchJson<{ attitude_override: boolean }>("/api/v1/simulation/override", {
     method: "POST",
     body: JSON.stringify({ enabled }),
+  });
+}
+
+export function setSasMode(mode: SasMode): Promise<{ sas_mode: SasMode }> {
+  return fetchJson<{ sas_mode: SasMode }>("/api/v1/simulation/sas-mode", {
+    method: "POST",
+    body: JSON.stringify({ mode }),
   });
 }
 

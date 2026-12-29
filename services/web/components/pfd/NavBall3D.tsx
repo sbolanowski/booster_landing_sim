@@ -350,6 +350,7 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
   const vel = telemetry?.velocity;
   const speed = vel ? Math.hypot(vel.vx, vel.vy, vel.vz) : 0;
   const half = sizePx / 2;
+  const activeSasMode = telemetry?.safety.sas_mode ?? "STABILITY";
 
   const prograde =
     vel && speed > 0.35
@@ -359,6 +360,29 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
     vel && speed > 0.35
       ? projectEnuDirToNavBall([-vel.vx, -vel.vy, -vel.vz], sphereQuat, half)
       : { x: 0, y: 0, visible: false };
+
+  // Orbital Normal (r_earth x v) & Anti-Normal (fallback North/South when stationary)
+  let normalVec: [number, number, number] = [0, 1, 0];
+  if (pose && vel && speed > 0.35) {
+    const rx = pose.x;
+    const ry = pose.y;
+    const rz = pose.z + 6_371_000;
+    const nx = ry * vel.vz - rz * vel.vy;
+    const ny = rz * vel.vx - rx * vel.vz;
+    const nz = rx * vel.vy - ry * vel.vx;
+    const nLen = Math.hypot(nx, ny, nz);
+    if (nLen > 1e-3) {
+      normalVec = [nx / nLen, ny / nLen, nz / nLen];
+    }
+  }
+  const normal = projectEnuDirToNavBall(normalVec, sphereQuat, half);
+  const antinormal = projectEnuDirToNavBall(
+    [-normalVec[0], -normalVec[1], -normalVec[2]],
+    sphereQuat,
+    half
+  );
+  const radialOut = projectEnuDirToNavBall([0, 0, 1], sphereQuat, half);
+  const radialIn = projectEnuDirToNavBall([0, 0, -1], sphereQuat, half);
 
   const padDir =
     pose && pose.agl_m > 2.0
@@ -382,14 +406,69 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
         }}
       />
 
-      {/* Prograde / Retrograde / LZ-1 Markers + Clean Flat Golden Boresight Wings */}
+      {/* KSP Vector Markers (Pro/Retro, Normal/Anti, Radial Out/In, LZ-1) + Golden Wings */}
       <svg
         viewBox={`0 0 ${sizePx} ${sizePx}`}
         className="pointer-events-none absolute inset-0 h-full w-full"
       >
+        {/* Radial Out (Zenith +Z, Cyan) */}
+        {radialOut.visible && (
+          <g transform={`translate(${(half + radialOut.x).toFixed(1)}, ${(half + radialOut.y).toFixed(1)})`}>
+            {activeSasMode === "RADIAL_OUT" && (
+              <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
+            <circle cx="0" cy="0" r="8" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
+            <line x1="-13" y1="-13" x2="-6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="13" y1="-13" x2="6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="-13" y1="13" x2="-6" y2="6" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="13" y1="13" x2="6" y2="6" stroke="#22d3ee" strokeWidth="2" />
+          </g>
+        )}
+
+        {/* Radial In (Nadir -Z, Cyan) */}
+        {radialIn.visible && (
+          <g transform={`translate(${(half + radialIn.x).toFixed(1)}, ${(half + radialIn.y).toFixed(1)})`}>
+            {activeSasMode === "RADIAL_IN" && (
+              <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
+            <circle cx="0" cy="0" r="8.5" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
+            <line x1="-5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="-5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+            <line x1="5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+          </g>
+        )}
+
+        {/* Normal Marker (Magenta Upward Triangle) */}
+        {normal.visible && (
+          <g transform={`translate(${(half + normal.x).toFixed(1)}, ${(half + normal.y).toFixed(1)})`}>
+            {activeSasMode === "NORMAL" && (
+              <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
+            <polygon points="0,-10 9,7 -9,7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
+            <circle cx="0" cy="2" r="2" fill="#e879f9" />
+          </g>
+        )}
+
+        {/* Anti-Normal Marker (Magenta Inverted Triangle) */}
+        {antinormal.visible && (
+          <g transform={`translate(${(half + antinormal.x).toFixed(1)}, ${(half + antinormal.y).toFixed(1)})`}>
+            {activeSasMode === "ANTINORMAL" && (
+              <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
+            <polygon points="0,10 9,-7 -9,-7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
+            <line x1="0" y1="10" x2="0" y2="15" stroke="#e879f9" strokeWidth="2" />
+            <line x1="-9" y1="-7" x2="-13" y2="-10" stroke="#e879f9" strokeWidth="2" />
+            <line x1="9" y1="-7" x2="13" y2="-10" stroke="#e879f9" strokeWidth="2" />
+          </g>
+        )}
+
         {/* Prograde Marker */}
         {prograde.visible && (
           <g transform={`translate(${(half + prograde.x).toFixed(1)}, ${(half + prograde.y).toFixed(1)})`}>
+            {activeSasMode === "PROGRADE" && (
+              <circle cx="0" cy="0" r="16" fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
             <circle cx="0" cy="0" r="10" fill="none" stroke="#4ade80" strokeWidth="2.6" />
             <circle cx="0" cy="0" r="2.2" fill="#4ade80" />
             <line x1="-16" y1="0" x2="-10" y2="0" stroke="#4ade80" strokeWidth="2.4" />
@@ -401,6 +480,9 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
         {/* Retrograde Marker */}
         {retrograde.visible && (
           <g transform={`translate(${(half + retrograde.x).toFixed(1)}, ${(half + retrograde.y).toFixed(1)})`}>
+            {activeSasMode === "RETROGRADE" && (
+              <circle cx="0" cy="0" r="16" fill="none" stroke="#facc15" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
             <circle cx="0" cy="0" r="10" fill="none" stroke="#facc15" strokeWidth="2.6" />
             <line x1="-6" y1="-6" x2="6" y2="6" stroke="#facc15" strokeWidth="2.2" />
             <line x1="6" y1="-6" x2="-6" y2="6" stroke="#facc15" strokeWidth="2.2" />
@@ -413,6 +495,9 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
         {/* LZ-1 Target Pad Diamond */}
         {padDir.visible && (
           <g transform={`translate(${(half + padDir.x).toFixed(1)}, ${(half + padDir.y).toFixed(1)})`}>
+            {activeSasMode === "TARGET_PAD" && (
+              <circle cx="0" cy="0" r="15" fill="none" stroke="#93c5fd" strokeWidth="1.6" strokeDasharray="3 2" />
+            )}
             <polygon
               points="0,-10 10,0 0,10 -10,0"
               fill="rgba(31,81,255,0.28)"

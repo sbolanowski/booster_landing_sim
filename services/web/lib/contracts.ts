@@ -182,6 +182,16 @@ export interface BoosterCommandPayload {
   throttle_cmd?: number;
 }
 
+export type SasMode =
+  | "STABILITY"
+  | "PROGRADE"
+  | "RETROGRADE"
+  | "NORMAL"
+  | "ANTINORMAL"
+  | "RADIAL_OUT"
+  | "RADIAL_IN"
+  | "TARGET_PAD";
+
 export interface RangeSafetyFlags {
   fts_active: boolean;
   corridor_clamped: boolean;
@@ -189,6 +199,7 @@ export interface RangeSafetyFlags {
   propellant_depleted: boolean;
   propulsion_armed: boolean;
   attitude_override: boolean;
+  sas_mode?: SasMode;
 }
 
 export interface AvionicsBusData {
@@ -483,6 +494,7 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       propellant_depleted: propPct <= 0,
       propulsion_armed: row.propulsion_armed ?? true,
       attitude_override: row.attitude_override ?? false,
+      sas_mode: "STABILITY",
     },
     last_landing: null,
     performance: {
