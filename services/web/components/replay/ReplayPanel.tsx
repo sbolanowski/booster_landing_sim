@@ -78,11 +78,27 @@ const FLIGHT_PLAN_CATALOG: Readonly<Record<string, FlightPlanMeta>> = {
     previewPhases: [
       "1. Stage Sep (75 km • 8,000 km/h) & OVR Flip",
       "2. 3-Engine RTLS Boostback Burn",
-      "3. Exoatmospheric Coast & Heatshield Align",
+      "3. Exoatmospheric Coast & Grid-Fin Deploy",
       "4. Supersonic Entry Burn & Plasma Sheath",
       "5. Grid-Fin Aerodynamic Glide (Max-Q)",
       "6. SAS Restore, Hoverslam & 4-Leg Deploy",
       "7. Touchdown & MECO on LZ-1",
+    ],
+  },
+  demo_f9_asds_ocean_70km: {
+    code: "04",
+    title: "Falcon 9 ASDS Ocean Landing — OCISLY",
+    badge: "OCISLY • ASDS",
+    subtitle:
+      "Downrange Atlantic trajectory (no boostback), 79 km apogee, grid-fin deploy, 3-engine entry burn & droneship landing 120 km offshore.",
+    accentClass: "border-cyan-400/75 bg-cyan-500/20 text-cyan-200",
+    previewPhases: [
+      "1. Stage Sep (68 km • Ocean ASDS) & Flip",
+      "2. Exoatmospheric Coast & Grid-Fin Deploy",
+      "3. 3-Engine Entry Burn & Plasma Sheath",
+      "4. Grid-Fin Aerodynamic Glide (Max-Q)",
+      "5. OCISLY Hoverslam & 4-Leg Deploy",
+      "6. Touchdown on OCISLY Droneship",
     ],
   },
 };

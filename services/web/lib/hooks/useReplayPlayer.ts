@@ -37,6 +37,7 @@ const FLIGHT_PLAN_ORDER: Record<string, number> = {
   demo_rtls_2_5km_east: 0,
   demo_rtls_10km_high_alt: 1,
   demo_f9_reentry_75km: 2,
+  demo_f9_asds_ocean_70km: 3,
 };
 
 /** Sort canonical demo flight plans in ascending altitude order ahead of recorded episodes. */

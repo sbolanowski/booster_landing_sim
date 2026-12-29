@@ -1,0 +1,22 @@
+{
+  "run_id": "demo_f9_asds_ocean_70km",
+  "schema_version": "1.0.0",
+  "mission_name": "phase0_testbench",
+  "seed": 42,
+  "config_hash": "321d603e6888598f8b656d9704eebf4b2f06aafe74401d656bd1b2b6ce510d6e",
+  "created_at_utc": "2026-12-29T17:02:16Z",
+  "duration_s": 228.3,
+  "sample_count": 2284,
+  "event_count": 14,
+  "max_altitude_m": 78982.2644,
+  "peak_mach": 3.9355,
+  "max_q_kpa": 105.747,
+  "peak_heat_flux_kwpm2": 56.211,
+  "propellant_remaining_kg": 25950.76,
+  "fts_triggered": false,
+  "vision_frames_with_lock": 0,
+  "landing_classification": "SOFT_LANDING",
+  "landing_impact_vz_mps": 1.013,
+  "landing_error_m": 0.024,
+  "landed_on_pad": true
+}

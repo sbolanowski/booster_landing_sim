@@ -37,6 +37,7 @@ function toShortMilestoneLabel(rawTitle: string): string {
   if (upper.includes("ENTRY BURN")) return "ENTRY BURN";
   if (upper.includes("GLIDE") || upper.includes("GRID-FIN")) return "AERO GLIDE";
   if (upper.includes("HOVERSLAM") || upper.includes("LANDING BURN")) return "LANDING BURN";
+  if (upper.includes("OCISLY") && upper.includes("TOUCHDOWN")) return "OCISLY DECK";
   if (upper.includes("TOUCHDOWN")) return "LANDING";
   return upper
     .replace(/^#?\d+\.?\s*/, "")
@@ -47,6 +48,7 @@ function toShortMilestoneLabel(rawTitle: string): string {
 
 function getMissionSubtitle(runId: string | undefined): string {
   if (!runId) return "FALCON 9 • LZ-1 RTLS";
+  if (runId.includes("asds_ocean")) return "FALCON 9 ASDS • OCISLY DRONESHIP";
   if (runId.includes("75km")) return "FALCON 9 RTLS • 75 KM";
   if (runId.includes("10km")) return "SUPERSONIC RTLS • 10 KM";
   if (runId.includes("2_5km")) return "RTLS ASCENT • 2.5 KM";

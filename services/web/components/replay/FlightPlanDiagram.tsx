@@ -31,7 +31,8 @@ type PhaseIconKind =
   | "entry_burn"
   | "aero_glide"
   | "landing_burn"
-  | "landing_zone";
+  | "landing_zone"
+  | "droneship";
 
 interface PhaseVisualSpec {
   /** Concise 1–2 word SpaceX phase label shown under carousel icon & callout */
@@ -195,6 +196,69 @@ const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   },
 ];
 
+const F9_ASDS_OCEAN_SPECS: ReadonlyArray<PhaseVisualSpec> = [
+  {
+    keyword: "STAGE SEP",
+    icon: "stage_sep",
+    arcPath: "M 122 86 C 154 52, 192 34, 224 28",
+    nodeXY: [152, 60],
+    angleDeg: 52,
+    calloutSide: "left",
+    calloutXY: [108, 56],
+    isBurn: false,
+  },
+  {
+    keyword: "GRID FINS",
+    icon: "grid_fins",
+    arcPath: "M 224 28 C 272 22, 314 48, 336 96",
+    nodeXY: [262, 30],
+    angleDeg: -26,
+    calloutSide: "right",
+    calloutXY: [306, 28],
+    isBurn: false,
+  },
+  {
+    keyword: "ENTRY BURN",
+    icon: "entry_burn",
+    arcPath: "M 336 96 C 344 114, 348 128, 350 142",
+    nodeXY: [344, 118],
+    angleDeg: -16,
+    calloutSide: "left",
+    calloutXY: [288, 118],
+    isBurn: true,
+  },
+  {
+    keyword: "AERO GLIDE",
+    icon: "aero_glide",
+    arcPath: "M 350 142 L 352 164",
+    nodeXY: [351, 152],
+    angleDeg: -6,
+    calloutSide: "left",
+    calloutXY: [288, 152],
+    isBurn: false,
+  },
+  {
+    keyword: "HOVERSLAM",
+    icon: "landing_burn",
+    arcPath: "M 352 164 L 352 186",
+    nodeXY: [352, 175],
+    angleDeg: -4,
+    calloutSide: "left",
+    calloutXY: [288, 176],
+    isBurn: true,
+  },
+  {
+    keyword: "OCISLY SHIP",
+    icon: "droneship",
+    arcPath: "M 352 186 L 352 200",
+    nodeXY: [352, 196],
+    angleDeg: 0,
+    calloutSide: "left",
+    calloutXY: [288, 199],
+    isBurn: false,
+  },
+];
+
 function formatShortTime(sec: number): string {
   const total = Math.max(0, Math.round(sec));
   const mm = Math.floor(total / 60);
@@ -221,8 +285,9 @@ function PhaseCarouselIcon({
     kind === "entry_burn" ||
     kind === "aero_glide" ||
     kind === "landing_burn" ||
-    kind === "landing_zone";
-  const showLegsOut = kind === "landing_burn" || kind === "landing_zone";
+    kind === "landing_zone" ||
+    kind === "droneship";
+  const showLegsOut = kind === "landing_burn" || kind === "landing_zone" || kind === "droneship";
   const showPlume =
     kind === "launch" ||
     kind === "ascent" ||
@@ -279,6 +344,25 @@ function PhaseCarouselIcon({
           strokeWidth={active ? "1.3" : "1"}
           strokeDasharray="2 2"
         />
+      )}
+
+      {/* Floating ASDS Droneship hull + ocean wave ripples */}
+      {kind === "droneship" && (
+        <g>
+          <path
+            d="M 10 47 L 14 51 L 50 51 L 54 47 Z"
+            fill={active ? "rgba(31,81,255,0.35)" : "rgba(148,163,184,0.25)"}
+            stroke={active ? "#38bdf8" : "#94a3b8"}
+            strokeWidth={active ? "1.2" : "0.95"}
+          />
+          <path
+            d="M 6 53 Q 18 50.5 32 53 T 58 53"
+            fill="none"
+            stroke={active ? "#38bdf8" : "#64748b"}
+            strokeWidth="1"
+            opacity="0.8"
+          />
+        </g>
       )}
 
       {/* Iconic SpaceX parabolic Entry Burn bow-shock U-curve */}
@@ -400,8 +484,9 @@ function TrajectoryMiniRocket({
     icon === "entry_burn" ||
     icon === "aero_glide" ||
     icon === "landing_burn" ||
-    icon === "landing_zone";
-  const showLegs = icon === "landing_burn" || icon === "landing_zone";
+    icon === "landing_zone" ||
+    icon === "droneship";
+  const showLegs = icon === "landing_burn" || icon === "landing_zone" || icon === "droneship";
 
   return (
     <g transform={`translate(${x}, ${y})`}>
@@ -460,8 +545,13 @@ export function FlightPlanDiagram({
 }: FlightPlanDiagramProps) {
   const [expandedModal, setExpandedModal] = useState(false);
 
+  const isAsds = runId === "demo_f9_asds_ocean_70km";
   const is75km = runId === "demo_f9_reentry_75km";
-  const baseSpecs = is75km ? F9_REENTRY_75KM_SPECS : ASCENT_RTLS_SPECS;
+  const baseSpecs = isAsds
+    ? F9_ASDS_OCEAN_SPECS
+    : is75km
+      ? F9_REENTRY_75KM_SPECS
+      : ASCENT_RTLS_SPECS;
 
   const count = Math.min(baseSpecs.length, Math.max(phases.length, baseSpecs.length));
   const items = Array.from({ length: count }).map((_, idx) => {
@@ -502,7 +592,7 @@ export function FlightPlanDiagram({
       <rect width="460" height="220" fill="#02040a" />
 
       {/* Launch Pad dotted ellipse & exhaust cloud (left base) */}
-      <g opacity={is75km ? 0.35 : 0.9}>
+      <g opacity={is75km || isAsds ? 0.35 : 0.9}>
         <ellipse
           cx="66"
           cy="202"
@@ -519,7 +609,7 @@ export function FlightPlanDiagram({
         />
       </g>
 
-      {/* For 75 km Reentry profile: faint dashed pre-separation ascent curve + upper stage branch */}
+      {/* For 75 km RTLS Reentry: faint dashed pre-separation ascent curve + upper stage branch */}
       {is75km && (
         <g fill="none" stroke="rgba(148,163,184,0.26)" strokeWidth="1" strokeDasharray="3 3">
           <path d="M 66 196 C 68 152, 92 114, 134 96 C 158 86, 178 80, 196 76" />
@@ -527,17 +617,51 @@ export function FlightPlanDiagram({
         </g>
       )}
 
-      {/* Subtle dotted LZ-1 Landing Zone ellipse (center-bottom) */}
-      <ellipse
-        cx="210"
-        cy="205"
-        rx="30"
-        ry="4.6"
-        fill="none"
-        stroke={safeActiveIdx === items.length - 1 ? THEME_COLORS.neonBlue : "#94a3b8"}
-        strokeWidth={safeActiveIdx === items.length - 1 ? "1.35" : "0.95"}
-        strokeDasharray="2 2"
-      />
+      {/* For ASDS Ocean Droneship Landing: faint dashed KSC ascent arc + Atlantic sea horizon + floating barge */}
+      {isAsds ? (
+        <g>
+          <path
+            d="M 66 196 C 72 152, 92 116, 122 86"
+            fill="none"
+            stroke="rgba(148,163,184,0.26)"
+            strokeWidth="1"
+            strokeDasharray="3 3"
+          />
+          <path
+            d="M 152 60 L 310 14"
+            fill="none"
+            stroke="rgba(148,163,184,0.22)"
+            strokeWidth="0.9"
+            strokeDasharray="2 3"
+          />
+          {/* Subtle Atlantic Ocean wave horizon */}
+          <path
+            d="M 150 207 Q 225 203 300 207 T 448 207"
+            fill="none"
+            stroke="rgba(56, 189, 248, 0.32)"
+            strokeWidth="1"
+          />
+          {/* ASDS OCISLY Floating Droneship Hull */}
+          <path
+            d="M 326 203 L 332 208 L 372 208 L 378 203 Z"
+            fill={safeActiveIdx === items.length - 1 ? "rgba(31,81,255,0.42)" : "rgba(56,189,248,0.16)"}
+            stroke={safeActiveIdx === items.length - 1 ? "#38bdf8" : "#94a3b8"}
+            strokeWidth={safeActiveIdx === items.length - 1 ? "1.4" : "1"}
+          />
+        </g>
+      ) : (
+        /* Subtle dotted LZ-1 Landing Zone ellipse (center-bottom) */
+        <ellipse
+          cx="210"
+          cy="205"
+          rx="30"
+          ry="4.6"
+          fill="none"
+          stroke={safeActiveIdx === items.length - 1 ? THEME_COLORS.neonBlue : "#94a3b8"}
+          strokeWidth={safeActiveIdx === items.length - 1 ? "1.35" : "0.95"}
+          strokeDasharray="2 2"
+        />
+      )}
 
       {/* Base continuous trajectory segments + active Neon Blue illuminated arc */}
       {items.map((item) => {
