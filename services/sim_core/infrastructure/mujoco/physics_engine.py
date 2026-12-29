@@ -148,6 +148,9 @@ class MuJoCoPhysicsEngine:
 
         self._interstage_renderer: mujoco.Renderer | None = None
         self._belly_renderer: mujoco.Renderer | None = None
+        self._scene_option = mujoco.MjvOption()
+        # Hide MuJoCo's debug yellow rangefinder laser ray from onboard camera feeds
+        self._scene_option.flags[mujoco.mjtVisFlag.mjVIS_RANGEFINDER] = 0
 
         self._initial_propellant_kg = config.booster.mass.testbench_propellant_kg
         self._propellant_kg = self._initial_propellant_kg
@@ -333,6 +336,9 @@ class MuJoCoPhysicsEngine:
             return
         alpha = min(0.88, 0.25 + 0.65 * throttle) if throttle > 0.02 else 0.0
         self._model.geom_rgba[self._plume_geom_id, 3] = alpha
+        mat_id = int(self._model.geom_matid[self._plume_geom_id])
+        if mat_id >= 0:
+            self._model.mat_rgba[mat_id, 3] = alpha
 
     def _sync_mass_properties_unlocked(self) -> float:
         """Update MuJoCo booster body mass and principal inertia from remaining propellant."""
@@ -847,7 +853,9 @@ class MuJoCoPhysicsEngine:
                 renderer = self._belly_renderer
 
             assert renderer is not None
-            renderer.update_scene(self._render_data, camera=spec.name)
+            renderer.update_scene(
+                self._render_data, camera=spec.name, scene_option=self._scene_option
+            )
             pixels = renderer.render()
             return (pixels.tobytes(), spec.width_px, spec.height_px)
 
