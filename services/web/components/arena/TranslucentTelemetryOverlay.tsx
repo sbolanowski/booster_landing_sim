@@ -2,7 +2,7 @@
 
 import { THEME_COLORS } from "@/lib/constants";
 import type { TelemetryFrame } from "@/lib/contracts";
-import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
+import { formatSpeedParts } from "@/lib/units";
 
 interface TranslucentTelemetryOverlayProps {
   history: TelemetryFrame[];
@@ -140,7 +140,6 @@ export function TranslucentTelemetryOverlay({
   const curMach = latest?.aerothermal.mach ?? 0;
   const curThrust = latest?.propulsion.thrust_kn ?? 0;
   const curPropPct = latest?.propulsion.propellant_pct ?? 100;
-  const curAglFmt = formatDistanceParts(Math.max(0, latest?.pose.agl_m ?? 0));
 
   return (
     <aside
@@ -148,9 +147,9 @@ export function TranslucentTelemetryOverlay({
         hasBottomBroadcastOverlay ? "bottom-[124px]" : "bottom-16"
       }`}
     >
-      <div className="flex items-center justify-between rounded-md border border-sapphire/45 bg-[#040916]/70 px-2.5 py-1 font-mono text-[8.5px] font-bold uppercase tracking-widest text-neon-bright backdrop-blur-sm">
+      <div className="flex items-center justify-between whitespace-nowrap rounded-md border border-sapphire/45 bg-[#040916]/70 px-2.5 py-1 font-mono text-[8.5px] font-bold uppercase tracking-widest text-neon-bright backdrop-blur-sm">
         <span>Flight Telemetry Charts</span>
-        <span className="tabular-nums text-slate-300">AGL {curAglFmt.text}</span>
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-neon-bright shadow-[0_0_6px_rgba(77,115,255,0.9)]" />
       </div>
 
       <MiniOverlayChart
