@@ -155,6 +155,8 @@ export interface AeroThermalData {
 
 export interface ControlSurfacesData {
   grid_fins_deg: number[];
+  grid_fins_state: "STOWED" | "DEPLOYING" | "DEPLOYED" | string;
+  grid_fins_deploy_progress: number;
   legs_state: "STOWED" | "DEPLOYING" | "LOCKED" | string;
   legs_deploy_progress: number;
   leg_contacts: boolean[];
@@ -347,6 +349,8 @@ export interface ReplayRow {
   plasma_blackout?: boolean;
   g_load_axial?: number;
   grid_fins_json?: string;
+  grid_fins_state?: string;
+  grid_fins_deploy_progress?: number;
   legs_state?: string;
   legs_deploy_progress?: number;
   leg_contacts_json?: string;
@@ -457,6 +461,8 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
     },
     surfaces: {
       grid_fins_deg: gridFins,
+      grid_fins_state: row.grid_fins_state ?? "DEPLOYED",
+      grid_fins_deploy_progress: row.grid_fins_deploy_progress ?? 1.0,
       legs_state: row.legs_state ?? "LOCKED",
       legs_deploy_progress: row.legs_deploy_progress ?? 1.0,
       leg_contacts: legContacts,

@@ -49,6 +49,8 @@ export function CompactFlightDeck({
   const isRecording = telemetry?.recording ?? false;
   const legsState = telemetry?.surfaces.legs_state ?? "LOCKED";
   const legsDeployed = legsState !== "STOWED";
+  const finsState = telemetry?.surfaces.grid_fins_state ?? "DEPLOYED";
+  const finsDeployed = finsState !== "STOWED";
   const overrideActive = telemetry?.safety.attitude_override ?? false;
   const flightLocked = disabled || !propulsionArmed || ftsActive || propDepleted;
 
@@ -298,13 +300,14 @@ export function CompactFlightDeck({
         </button>
       </div>
 
-      {/* 4 Landing Legs Deployment + Flight Control Attitude Override (20° SAS Bypass) */}
-      <div className="grid grid-cols-2 gap-1">
+      {/* 4 Landing Legs, 4 Titanium Grid Fins Deployment & Flight Control Attitude Override */}
+      <div className="grid grid-cols-3 gap-1">
         <button
           type="button"
           disabled={disabled}
           onClick={() => void control.toggleLandingLegs(legsDeployed)}
-          className={`rounded border py-1 text-[9px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+          title="Deploy or stow the 4 shock-absorbing carbon landing legs [L]"
+          className={`rounded border py-1 text-[8.5px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
             legsState === "LOCKED"
               ? "border-neon bg-sapphire/35 text-white hover:bg-sapphire/55"
               : legsState === "DEPLOYING"
@@ -313,10 +316,29 @@ export function CompactFlightDeck({
           }`}
         >
           {legsState === "LOCKED"
-            ? "▼ LEGS LOCKED [L]"
+            ? "▼ LEGS [L]"
             : legsState === "DEPLOYING"
-              ? "⟳ LEGS TRANSIT..."
-              : "▲ LEGS STOWED [L]"}
+              ? "⟳ LEGS..."
+              : "▲ LEGS [L]"}
+        </button>
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void control.toggleGridFins(finsDeployed)}
+          title="Unfold (90°) or stow flat the 4 cast-titanium aerodynamic grid fins [G]"
+          className={`rounded border py-1 text-[8.5px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+            finsState === "DEPLOYED"
+              ? "border-neon bg-sapphire/35 text-white hover:bg-sapphire/55"
+              : finsState === "DEPLOYING"
+                ? "border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse"
+                : "border-sapphire/55 bg-black text-neon-bright hover:border-neon hover:bg-sapphire/25"
+          }`}
+        >
+          {finsState === "DEPLOYED"
+            ? "✦ FINS OUT [G]"
+            : finsState === "DEPLOYING"
+              ? "⟳ FINS..."
+              : "▾ FINS IN [G]"}
         </button>
         <button
           type="button"
@@ -327,13 +349,13 @@ export function CompactFlightDeck({
               ? "Override ACTIVE: 360° unlimited pitch/roll via WASD (Click or [O] to re-enable 20° SAS limit)"
               : "SAS 20° Tilt Limit ACTIVE (Click or [O] to engage 360° Flight Control Override)"
           }
-          className={`rounded border py-1 text-[9px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+          className={`rounded border py-1 text-[8.5px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
             overrideActive
               ? "border-amber-400 bg-amber-500/25 text-amber-200 shadow-[0_0_10px_rgba(245,158,11,0.35)] hover:bg-amber-500/40"
               : "border-sapphire/55 bg-black text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
           }`}
         >
-          {overrideActive ? "● OVR: 360° FREE [O]" : "○ SAS: 20° LIMIT [O]"}
+          {overrideActive ? "● OVR 360° [O]" : "○ SAS 20° [O]"}
         </button>
       </div>
 

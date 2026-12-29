@@ -491,7 +491,8 @@ export function SpaceXReentryHud({
           {((prop?.total_mass_kg ?? 27000) / 1000).toFixed(1)}t
         </div>
         <div className="rounded bg-black/85 px-2 py-0.5 text-[10px] font-bold text-neon-bright ring-1 ring-sapphire/65">
-          LEGS: {surf?.legs_state ?? "LOCKED"} ({legContactsCount}/4 CONTACT)
+          LEGS: {surf?.legs_state ?? "LOCKED"} ({legContactsCount}/4) • FINS:{" "}
+          {surf?.grid_fins_state ?? "DEPLOYED"}
         </div>
       </div>
 
@@ -652,7 +653,7 @@ export function SpaceXReentryHud({
 
         {/* Compact Bottom Controls Hint */}
         <div className="w-fit rounded bg-slate-950/85 px-2.5 py-0.5 font-mono text-[9.5px] text-slate-200 ring-1 ring-sapphire/50">
-          [SPACE] Burn 70% • [SHIFT/CTRL] Throttle ±5% • [Z/X] 100%/CUT • [WASD] TVC/RCS • [L] Legs • [ESC] FTS
+          [SPACE] Burn 70% • [SHIFT/CTRL] Throttle ±5% • [Z/X] 100%/CUT • [WASD] TVC/RCS • [L] Legs • [G] Fins • [ESC] FTS
         </div>
       </div>
 

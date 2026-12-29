@@ -1181,21 +1181,26 @@ export function BoosterViewport3D({
     const finY = bCfg?.grid_fin_z_from_com_m ?? 18.2;
     const finSpan = bCfg?.grid_fin_span_m ?? 1.58;
     const finChord = bCfg?.grid_fin_chord_m ?? 1.24;
+    const finDeployGroups: THREE.Group[] = [];
     const finPivots: THREE.Group[] = [];
     const azimuths = [0, Math.PI / 2, Math.PI, (3 * Math.PI) / 2];
 
     azimuths.forEach((az) => {
       const mountGroup = new THREE.Group();
       mountGroup.position.set(
-        (radius + 0.04) * Math.cos(az),
+        (radius + 0.14) * Math.cos(az),
         finY,
-        -(radius + 0.04) * Math.sin(az)
+        -(radius + 0.14) * Math.sin(az)
       );
       mountGroup.rotation.y = az;
 
+      // Outer folding hinge rotates fin from stowed (-90° flat against tank) to deployed (0° horizontal)
+      const finDeployGroup = new THREE.Group();
       const finHinge = buildTitaniumGridFin(finSpan, finChord, titaniumMat, darkTitaniumMat);
-      mountGroup.add(finHinge);
+      finDeployGroup.add(finHinge);
+      mountGroup.add(finDeployGroup);
       boosterGroup.add(mountGroup);
+      finDeployGroups.push(finDeployGroup);
       finPivots.push(finHinge);
     });
 
@@ -1617,9 +1622,15 @@ export function BoosterViewport3D({
         const pIdx = latest.aerothermal.plasma_index;
         plasmaMat.opacity = pIdx > 0.01 ? Math.min(0.78, pIdx * 0.82) : 0.0;
 
-        finPivots.forEach((finPivot, idx) => {
+        const finsProg = Math.max(
+          0,
+          Math.min(1, latest.surfaces.grid_fins_deploy_progress ?? 1.0)
+        );
+        const finFoldRad = (1.0 - finsProg) * (-Math.PI / 2);
+        finDeployGroups.forEach((deployGroup, idx) => {
+          deployGroup.rotation.z = finFoldRad;
           const deg = latest.surfaces.grid_fins_deg[idx] ?? 0;
-          finPivot.rotation.x = deg * DEG_TO_RAD;
+          finPivots[idx].rotation.x = deg * DEG_TO_RAD * finsProg;
         });
 
         const prog = latest.surfaces.legs_deploy_progress;

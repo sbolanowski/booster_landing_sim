@@ -30,9 +30,16 @@ export default function CockpitPage() {
 
   const propulsionArmed = live.liveTelemetry?.safety.propulsion_armed ?? false;
   const legsDeployed = (live.liveTelemetry?.surfaces.legs_state ?? "LOCKED") !== "STOWED";
+  const gridFinsDeployed = (live.liveTelemetry?.surfaces.grid_fins_state ?? "DEPLOYED") !== "STOWED";
   const overrideEnabled = live.liveTelemetry?.safety.attitude_override ?? false;
   const controlEnabled = !live.isReplayOnly && !isReplayScreen && propulsionArmed;
-  const control = useBoosterControl(live.config, controlEnabled, legsDeployed, overrideEnabled);
+  const control = useBoosterControl(
+    live.config,
+    controlEnabled,
+    legsDeployed,
+    gridFinsDeployed,
+    overrideEnabled
+  );
 
   useEffect(() => {
     if (live.isReplayOnly) {

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   sendBoosterCommand,
   setAttitudeOverride,
+  setGridFinsDeployed,
   setLandingLegsDeployed,
   triggerFlightTermination,
 } from "@/lib/apiClient";
@@ -56,6 +57,7 @@ export interface BoosterControlState {
   setButtonVector: (cmd: BoosterCommandPayload) => void;
   triggerAscentPulse: () => void;
   toggleLandingLegs: (currentlyDeployed: boolean) => Promise<void>;
+  toggleGridFins: (currentlyDeployed: boolean) => Promise<void>;
   toggleAttitudeOverride: (currentlyEnabled: boolean) => Promise<void>;
   triggerFts: () => Promise<void>;
 }
@@ -79,6 +81,7 @@ export function useBoosterControl(
   config: PublicConfig | null,
   enabled: boolean,
   legsCurrentlyDeployed: boolean,
+  gridFinsCurrentlyDeployed: boolean,
   overrideCurrentlyEnabled: boolean
 ): BoosterControlState {
   const [throttlePct, setThrottlePctState] = useState<number>(0);
@@ -94,11 +97,16 @@ export function useBoosterControl(
   const burnTimerRef = useRef<number | null>(null);
   const burnActiveRef = useRef<boolean>(false);
   const legsDeployedRef = useRef<boolean>(legsCurrentlyDeployed);
+  const gridFinsDeployedRef = useRef<boolean>(gridFinsCurrentlyDeployed);
   const overrideEnabledRef = useRef<boolean>(overrideCurrentlyEnabled);
 
   useEffect(() => {
     legsDeployedRef.current = legsCurrentlyDeployed;
   }, [legsCurrentlyDeployed]);
+
+  useEffect(() => {
+    gridFinsDeployedRef.current = gridFinsCurrentlyDeployed;
+  }, [gridFinsCurrentlyDeployed]);
 
   useEffect(() => {
     overrideEnabledRef.current = overrideCurrentlyEnabled;
@@ -211,6 +219,10 @@ export function useBoosterControl(
     await setLandingLegsDeployed(!currentlyDeployed).catch(() => undefined);
   }, []);
 
+  const toggleGridFins = useCallback(async (currentlyDeployed: boolean) => {
+    await setGridFinsDeployed(!currentlyDeployed).catch(() => undefined);
+  }, []);
+
   const toggleAttitudeOverride = useCallback(async (currentlyEnabled: boolean) => {
     await setAttitudeOverride(!currentlyEnabled).catch(() => undefined);
   }, []);
@@ -301,6 +313,12 @@ export function useBoosterControl(
       if (event.code === "KeyL" && !event.repeat) {
         event.preventDefault();
         void toggleLandingLegs(legsDeployedRef.current);
+        return;
+      }
+
+      if (event.code === "KeyG" && !event.repeat) {
+        event.preventDefault();
+        void toggleGridFins(gridFinsDeployedRef.current);
         return;
       }
 
@@ -398,6 +416,7 @@ export function useBoosterControl(
     enabled,
     setThrottlePct,
     toggleAttitudeOverride,
+    toggleGridFins,
     toggleLandingLegs,
     triggerFts,
   ]);
@@ -419,6 +438,7 @@ export function useBoosterControl(
     setButtonVector,
     triggerAscentPulse,
     toggleLandingLegs,
+    toggleGridFins,
     toggleAttitudeOverride,
     triggerFts,
   };

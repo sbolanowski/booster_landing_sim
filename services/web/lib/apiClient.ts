@@ -68,6 +68,18 @@ export function setLandingLegsDeployed(
   );
 }
 
+export function setGridFinsDeployed(
+  deployed: boolean
+): Promise<{ deployed_requested: boolean; grid_fins_state: string }> {
+  return fetchJson<{ deployed_requested: boolean; grid_fins_state: string }>(
+    "/api/v1/simulation/grid-fins",
+    {
+      method: "POST",
+      body: JSON.stringify({ deployed }),
+    }
+  );
+}
+
 export function setAttitudeOverride(
   enabled: boolean
 ): Promise<{ attitude_override: boolean }> {
