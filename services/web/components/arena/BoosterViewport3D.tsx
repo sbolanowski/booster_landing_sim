@@ -44,6 +44,79 @@ function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
   return new THREE.Vector3(tx, ty, tz);
 }
 
+/**
+ * Subdivide a 3D polyline using Catmull-Rom cubic splines into a preallocated Float32Array
+ * so flown and predicted trajectories render as silky-smooth aerospace curves with zero facets.
+ */
+function writeCatmullRomCurve(
+  srcPts: Float32Array,
+  srcCount: number,
+  outBuf: Float32Array,
+  maxOutPts: number,
+  subdivisions: number
+): number {
+  if (srcCount < 2) return 0;
+  if (srcCount === 2 || subdivisions <= 1) {
+    const n = Math.min(srcCount, maxOutPts);
+    outBuf.set(srcPts.subarray(0, n * 3), 0);
+    return n;
+  }
+
+  const maxSegments = Math.max(1, Math.floor((maxOutPts - 2) / subdivisions));
+  const stride = srcCount - 1 > maxSegments ? Math.ceil((srcCount - 1) / maxSegments) : 1;
+
+  outBuf[0] = srcPts[0];
+  outBuf[1] = srcPts[1];
+  outBuf[2] = srcPts[2];
+  let w = 1;
+
+  for (let i = 0; i < srcCount - 1; i += stride) {
+    const i0 = Math.max(0, i - stride);
+    const i1 = i;
+    const i2 = Math.min(srcCount - 1, i + stride);
+    const i3 = Math.min(srcCount - 1, i2 + stride);
+
+    const p0x = srcPts[i0 * 3];
+    const p0y = srcPts[i0 * 3 + 1];
+    const p0z = srcPts[i0 * 3 + 2];
+    const p1x = srcPts[i1 * 3];
+    const p1y = srcPts[i1 * 3 + 1];
+    const p1z = srcPts[i1 * 3 + 2];
+    const p2x = srcPts[i2 * 3];
+    const p2y = srcPts[i2 * 3 + 1];
+    const p2z = srcPts[i2 * 3 + 2];
+    const p3x = srcPts[i3 * 3];
+    const p3y = srcPts[i3 * 3 + 1];
+    const p3z = srcPts[i3 * 3 + 2];
+
+    for (let s = 1; s <= subdivisions && w < maxOutPts; s++) {
+      const t = s / subdivisions;
+      const t2 = t * t;
+      const t3 = t2 * t;
+      outBuf[w * 3] =
+        0.5 *
+        (2 * p1x +
+          (-p0x + p2x) * t +
+          (2 * p0x - 5 * p1x + 4 * p2x - p3x) * t2 +
+          (-p0x + 3 * p1x - 3 * p2x + p3x) * t3);
+      outBuf[w * 3 + 1] =
+        0.5 *
+        (2 * p1y +
+          (-p0y + p2y) * t +
+          (2 * p0y - 5 * p1y + 4 * p2y - p3y) * t2 +
+          (-p0y + 3 * p1y - 3 * p2y + p3y) * t3);
+      outBuf[w * 3 + 2] =
+        0.5 *
+        (2 * p1z +
+          (-p0z + p2z) * t +
+          (2 * p0z - 5 * p1z + 4 * p2z - p3z) * t2 +
+          (-p0z + 3 * p1z - 3 * p2z + p3z) * t3);
+      w++;
+    }
+  }
+  return w;
+}
+
 /** Compute spherical Earth surface Y coordinate at horizontal `(x, z)` around LZ-1 tangent `(0,0,0)`. */
 function earthSurfaceYAt(xM: number, zM: number, offsetM = 0): number {
   const rHorizSq = xM * xM + zM * zM;
@@ -1032,7 +1105,9 @@ export function BoosterViewport3D({
     trailLine.renderOrder = 10;
     trailLine.visible = false;
     scene.add(trailLine);
-    const trailFlatCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
+    const trailRawCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
+    const trailSmoothMaxPts = 9000;
+    const trailSmoothCoords = new Float32Array(trailSmoothMaxPts * 3);
 
     const predArcGeometry = new LineGeometry();
     predArcGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
@@ -1049,7 +1124,9 @@ export function BoosterViewport3D({
     predArcLine.renderOrder = 11;
     predArcLine.visible = false;
     scene.add(predArcLine);
-    const predArcFlatCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
+    const predArcRawCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
+    const predArcSmoothMaxPts = (PREDICTED_ARC_MAX_POINTS + 4) * 3;
+    const predArcSmoothCoords = new Float32Array(predArcSmoothMaxPts * 3);
 
     const apogeeMarkerGeom = new THREE.SphereGeometry(1, 16, 12);
     const apogeeMarkerMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
@@ -1121,6 +1198,10 @@ export function BoosterViewport3D({
     const smoothQuat = new THREE.Quaternion();
     const fromPos = new THREE.Vector3();
     const toPos = new THREE.Vector3();
+    const fromTan = new THREE.Vector3();
+    const toTan = new THREE.Vector3();
+    const prevVelThree = new THREE.Vector3();
+    const currVelThree = new THREE.Vector3();
     const fromQuat = new THREE.Quaternion();
     const toQuat = new THREE.Quaternion();
     let interpStartMs = performance.now();
@@ -1128,6 +1209,13 @@ export function BoosterViewport3D({
     let lastPacketSeq = -1;
     let lastPacketSimTime = -1;
     let lastPacketRecvMs = performance.now();
+    let lastFrameMs = performance.now();
+
+    // Smoothly damped 60/120 FPS targets for Apogee & Impact markers (eliminates 10 Hz lag/doubling)
+    const apogeeTargetPos = new THREE.Vector3();
+    let apogeeSmoothInit = false;
+    const impactTargetPos = new THREE.Vector3();
+    let impactSmoothInit = false;
 
     // Floating-origin anchor so Line2 GPU Float32 vertices stay near (0,0,0) even at 124 km!
     const trailOrigin = new THREE.Vector3();
@@ -1147,6 +1235,8 @@ export function BoosterViewport3D({
     const animate = () => {
       animId = window.requestAnimationFrame(animate);
       const nowMs = performance.now();
+      const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
 
       const latest = telemetryRef.current;
 
@@ -1158,6 +1248,7 @@ export function BoosterViewport3D({
           latest.pose.qy,
           latest.pose.qz
         );
+        currVelThree.set(latest.velocity.vx, latest.velocity.vz, -latest.velocity.vy);
 
         // Detect packet arrival & distinguish real seek/reset from smooth high-speed motion
         const packetChanged =
@@ -1183,6 +1274,9 @@ export function BoosterViewport3D({
             fromPos.copy(rawPos);
             toPos.copy(rawPos);
             smoothPos.copy(rawPos);
+            fromTan.set(0, 0, 0);
+            toTan.set(0, 0, 0);
+            prevVelThree.copy(currVelThree);
             fromQuat.set(tx, ty, tz, tw).normalize();
             toQuat.copy(fromQuat);
             smoothQuat.copy(fromQuat);
@@ -1190,11 +1284,25 @@ export function BoosterViewport3D({
             interpDurationMs = 50;
             smoothInitialized = true;
             followInitialized = false;
+            apogeeSmoothInit = false;
+            impactSmoothInit = false;
             lastPredSeq = -1;
           } else {
-            // Strictly monotonic interpolation from current visual pose -> new packet pose
+            // C^1-continuous Cubic Hermite spline using real physical velocity tangents!
+            // Produces true curved trajectories through turns, Boostback, and Hoverslam flare.
+            const effSimDt = Math.max(0.01, Math.min(1.0, simDt > 0 ? simDt : 0.05));
             fromPos.copy(smoothPos);
             toPos.copy(rawPos);
+
+            const chordLen = fromPos.distanceTo(toPos);
+            fromTan.copy(prevVelThree).multiplyScalar(effSimDt);
+            toTan.copy(currVelThree).multiplyScalar(effSimDt);
+            // Guard against tangent overshoot so cubic never loops on sudden throttle steps
+            const maxTan = Math.max(0.5, chordLen * 1.45);
+            if (fromTan.length() > maxTan) fromTan.setLength(maxTan);
+            if (toTan.length() > maxTan) toTan.setLength(maxTan);
+            prevVelThree.copy(currVelThree);
+
             fromQuat.copy(smoothQuat);
             toQuat.set(tx, ty, tz, tw).normalize();
             interpStartMs = nowMs;
@@ -1202,9 +1310,19 @@ export function BoosterViewport3D({
           }
         }
 
-        const tInterp = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
-        smoothPos.lerpVectors(fromPos, toPos, tInterp);
-        smoothQuat.slerpQuaternions(fromQuat, toQuat, tInterp);
+        const t = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
+        const t2 = t * t;
+        const t3 = t2 * t;
+        const h00 = 2 * t3 - 3 * t2 + 1;
+        const h10 = t3 - 2 * t2 + t;
+        const h01 = -2 * t3 + 3 * t2;
+        const h11 = t3 - t2;
+        smoothPos.set(
+          h00 * fromPos.x + h10 * fromTan.x + h01 * toPos.x + h11 * toTan.x,
+          h00 * fromPos.y + h10 * fromTan.y + h01 * toPos.y + h11 * toTan.y,
+          h00 * fromPos.z + h10 * fromTan.z + h01 * toPos.z + h11 * toTan.z
+        );
+        smoothQuat.slerpQuaternions(fromQuat, toQuat, t);
 
         const speed = Math.hypot(latest.velocity.vx, latest.velocity.vy, latest.velocity.vz);
 
@@ -1303,9 +1421,9 @@ export function BoosterViewport3D({
                 const ly = vy - oy;
                 const lz = vz - oz;
                 if (i === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0) {
-                  predArcFlatCoords[written * 3] = lx;
-                  predArcFlatCoords[written * 3 + 1] = ly;
-                  predArcFlatCoords[written * 3 + 2] = lz;
+                  predArcRawCoords[written * 3] = lx;
+                  predArcRawCoords[written * 3 + 1] = ly;
+                  predArcRawCoords[written * 3 + 2] = lz;
                   prevX = lx;
                   prevY = ly;
                   prevZ = lz;
@@ -1313,8 +1431,15 @@ export function BoosterViewport3D({
                 }
               }
               if (written >= 2) {
+                const smoothCount = writeCatmullRomCurve(
+                  predArcRawCoords,
+                  written,
+                  predArcSmoothCoords,
+                  predArcSmoothMaxPts,
+                  3
+                );
                 const nextPredGeom = new LineGeometry();
-                nextPredGeom.setPositions(predArcFlatCoords.subarray(0, written * 3));
+                nextPredGeom.setPositions(predArcSmoothCoords.subarray(0, smoothCount * 3));
                 predArcLine.geometry = nextPredGeom;
                 activePredGeom.dispose();
                 activePredGeom = nextPredGeom;
@@ -1326,32 +1451,58 @@ export function BoosterViewport3D({
               predArcLine.visible = false;
             }
 
-            const apThree = enuToThree(...pred.apogeeEnu);
-            apogeeMarker.position.copy(apThree);
-            apogeeMarker.visible = pred.apogeeAltM > latest.pose.z + 4.0;
+            // Compare spherical altitude (fixes curvature offset at 124 km downrange!) and strictly
+            // hide the yellow apogee marker during descent (`vz <= 3.5 m/s`) so it never lags/doubles
+            const startSphAlt =
+              Math.hypot(latest.pose.x, latest.pose.y, latest.pose.z + EARTH_RADIUS_M) -
+              EARTH_RADIUS_M;
+            const hasRealFutureApogee =
+              latest.velocity.vz > 3.5 && pred.apogeeAltM > startSphAlt + 12.0;
+
+            if (hasRealFutureApogee) {
+              const apThree = enuToThree(...pred.apogeeEnu);
+              apogeeTargetPos.copy(apThree);
+              if (!apogeeSmoothInit) {
+                apogeeMarker.position.copy(apThree);
+                apogeeSmoothInit = true;
+              }
+              apogeeMarker.visible = true;
+            } else {
+              apogeeMarker.visible = false;
+              apogeeSmoothInit = false;
+            }
 
             if (pred.impactEnu) {
               const impThree = enuToThree(...pred.impactEnu);
-              impactRing.position.set(
+              impactTargetPos.set(
                 impThree.x,
                 earthSurfaceYAt(impThree.x, impThree.z, 0.6),
                 impThree.z
               );
+              if (!impactSmoothInit) {
+                impactRing.position.copy(impactTargetPos);
+                impactSmoothInit = true;
+              }
               impactRing.visible = true;
             } else {
               impactRing.visible = false;
+              impactSmoothInit = false;
             }
           } else {
             predArcLine.visible = false;
             apogeeMarker.visible = false;
+            apogeeSmoothInit = false;
             impactRing.visible = false;
+            impactSmoothInit = false;
           }
         }
-        // Keep predicted arc glued to smoothPos at 60/120 FPS (zero floating gap or Float32 jitter)
+        // Keep predicted arc glued to smoothPos & damp markers smoothly at 60/120 FPS
+        const markerAlpha = 1 - Math.exp(-16 * frameDt);
         if (predArcLine.visible) {
           predArcLine.position.copy(smoothPos);
         }
         if (apogeeMarker.visible) {
+          apogeeMarker.position.lerp(apogeeTargetPos, markerAlpha);
           const apScale = Math.max(
             1.8,
             Math.min(140_000, camera.position.distanceTo(apogeeMarker.position) * 0.007)
@@ -1359,6 +1510,7 @@ export function BoosterViewport3D({
           apogeeMarker.scale.setScalar(apScale);
         }
         if (impactRing.visible) {
+          impactRing.position.lerp(impactTargetPos, markerAlpha);
           const impScale = Math.max(
             4.0,
             Math.min(220_000, camera.position.distanceTo(impactRing.position) * 0.014)
@@ -1442,9 +1594,9 @@ export function BoosterViewport3D({
           const ly = vy - trailOrigin.y;
           const lz = vz - trailOrigin.z;
           if (written === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.8) {
-            trailFlatCoords[written * 3] = lx;
-            trailFlatCoords[written * 3 + 1] = ly;
-            trailFlatCoords[written * 3 + 2] = lz;
+            trailRawCoords[written * 3] = lx;
+            trailRawCoords[written * 3 + 1] = ly;
+            trailRawCoords[written * 3 + 2] = lz;
             prevX = lx;
             prevY = ly;
             prevZ = lz;
@@ -1453,15 +1605,22 @@ export function BoosterViewport3D({
         }
         // Final vertex sits cleanly at local (0, 0, 0) = exact smoothPos of the booster!
         if (smoothInitialized) {
-          trailFlatCoords[written * 3] = 0;
-          trailFlatCoords[written * 3 + 1] = 0;
-          trailFlatCoords[written * 3 + 2] = 0;
+          trailRawCoords[written * 3] = 0;
+          trailRawCoords[written * 3 + 1] = 0;
+          trailRawCoords[written * 3 + 2] = 0;
           written++;
         }
 
         if (written >= 2) {
+          const smoothCount = writeCatmullRomCurve(
+            trailRawCoords,
+            written,
+            trailSmoothCoords,
+            trailSmoothMaxPts,
+            3
+          );
           const nextTrailGeom = new LineGeometry();
-          nextTrailGeom.setPositions(trailFlatCoords.subarray(0, written * 3));
+          nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, smoothCount * 3));
           trailLine.geometry = nextTrailGeom;
           activeTrailGeom.dispose();
           activeTrailGeom = nextTrailGeom;

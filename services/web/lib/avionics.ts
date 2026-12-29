@@ -246,7 +246,8 @@ export function predictBallisticArcEnu(
   let vz = vzMps;
 
   const pointsEnu: Array<[number, number, number]> = [[xM, yM, zM]];
-  let apogeeAltM = Math.hypot(rx, ry, rz) - EARTH_RADIUS_M;
+  const startAltM = Math.hypot(rx, ry, rz) - EARTH_RADIUS_M;
+  let apogeeAltM = startAltM;
   let apogeeEnu: [number, number, number] = [xM, yM, zM];
   let impactEnu: [number, number, number] | null = null;
 
@@ -270,8 +271,8 @@ export function predictBallisticArcEnu(
       break;
     }
 
-    // Adaptive timestep scales smoothly from sub-second hops up to multi-minute space arcs
-    const dt = Math.max(0.25, Math.min(8.0, 0.28 + Math.max(0, alt) * 0.0008 + speed * 0.0025));
+    // Tighter adaptive timestep for smoother orbital & atmospheric curves
+    const dt = Math.max(0.18, Math.min(5.5, 0.20 + Math.max(0, alt) * 0.00055 + speed * 0.0018));
 
     const gMag = STANDARD_GRAVITY_MPS2 * (EARTH_RADIUS_M / r) * (EARTH_RADIUS_M / r);
     let ax = -gMag * (rx / r);
