@@ -23,6 +23,7 @@ import {
   FULL_LAUNCH_RTLS_RUN_ID,
   LAUNCH_PAD_X_M,
   LAUNCH_PAD_Y_M,
+  LC39A_LOCAL_EXTENT_M,
 } from "@/components/arena/launchPadGeometry";
 import { TranslucentTelemetryOverlay } from "@/components/arena/TranslucentTelemetryOverlay";
 import { buildUpperStageAssembly } from "@/components/arena/upperStageGeometry";
@@ -170,14 +171,18 @@ function earthSurfaceYAt(xM: number, zM: number, offsetM = 0): number {
 function createCurvedEarthPatchGeometry(
   extentM: number,
   segments: number,
-  elevationOffsetM: number
+  elevationOffsetM: number,
+  centerX = 0,
+  centerZ = 0
 ): THREE.PlaneGeometry {
   const geom = new THREE.PlaneGeometry(extentM, extentM, segments, segments);
   geom.rotateX(-Math.PI / 2);
   const pos = geom.attributes.position as THREE.BufferAttribute;
   for (let i = 0; i < pos.count; i++) {
-    const vx = pos.getX(i);
-    const vz = pos.getZ(i);
+    const vx = pos.getX(i) + centerX;
+    const vz = pos.getZ(i) + centerZ;
+    pos.setX(i, vx);
+    pos.setZ(i, vz);
     pos.setY(i, earthSurfaceYAt(vx, vz, elevationOffsetM));
   }
   pos.needsUpdate = true;
@@ -945,6 +950,24 @@ export function BoosterViewport3D({
     localMesh.renderOrder = 5;
     scene.add(localMesh);
 
+    // High-resolution zoom-17 satellite patch centered on historic Apollo Pad LC-39A (14.9 km NW)
+    const lc39aGeom = createCurvedEarthPatchGeometry(
+      LC39A_LOCAL_EXTENT_M,
+      24,
+      -0.06,
+      LAUNCH_PAD_X_M,
+      -LAUNCH_PAD_Y_M
+    );
+    const lc39aMat = new THREE.MeshBasicMaterial({
+      color: "#040914",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const lc39aMesh = new THREE.Mesh(lc39aGeom, lc39aMat);
+    lc39aMesh.renderOrder = 5;
+    scene.add(lc39aMesh);
+
     const configureCrispTexture = (tex: THREE.Texture, isColor: boolean) => {
       if (isColor) {
         tex.colorSpace = THREE.SRGBColorSpace;
@@ -990,6 +1013,7 @@ export function BoosterViewport3D({
     const regionalTex = bindMapTexture("regional", regionalMat);
     const midTex = bindMapTexture("mid", midMat);
     const localTex = bindMapTexture("local", localMat);
+    const lc39aTex = bindMapTexture("lc39a", lc39aMat);
 
     // 3. Crisp 3D Vector Range Rings ONLY (No grid lines, no ground clutter)
     const rangeRingsGroup = new THREE.Group();
@@ -2819,6 +2843,8 @@ export function BoosterViewport3D({
       midMat.dispose();
       localGeom.dispose();
       localMat.dispose();
+      lc39aGeom.dispose();
+      lc39aMat.dispose();
       featherAlphaTex.dispose();
       globeTex.dispose();
       globeBumpTex.dispose();
@@ -2827,6 +2853,7 @@ export function BoosterViewport3D({
       regionalTex.dispose();
       midTex.dispose();
       localTex.dispose();
+      lc39aTex.dispose();
       padTex.dispose();
       activeTrailGeom.dispose();
       trailTipGeometry.dispose();

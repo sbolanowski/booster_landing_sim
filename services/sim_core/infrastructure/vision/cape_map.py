@@ -16,7 +16,7 @@ from __future__ import annotations
 import concurrent.futures
 import math
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -35,6 +35,11 @@ _USER_AGENT: Final[str] = "BoosterLanding-Sim/0.1 (KSC-Planet-Earth-Map)"
 _REPO_SHARED_GENERATED_DIR: Final[Path] = (
     Path(__file__).resolve().parents[4] / "artifacts" / "generated"
 )
+# Historic Apollo / Saturn V / Falcon 9 Launch Complex 39A (Kennedy Space Center)
+_LC39A_LAT_DEG: Final[float] = 28.608389
+_LC39A_LON_DEG: Final[float] = -80.604333
+_LC39A_EXTENT_M: Final[float] = 2400.0
+_LC39A_ZOOM: Final[int] = 17
 
 _OCEAN_BGR: Final[tuple[int, int, int]] = (18, 9, 4)
 _LAND_MAIN_BGR: Final[tuple[int, int, int]] = (84, 78, 72)
@@ -605,6 +610,21 @@ def generate_cape_canaveral_layer(
             _write_image(bump_output_path, bump_img, jpeg_quality=88)
         return (output_path, source)
 
+    if layer == "lc39a":
+        lc39a_cfg = replace(
+            map_config,
+            origin_lat_deg=_LC39A_LAT_DEG,
+            origin_lon_deg=_LC39A_LON_DEG,
+        )
+        patch_img = _fetch_satellite_patch(lc39a_cfg, extent_m=_LC39A_EXTENT_M, zoom=_LC39A_ZOOM)
+        if patch_img is not None:
+            source = "satellite_monochrome"
+        else:
+            patch_img = _render_vector_cape_base(lc39a_cfg, extent_m=_LC39A_EXTENT_M)
+            source = "vector_offline"
+        _write_image(output_path, patch_img, jpeg_quality=92)
+        return (output_path, source)
+
     if layer == "local":
         extent_m, zoom = map_config.local_extent_m, map_config.local_zoom
     elif layer == "mid":
@@ -646,6 +666,7 @@ def ensure_cape_canaveral_maps(
         "peninsula": gen_dir / "cape_canaveral_peninsula.jpg",
         "continental": gen_dir / "cape_canaveral_continental.jpg",
         "globe": gen_dir / "cape_canaveral_globe.jpg",
+        "lc39a": gen_dir / "cape_canaveral_lc39a.jpg",
     }
     # Keep globe_bump as lossless PNG to guarantee zero 8x8 JPEG block artifacts on coastlines
     bump_path = gen_dir / "cape_canaveral_globe_bump.png"

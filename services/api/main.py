@@ -214,6 +214,7 @@ def create_api_app(
             "continental",
             "globe",
             "globe_bump",
+            "lc39a",
         )
         if layer not in allowed_layers:
             raise HTTPException(

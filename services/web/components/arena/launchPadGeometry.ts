@@ -5,9 +5,15 @@ import { THEME_COLORS } from "@/lib/constants";
 /** Canonical Episode ID for Mission 05: Full Orbital Launch (LC-39A) -> Stage Sep -> LZ-1 RTLS. */
 export const FULL_LAUNCH_RTLS_RUN_ID = "demo_f9_full_launch_rtls";
 
-/** World ENU coordinates of Launch Complex LC-39A / SLC-40 (316 m NW of LZ-1). */
-export const LAUNCH_PAD_X_M = -260.0;
-export const LAUNCH_PAD_Y_M = 180.0;
+/**
+ * Historic Apollo / Saturn V / Falcon 9 Launch Complex 39A (28.608389° N, 80.604333° W)
+ * projected in exact Web Mercator World ENU meters relative to LZ-1 (28.4857° N, 80.5428° W):
+ * ~6.02 km West, ~13.67 km North (14.93 km straight-line distance from LZ-1).
+ */
+export const LAUNCH_PAD_X_M = -6020.6;
+export const LAUNCH_PAD_Y_M = 13665.6;
+/** High-resolution zoom-17 satellite ground patch extent (m) centered on Apollo LC-39A. */
+export const LC39A_LOCAL_EXTENT_M = 2400.0;
 
 export interface LaunchPadAssembly {
   group: THREE.Group;
