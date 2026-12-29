@@ -12,7 +12,8 @@ import {
   buildTitaniumGridFin,
   type FalconLegAssembly,
 } from "@/components/arena/falconGeometry";
-import { DigitalTwinCamPip } from "@/components/cameras/DigitalTwinCamPip";
+import { TranslucentTelemetryOverlay } from "@/components/arena/TranslucentTelemetryOverlay";
+import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import {
   enuQuaternionToThree,
   enuToLatLon,
@@ -37,6 +38,8 @@ interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
   config: PublicConfig | null;
   trail: TelemetryFrame[];
+  /** Sliding telemetry history window used by the translucent left-side charts overlay. */
+  history?: TelemetryFrame[];
   cameras?: CameraBundle | null;
   expectedMarkerIds?: number[];
   showCameraPipControls?: boolean;
@@ -371,20 +374,33 @@ export function BoosterViewport3D({
   telemetry,
   config,
   trail,
+  history,
   cameras = null,
   expectedMarkerIds = [0, 1, 2, 3, 4, 5, 6, 7],
-  showCameraPipControls = false,
+  showCameraPipControls = true,
   defaultCameraMode = "orbit",
   hideBottomLegend = false,
   bottomOverlay = null,
   className = "h-full",
 }: BoosterViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const interstageSlotRef = useRef<HTMLDivElement | null>(null);
+  const bellySlotRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
+  const [showInterstageCam, setShowInterstageCam] = useState(false);
+  const [showBellyCam, setShowBellyCam] = useState(false);
+  const [showTelemetryOverlay, setShowTelemetryOverlay] = useState(false);
   const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
   const followSnapNonceRef = useRef<number>(0);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const trailRef = useRef<TelemetryFrame[]>([]);
+  const camerasRef = useRef<CameraBundle | null>(cameras);
+  const showInterstageRef = useRef<boolean>(false);
+  const showBellyRef = useRef<boolean>(false);
+
+  camerasRef.current = cameras;
+  showInterstageRef.current = showInterstageCam;
+  showBellyRef.current = showBellyCam;
 
   // Persistent episode trajectory accumulator (retains full flight path from liftoff)
   const persistentTrailRef = useRef<{
@@ -588,6 +604,7 @@ export function BoosterViewport3D({
 
     const starUniforms = {
       uTime: { value: 0.0 },
+      uStarVisibility: { value: 0.0 },
     };
     const starMat = new THREE.ShaderMaterial({
       uniforms: starUniforms,
@@ -616,16 +633,18 @@ export function BoosterViewport3D({
       `,
       fragmentShader: `
         #include <logdepthbuf_pars_fragment>
+        uniform float uStarVisibility;
         varying vec3 vColor;
         varying float vAlpha;
         void main() {
           #include <logdepthbuf_fragment>
+          if (uStarVisibility <= 0.004) discard;
           vec2 uv = gl_PointCoord - vec2(0.5);
           float dist = length(uv);
           if (dist > 0.5) discard;
           float core = smoothstep(0.5, 0.08, dist);
           float glow = pow(core, 1.65);
-          gl_FragColor = vec4(vColor, vAlpha * glow);
+          gl_FragColor = vec4(vColor, vAlpha * glow * uStarVisibility);
         }
       `,
       transparent: true,
@@ -635,6 +654,51 @@ export function BoosterViewport3D({
     const starPoints = new THREE.Points(starGeom, starMat);
     starPoints.frustumCulled = false;
     scene.add(starPoints);
+
+    // Subtle altitude-dependent atmospheric sky dome: renders a tenue dark-sapphire horizon
+    // haze at low altitude (hiding stars near Earth's surface) and fades cleanly into pitch
+    // black starry space as altitude climbs through the stratosphere (10 km -> 42 km).
+    const skyUniforms = {
+      uLocalUp: { value: new THREE.Vector3(0, 1, 0) },
+      uSkyStrength: { value: 1.0 },
+    };
+    const skyDomeGeom = new THREE.SphereGeometry(2000, 48, 32);
+    const skyDomeMat = new THREE.ShaderMaterial({
+      uniforms: skyUniforms,
+      vertexShader: `
+        varying vec3 vDir;
+        void main() {
+          vDir = normalize(position);
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 uLocalUp;
+        uniform float uSkyStrength;
+        varying vec3 vDir;
+        void main() {
+          vec3 ray = normalize(vDir);
+          float elev = dot(ray, normalize(uLocalUp));
+          float above = clamp(elev, 0.0, 1.0);
+          float horizonBand = pow(1.0 - above, 3.2);
+          vec3 spaceCol = vec3(0.004, 0.015, 0.038);
+          vec3 zenithCol = vec3(0.024, 0.055, 0.135);
+          vec3 horizonCol = vec3(0.105, 0.215, 0.405);
+          vec3 atmoCol = mix(zenithCol, horizonCol, horizonBand);
+          // Softly darken below the mathematical horizon plane
+          float belowMask = smoothstep(-0.18, 0.02, elev);
+          vec3 finalCol = mix(spaceCol, atmoCol, uSkyStrength * belowMask);
+          gl_FragColor = vec4(finalCol, 1.0);
+        }
+      `,
+      side: THREE.BackSide,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const skyDomeMesh = new THREE.Mesh(skyDomeGeom, skyDomeMat);
+    skyDomeMesh.renderOrder = -10;
+    skyDomeMesh.frustumCulled = false;
+    scene.add(skyDomeMesh);
 
     // Launch-range + orbital sunlight
     scene.add(new THREE.HemisphereLight("#b8d4fe", "#0a1326", 1.15));
@@ -1161,6 +1225,22 @@ export function BoosterViewport3D({
     });
 
     scene.add(boosterGroup);
+
+    // Onboard 3D Perspective Cameras attached directly to the Falcon 9 booster so Replay mode
+    // (zero-MuJoCo) renders real live 60 FPS Interstage Downlink & Belly LZ-1 feeds via scissor!
+    const interstagePipCam = new THREE.PerspectiveCamera(62, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
+    interstagePipCam.position.set(radius + 1.15, interBotY + 1.8, 0.12);
+    interstagePipCam.up.set(0, 0, -1);
+    interstagePipCam.lookAt(0, baseY - 22, 0);
+    boosterGroup.add(interstagePipCam);
+
+    const bellyPipCam = new THREE.PerspectiveCamera(68, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
+    bellyPipCam.position.set(0, baseY - 1.65, 0);
+    bellyPipCam.up.set(0, 0, -1);
+    bellyPipCam.lookAt(0, baseY - 120, 0);
+    boosterGroup.add(bellyPipCam);
+    const pipWorldPos = new THREE.Vector3();
+    const skyLocalUpTmp = new THREE.Vector3();
 
     // Zoomed-out Directional Booster Marker: elongated bright yellow triangle pointing along
     // the exact 3D booster nose direction (+Y local), cylindrically billboarded toward camera
@@ -1894,18 +1974,92 @@ export function BoosterViewport3D({
         }
       }
 
-      // Drive gentle per-star scintillation twinkling
+      // Drive gentle per-star scintillation twinkling & altitude-dependent atmosphere fade
       starUniforms.uTime.value = performance.now() * 0.001;
 
-      // Smoothly bloom the orbital Fresnel atmospheric limb as camera ascends > 40 km
-      const camAltAboveEarth = Math.max(
-        0,
-        camera.position.distanceTo(earthMesh.position) - EARTH_RADIUS_M
-      );
-      atmoUniforms.uFade.value = Math.min(1, Math.max(0, (camAltAboveEarth - 40_000) / 420_000));
+      const smoothstep = (e0: number, e1: number, x: number): number => {
+        const t = Math.max(0, Math.min(1, (x - e0) / Math.max(1e-6, e1 - e0)));
+        return t * t * (3 - 2 * t);
+      };
+
+      const applyAtmosphereForCamPos = (camPos: THREE.Vector3) => {
+        const altM = Math.max(0, camPos.distanceTo(earthMesh.position) - EARTH_RADIUS_M);
+        skyDomeMesh.position.copy(camPos);
+        skyLocalUpTmp.copy(camPos).sub(earthMesh.position).normalize();
+        skyUniforms.uLocalUp.value.copy(skyLocalUpTmp);
+        // Tenue daytime sky haze at low altitude (0-4 km), fading cleanly to space by 40 km
+        skyUniforms.uSkyStrength.value = 1.0 - smoothstep(3_000, 40_000, altM);
+        // Hide stars completely below 8 km; smoothly fade stars in from 8 km -> 36 km
+        starUniforms.uStarVisibility.value = smoothstep(8_000, 36_000, altM);
+        // Bloom orbital Fresnel atmospheric limb above 40 km
+        atmoUniforms.uFade.value = Math.min(1, Math.max(0, (altM - 40_000) / 420_000));
+      };
 
       controls.update();
+      applyAtmosphereForCamPos(camera.position);
+
+      const fullW = Math.max(1, container.clientWidth);
+      const fullH = Math.max(1, container.clientHeight);
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, fullW, fullH);
       renderer.render(scene, camera);
+
+      // Render live 60 FPS 3D onboard Interstage / Belly PiP cameras in Replay mode (when no MuJoCo JPEG)
+      if (!camerasRef.current && (showInterstageRef.current || showBellyRef.current)) {
+        const cRect = container.getBoundingClientRect();
+        const prevBeacon = orbitalBeacon.visible;
+        const prevTrail = trailLine.visible;
+        const prevPred = predArcLine.visible;
+        const prevDrop = dropLine.visible;
+        const prevDropRing = dropRing.visible;
+        const prevImpact = impactRing.visible;
+        const prevApogee = apogeeMarker.visible;
+
+        orbitalBeacon.visible = false;
+        trailLine.visible = false;
+        predArcLine.visible = false;
+        dropLine.visible = false;
+        dropRing.visible = false;
+        impactRing.visible = false;
+        apogeeMarker.visible = false;
+
+        boosterGroup.updateMatrixWorld(true);
+
+        const renderPipSlot = (slotEl: HTMLDivElement | null, pipCam: THREE.PerspectiveCamera) => {
+          if (!slotEl) return;
+          const sRect = slotEl.getBoundingClientRect();
+          const vpW = Math.round(sRect.width);
+          const vpH = Math.round(sRect.height);
+          if (vpW < 10 || vpH < 10) return;
+          const vpX = Math.round(sRect.left - cRect.left);
+          const vpY = Math.round(cRect.bottom - sRect.bottom);
+          pipCam.aspect = vpW / vpH;
+          pipCam.updateProjectionMatrix();
+          pipCam.getWorldPosition(pipWorldPos);
+          applyAtmosphereForCamPos(pipWorldPos);
+          renderer.setScissorTest(true);
+          renderer.setViewport(vpX, vpY, vpW, vpH);
+          renderer.setScissor(vpX, vpY, vpW, vpH);
+          renderer.render(scene, pipCam);
+        };
+
+        if (showInterstageRef.current) {
+          renderPipSlot(interstageSlotRef.current, interstagePipCam);
+        }
+        if (showBellyRef.current) {
+          renderPipSlot(bellySlotRef.current, bellyPipCam);
+        }
+
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, fullW, fullH);
+        orbitalBeacon.visible = prevBeacon;
+        trailLine.visible = prevTrail;
+        predArcLine.visible = prevPred;
+        dropLine.visible = prevDrop;
+        dropRing.visible = prevDropRing;
+        impactRing.visible = prevImpact;
+        apogeeMarker.visible = prevApogee;
+      }
     };
     animate();
 
@@ -1919,6 +2073,8 @@ export function BoosterViewport3D({
       controls.dispose();
       starGeom.dispose();
       starMat.dispose();
+      skyDomeGeom.dispose();
+      skyDomeMat.dispose();
       earthGeom.dispose();
       earthMat.dispose();
       atmoGeom.dispose();
@@ -2118,8 +2274,106 @@ export function BoosterViewport3D({
             </span>
           </div>
         )}
+
+        {/* Top-Right 3 Overlay Controls: Interstage Cam, Belly Cam, and Left Telemetry Charts */}
         {showCameraPipControls && (
-          <DigitalTwinCamPip cameras={cameras} expectedMarkerIds={expectedMarkerIds} />
+          <div className="pointer-events-none absolute right-3 top-2.5 z-30 flex flex-col items-end gap-2 select-none">
+            <div className="pointer-events-auto flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setShowTelemetryOverlay((v) => !v)}
+                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                  showTelemetryOverlay
+                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                }`}
+              >
+                Telemetry
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowInterstageCam((v) => !v)}
+                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                  showInterstageCam
+                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                }`}
+              >
+                Interstage Cam
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowBellyCam((v) => !v)}
+                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                  showBellyCam
+                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                }`}
+              >
+                Belly Cam
+              </button>
+            </div>
+
+            {showInterstageCam && (
+              <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
+                <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
+                  <span>INTERSTAGE CAM</span>
+                  <span className="text-slate-400">
+                    {cameras
+                      ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}`
+                      : "ONBOARD 3D"}
+                  </span>
+                </div>
+                <div
+                  ref={interstageSlotRef}
+                  className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
+                >
+                  {cameras && (
+                    <img
+                      src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                      alt="Interstage downlink feed"
+                      className="h-full w-full object-cover"
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+
+            {showBellyCam && (
+              <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
+                <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
+                  <span>BELLY LZ-1 CAM</span>
+                  <span className="text-slate-400">
+                    {cameras
+                      ? `${(cameras.fiducials ?? []).length}/${expectedMarkerIds.length} LOCK`
+                      : "ONBOARD 3D"}
+                  </span>
+                </div>
+                <div
+                  ref={bellySlotRef}
+                  className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
+                >
+                  {cameras && (
+                    <PadVisionCameraView
+                      frame={cameras.belly}
+                      fiducials={cameras.fiducials}
+                      expectedMarkerIds={expectedMarkerIds}
+                      compact
+                    />
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Translucent Left-Side Flight Telemetry Charts Drawer */}
+        {showTelemetryOverlay && (
+          <TranslucentTelemetryOverlay
+            history={history ?? trail}
+            telemetry={telemetry}
+            hasBottomBroadcastOverlay={Boolean(bottomOverlay)}
+          />
         )}
       </div>
     </section>
