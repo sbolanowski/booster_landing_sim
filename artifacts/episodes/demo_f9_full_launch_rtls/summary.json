@@ -1,0 +1,22 @@
+{
+  "run_id": "demo_f9_full_launch_rtls",
+  "schema_version": "1.0.0",
+  "mission_name": "Falcon 9 Orbital Launch & RTLS \u2014 LC-39A to LZ-1",
+  "seed": 505,
+  "config_hash": "321d603e6888598f8b656d9704eebf4b2f06aafe74401d656bd1b2b6ce510d6e",
+  "created_at_utc": "2026-12-29T20:00:00Z",
+  "duration_s": 402.6,
+  "sample_count": 4027,
+  "event_count": 9,
+  "max_altitude_m": 84622.1505,
+  "peak_mach": 4.4298,
+  "max_q_kpa": 52.493,
+  "peak_heat_flux_kwpm2": 46.133,
+  "propellant_remaining_kg": 7915.8,
+  "fts_triggered": false,
+  "vision_frames_with_lock": 0,
+  "landing_classification": "SOFT_LANDING",
+  "landing_impact_vz_mps": 1.056,
+  "landing_error_m": 0.004,
+  "landed_on_pad": true
+}
