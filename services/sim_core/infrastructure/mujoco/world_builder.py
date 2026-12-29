@@ -238,6 +238,16 @@ def build_booster_mjcf_xml(
 
     nozzle_len = geom.nozzle_length_m
     nozzle_r = geom.nozzle_exit_radius_m
+    outer_bell_ring_r = radius * 0.68
+    outer_bells_xml = "\n".join(
+        f'      <geom name="merlin_outer_{i}" type="cylinder" '
+        f'pos="{outer_bell_ring_r * math.cos(i * math.pi / 4.0):.4f} '
+        f'{outer_bell_ring_r * math.sin(i * math.pi / 4.0):.4f} '
+        f'{base_z - 0.40 * nozzle_len:.4f}" '
+        f'size="{nozzle_r * 0.68:.4f} {0.42 * nozzle_len:.4f}" '
+        'material="titanium_mat" contype="0" conaffinity="0"/>'
+        for i in range(8)
+    )
     rad_site = sensors.radar_altimeter.site_name
     rad_sensor = sensors.radar_altimeter.sensor_name
     tex_posix = pad_texture_path.as_posix()
@@ -337,7 +347,8 @@ def build_booster_mjcf_xml(
         'material="tank_white_mat" contype="0" conaffinity="0"/>\n'
         f'      <geom name="interstage_hull" type="cylinder" '
         f'pos="0 0 {inter_mid_z:.4f}" size="{radius * 1.01:.4f} {inter_half_h:.4f}" '
-        'material="carbon_black_mat" contype="0" conaffinity="0"/>\n\n'
+        'material="carbon_black_mat" contype="0" conaffinity="0"/>\n'
+        f"{outer_bells_xml}\n\n"
         f'      <body name="tvc_nozzle" pos="0 0 {base_z:.4f}">\n'
         '        <inertial pos="0 0 -0.6" mass="480.0" diaginertia="180 180 90"/>\n'
         '        <joint name="tvc_pitch_joint" type="hinge" axis="0 1 0" '

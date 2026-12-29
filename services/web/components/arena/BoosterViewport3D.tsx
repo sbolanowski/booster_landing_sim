@@ -29,7 +29,7 @@ import {
   VIEWPORT_DEFAULTS,
 } from "@/lib/constants";
 import type { CameraBundle, PublicConfig, TelemetryFrame } from "@/lib/contracts";
-import { formatDistanceParts } from "@/lib/units";
+import { formatDistanceParts, getActiveMerlinEngines } from "@/lib/units";
 
 export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
 
@@ -966,7 +966,7 @@ export function BoosterViewport3D({
     nozzleBell.position.y = -nozzleLen / 2;
     tvcPivot.add(nozzleBell);
 
-    // 8 Outer Falcon 9 Octaweb Merlin 1D Engine Bells surrounding the gimbaled center bell
+    // 8 Outer Falcon 9 Octaweb Merlin 1D Engine Bells + individual nozzle-anchored exhaust plumes
     const outerBellGeom = new THREE.CylinderGeometry(
       nozzleR * 0.42,
       nozzleR * 0.72,
@@ -975,16 +975,58 @@ export function BoosterViewport3D({
       1,
       true
     );
+    const sidePlumeLen = 8.4;
+    const sidePlumeGeom = new THREE.ConeGeometry(nozzleR * 1.02, sidePlumeLen, 20, 1, true);
+    sidePlumeGeom.rotateX(Math.PI);
+    sidePlumeGeom.translate(0, -sidePlumeLen / 2, 0);
+
+    const sideCoreLen = 4.4;
+    const sideCoreGeom = new THREE.ConeGeometry(nozzleR * 0.62, sideCoreLen, 16);
+    sideCoreGeom.rotateX(Math.PI);
+    sideCoreGeom.translate(0, -sideCoreLen / 2, 0);
+
+    const sidePlumeMat = new THREE.MeshBasicMaterial({
+      color: "#fb923c",
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sideCoreMat = new THREE.MeshBasicMaterial({
+      color: "#fef08a",
+      transparent: true,
+      opacity: 0.0,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+
+    const outerEnginePlumes: Array<{ outer: THREE.Mesh; core: THREE.Mesh }> = [];
     const outerBellRingR = radius * 0.68;
     for (let i = 0; i < 8; i++) {
       const ang = (i * Math.PI) / 4;
+      const bx = Math.cos(ang) * outerBellRingR;
+      const bz = Math.sin(ang) * outerBellRingR;
       const bell = new THREE.Mesh(outerBellGeom, darkTitaniumMat);
-      bell.position.set(
-        Math.cos(ang) * outerBellRingR,
-        baseY - nozzleLen * 0.40,
-        Math.sin(ang) * outerBellRingR
-      );
+      bell.position.set(bx, baseY - nozzleLen * 0.40, bz);
       boosterGroup.add(bell);
+
+      const sOuter = new THREE.Mesh(sidePlumeGeom, sidePlumeMat);
+      sOuter.position.set(bx, baseY - nozzleLen * 0.80, bz);
+      sOuter.renderOrder = 15;
+      sOuter.frustumCulled = false;
+      sOuter.visible = false;
+      boosterGroup.add(sOuter);
+
+      const sCore = new THREE.Mesh(sideCoreGeom, sideCoreMat);
+      sCore.position.set(bx, baseY - nozzleLen * 0.80, bz);
+      sCore.renderOrder = 16;
+      sCore.frustumCulled = false;
+      sCore.visible = false;
+      boosterGroup.add(sCore);
+
+      outerEnginePlumes.push({ outer: sOuter, core: sCore });
     }
 
     const outerPlumeLen = 9.0;
@@ -1428,36 +1470,58 @@ export function BoosterViewport3D({
         tvcPivot.rotation.x = latest.propulsion.tvc_yaw_deg * DEG_TO_RAD;
 
         const throttle = latest.propulsion.throttle;
-        const armedActive =
-          latest.safety.propulsion_armed && !latest.safety.fts_active && throttle > 0.015;
-        outerPlume.visible = armedActive;
-        corePlume.visible = armedActive;
-        vacGlowPlume.visible = armedActive;
-        if (armedActive) {
+        const thrustKn = latest.propulsion.thrust_kn;
+        const armed = latest.safety.propulsion_armed && !latest.safety.fts_active;
+        const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
+
+        outerPlume.visible = burn.centerLit;
+        corePlume.visible = burn.centerLit;
+        vacGlowPlume.visible = burn.centerLit;
+        if (burn.centerLit) {
           const jitter = 0.95 + 0.10 * Math.sin(nowMs * 0.045);
-          // Clamp visual throttle (3-engine boostback reports >1.0) so plume stays realistic
-          const thVis = Math.min(1.30, Math.max(0.0, throttle));
+          const thVis = burn.perEngineThrottle;
           const vacFactor = 1.0 - Math.exp(-Math.max(0, latest.pose.agl_m) / 18000.0);
-          const widthScale = 0.85 + 0.22 * thVis + 0.16 * vacFactor;
-          const plumeScale = (0.35 + 0.65 * thVis) * (1.0 + 0.14 * vacFactor) * jitter;
+          const widthScale = 0.82 + 0.24 * thVis + 0.16 * vacFactor;
+          const plumeScale = (0.36 + 0.68 * thVis) * (1.0 + 0.14 * vacFactor) * jitter;
           outerPlume.scale.set(widthScale, plumeScale, widthScale);
           corePlume.scale.set(
-            0.85 + 0.18 * thVis,
+            0.84 + 0.18 * thVis,
             plumeScale * 0.92,
-            0.85 + 0.18 * thVis
+            0.84 + 0.18 * thVis
           );
           vacGlowPlume.scale.set(
             widthScale * (1.05 + 0.18 * vacFactor),
             plumeScale * (1.05 + 0.10 * vacFactor),
             widthScale * (1.05 + 0.18 * vacFactor)
           );
-          outerPlumeMat.opacity = Math.min(0.84, 0.34 + 0.45 * thVis);
-          corePlumeMat.opacity = Math.min(0.95, 0.55 + 0.36 * thVis);
-          vacGlowMat.opacity = Math.min(0.26, (0.08 + 0.14 * vacFactor) * Math.min(1.0, thVis));
+          outerPlumeMat.opacity = Math.min(0.84, 0.34 + 0.48 * thVis);
+          corePlumeMat.opacity = Math.min(0.95, 0.56 + 0.36 * thVis);
+          vacGlowMat.opacity = Math.min(0.24, (0.08 + 0.14 * vacFactor) * Math.min(1.0, thVis));
+
+          // Illuminate only the active outer Merlin 1D engines (2 opposing on 3-eng burn, all 8 on 9-eng)
+          sidePlumeMat.opacity = Math.min(0.82, 0.32 + 0.46 * thVis);
+          sideCoreMat.opacity = Math.min(0.94, 0.54 + 0.36 * thVis);
+          outerEnginePlumes.forEach((ep, idx) => {
+            const lit = burn.outerLit[idx];
+            ep.outer.visible = lit;
+            ep.core.visible = lit;
+            if (lit) {
+              const sJit = 0.94 + 0.11 * Math.sin(nowMs * 0.048 + idx * 1.3);
+              const sLen = (0.36 + 0.66 * thVis) * (1.0 + 0.14 * vacFactor) * sJit;
+              ep.outer.scale.set(widthScale * 0.95, sLen, widthScale * 0.95);
+              ep.core.scale.set(0.82 + 0.18 * thVis, sLen * 0.90, 0.82 + 0.18 * thVis);
+            }
+          });
         } else {
           outerPlumeMat.opacity = 0;
           corePlumeMat.opacity = 0;
           vacGlowMat.opacity = 0;
+          sidePlumeMat.opacity = 0;
+          sideCoreMat.opacity = 0;
+          outerEnginePlumes.forEach((ep) => {
+            ep.outer.visible = false;
+            ep.core.visible = false;
+          });
         }
 
         const pIdx = latest.aerothermal.plasma_index;
@@ -1898,6 +1962,11 @@ export function BoosterViewport3D({
       corePlumeMat.dispose();
       vacGlowGeom.dispose();
       vacGlowMat.dispose();
+      sidePlumeGeom.dispose();
+      sidePlumeMat.dispose();
+      sideCoreGeom.dispose();
+      sideCoreMat.dispose();
+      outerBellGeom.dispose();
       dropLineGeometry.dispose();
       dropLineMaterial.dispose();
       dropRingGeometry.dispose();
