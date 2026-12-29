@@ -225,9 +225,11 @@ function createPlasmaBowShockMaterial(): {
         vec3 ionCol = vec3(0.98, 0.06, 0.18);
         vec3 col = mix(coreCol, redCol, smoothstep(0.05, 0.40, wakeGrad));
         col = mix(col, ionCol, smoothstep(0.45, 0.92, wakeGrad));
-        // Over-bright additive radiance for vivid fiery reentry glow
-        col *= 1.38;
-        float alpha = clamp((0.42 + 0.68 * fresnel) * (1.0 - wakeGrad * 0.52) * flicker * pBoost * 0.96, 0.0, 0.96);
+        // Over-bright additive radiance for vivid fiery reentry glow with silky feathered wake edge
+        col *= 1.48;
+        float topFeather = pow(smoothstep(1.0, 0.14, wakeGrad), 1.35);
+        float botFeather = smoothstep(0.0, 0.10, wakeGrad);
+        float alpha = clamp((0.38 + 0.72 * fresnel) * topFeather * botFeather * flicker * pBoost * 0.96, 0.0, 0.96);
         gl_FragColor = vec4(col, alpha);
       }
     `,
