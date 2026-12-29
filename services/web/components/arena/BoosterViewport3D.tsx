@@ -7,6 +7,11 @@ import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 
+import {
+  buildFalconLandingLeg,
+  buildTitaniumGridFin,
+  type FalconLegAssembly,
+} from "@/components/arena/falconGeometry";
 import { DigitalTwinCamPip } from "@/components/cameras/DigitalTwinCamPip";
 import {
   enuQuaternionToThree,
@@ -905,23 +910,27 @@ export function BoosterViewport3D({
     const whiteTankMat = new THREE.MeshStandardMaterial({
       color: "#f1f5f9",
       roughness: 0.36,
-      metalness: 0.15,
+      metalness: 0.12,
     });
     const carbonMat = new THREE.MeshStandardMaterial({
-      color: "#0f172a",
-      roughness: 0.62,
-      metalness: 0.28,
+      color: "#111622",
+      roughness: 0.58,
+      metalness: 0.24,
     });
     const titaniumMat = new THREE.MeshStandardMaterial({
-      color: "#64748b",
-      roughness: 0.34,
-      metalness: 0.68,
+      color: "#7c828c",
+      roughness: 0.36,
+      metalness: 0.76,
     });
-    const sapphireMat = new THREE.MeshStandardMaterial({
-      color: THEME_COLORS.sapphireBlue,
-      emissive: THEME_COLORS.sapphireDeep,
-      emissiveIntensity: 0.35,
-      roughness: 0.35,
+    const darkTitaniumMat = new THREE.MeshStandardMaterial({
+      color: "#3f4652",
+      roughness: 0.44,
+      metalness: 0.65,
+    });
+    const chromeRodMat = new THREE.MeshStandardMaterial({
+      color: "#e2e8f0",
+      roughness: 0.18,
+      metalness: 0.88,
     });
 
     const octaMesh = new THREE.Mesh(
@@ -938,13 +947,6 @@ export function BoosterViewport3D({
     tankMesh.position.y = octaTopY + tankH / 2;
     boosterGroup.add(tankMesh);
 
-    const raceway = new THREE.Mesh(
-      new THREE.BoxGeometry(0.14, tankH * 0.94, 0.26),
-      sapphireMat
-    );
-    raceway.position.set(radius + 0.04, octaTopY + tankH / 2, 0);
-    boosterGroup.add(raceway);
-
     const interstageMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 1.01, radius * 1.01, interH, 32),
       carbonMat
@@ -958,11 +960,32 @@ export function BoosterViewport3D({
     tvcPivot.position.set(0, baseY, 0);
 
     const nozzleBell = new THREE.Mesh(
-      new THREE.CylinderGeometry(nozzleR * 0.58, nozzleR, nozzleLen, 24, 1, true),
+      new THREE.CylinderGeometry(nozzleR * 0.56, nozzleR, nozzleLen, 24, 1, true),
       titaniumMat
     );
     nozzleBell.position.y = -nozzleLen / 2;
     tvcPivot.add(nozzleBell);
+
+    // 8 Outer Falcon 9 Octaweb Merlin 1D Engine Bells surrounding the gimbaled center bell
+    const outerBellGeom = new THREE.CylinderGeometry(
+      nozzleR * 0.42,
+      nozzleR * 0.72,
+      nozzleLen * 0.84,
+      18,
+      1,
+      true
+    );
+    const outerBellRingR = radius * 0.68;
+    for (let i = 0; i < 8; i++) {
+      const ang = (i * Math.PI) / 4;
+      const bell = new THREE.Mesh(outerBellGeom, darkTitaniumMat);
+      bell.position.set(
+        Math.cos(ang) * outerBellRingR,
+        baseY - nozzleLen * 0.40,
+        Math.sin(ang) * outerBellRingR
+      );
+      boosterGroup.add(bell);
+    }
 
     const outerPlumeLen = 9.0;
     const outerPlumeGeom = new THREE.ConeGeometry(nozzleR * 1.32, outerPlumeLen, 28, 1, true);
@@ -1058,27 +1081,13 @@ export function BoosterViewport3D({
     azimuths.forEach((az) => {
       const mountGroup = new THREE.Group();
       mountGroup.position.set(
-        (radius + 0.08) * Math.cos(az),
+        (radius + 0.04) * Math.cos(az),
         finY,
-        -(radius + 0.08) * Math.sin(az)
+        -(radius + 0.04) * Math.sin(az)
       );
       mountGroup.rotation.y = az;
 
-      const finHinge = new THREE.Group();
-      const paddle = new THREE.Mesh(
-        new THREE.BoxGeometry(finSpan, 0.11, finChord),
-        titaniumMat
-      );
-      paddle.position.x = finSpan / 2 + 0.12;
-      finHinge.add(paddle);
-
-      const frameWire = new THREE.LineSegments(
-        new THREE.EdgesGeometry(new THREE.BoxGeometry(finSpan * 0.92, 0.13, finChord * 0.9)),
-        new THREE.LineBasicMaterial({ color: "#0f172a" })
-      );
-      frameWire.position.x = finSpan / 2 + 0.12;
-      finHinge.add(frameWire);
-
+      const finHinge = buildTitaniumGridFin(finSpan, finChord, titaniumMat, darkTitaniumMat);
       mountGroup.add(finHinge);
       boosterGroup.add(mountGroup);
       finPivots.push(finHinge);
@@ -1091,50 +1100,22 @@ export function BoosterViewport3D({
     const stowedAngleRad = Math.PI - (bCfg?.leg_stowed_angle_deg ?? 4.0) * DEG_TO_RAD;
     const deployedAngleRad = (bCfg?.leg_deployed_angle_deg ?? 52.0) * DEG_TO_RAD;
 
-    const legHinges: THREE.Group[] = [];
-    const legFootMats: THREE.MeshStandardMaterial[] = [];
+    const legAssemblies: FalconLegAssembly[] = [];
 
     azimuths.forEach((az) => {
-      const legMount = new THREE.Group();
-      legMount.position.set(
-        legHingeR * Math.cos(az),
+      const legAsm = buildFalconLandingLeg(
+        az,
+        legHingeR,
         legHingeY,
-        -legHingeR * Math.sin(az)
+        legLen,
+        footR,
+        carbonMat,
+        darkTitaniumMat,
+        chromeRodMat
       );
-      legMount.rotation.y = az;
-
-      const legHinge = new THREE.Group();
-      const mainStrut = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.16, 0.22, legLen, 14),
-        carbonMat
-      );
-      mainStrut.position.y = -legLen / 2;
-      legHinge.add(mainStrut);
-
-      const aeroFairing = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, legLen * 0.84, 0.62),
-        carbonMat
-      );
-      aeroFairing.position.set(0.08, -legLen * 0.44, 0);
-      legHinge.add(aeroFairing);
-
-      const footMat = new THREE.MeshStandardMaterial({
-        color: "#64748b",
-        emissive: "#000000",
-        emissiveIntensity: 0.5,
-        roughness: 0.4,
-      });
-      const footPad = new THREE.Mesh(
-        new THREE.CylinderGeometry(footR * 1.1, footR * 1.25, 0.18, 18),
-        footMat
-      );
-      footPad.position.y = -legLen;
-      legHinge.add(footPad);
-
-      legMount.add(legHinge);
-      boosterGroup.add(legMount);
-      legHinges.push(legHinge);
-      legFootMats.push(footMat);
+      legAsm.updateKinematics(deployedAngleRad);
+      boosterGroup.add(legAsm.legMount);
+      legAssemblies.push(legAsm);
     });
 
     scene.add(boosterGroup);
@@ -1489,10 +1470,10 @@ export function BoosterViewport3D({
 
         const prog = latest.surfaces.legs_deploy_progress;
         const legAngle = stowedAngleRad + prog * (deployedAngleRad - stowedAngleRad);
-        legHinges.forEach((hinge, idx) => {
-          hinge.rotation.z = legAngle;
+        legAssemblies.forEach((legAsm, idx) => {
+          legAsm.updateKinematics(legAngle);
           const contacted = latest.surfaces.leg_contacts[idx] ?? false;
-          legFootMats[idx].emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
+          legAsm.footMat.emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
         });
 
         // (Orbital beacon visibility is computed AFTER camera tracking below so high-speed
