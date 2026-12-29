@@ -1139,16 +1139,43 @@ export function BoosterViewport3D({
 
     scene.add(boosterGroup);
 
-    // Macro Orbital Beacon Sphere around Booster (auto-scales when zoomed out > 800 m)
-    const orbitalBeaconGeom = new THREE.SphereGeometry(1, 18, 14);
+    // Zoomed-out Directional Booster Marker: elongated bright yellow triangle pointing along
+    // the exact 3D booster nose direction (+Y local), cylindrically billboarded toward camera
+    // so it stays unmistakably readable from every angle when the rocket becomes imperceptible.
+    const triShape = new THREE.Shape();
+    triShape.moveTo(0, 2.05);
+    triShape.lineTo(-0.68, -1.15);
+    triShape.lineTo(0, -0.68);
+    triShape.lineTo(0.68, -1.15);
+    triShape.closePath();
+
+    const orbitalBeaconGeom = new THREE.ShapeGeometry(triShape);
     const orbitalBeaconMat = new THREE.MeshBasicMaterial({
-      color: "#60a5fa",
-      transparent: true,
-      opacity: 0.9,
+      color: "#facc15",
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const orbitalBeaconOutlineGeom = new THREE.EdgesGeometry(orbitalBeaconGeom);
+    const orbitalBeaconOutlineMat = new THREE.LineBasicMaterial({
+      color: "#020617",
+      depthWrite: false,
     });
     const orbitalBeacon = new THREE.Mesh(orbitalBeaconGeom, orbitalBeaconMat);
+    const orbitalBeaconOutline = new THREE.LineSegments(
+      orbitalBeaconOutlineGeom,
+      orbitalBeaconOutlineMat
+    );
+    orbitalBeacon.add(orbitalBeaconOutline);
     orbitalBeacon.visible = false;
+    orbitalBeacon.renderOrder = 18;
+    orbitalBeacon.frustumCulled = false;
     scene.add(orbitalBeacon);
+
+    const markerNoseDir = new THREE.Vector3();
+    const markerToCam = new THREE.Vector3();
+    const markerRight = new THREE.Vector3();
+    const markerFaceNormal = new THREE.Vector3();
+    const markerBasis = new THREE.Matrix4();
 
     // -------------------------------------------------------------------------
     // 1. Full Flown Trajectory Curve (Thick WebGL Line2 Ribbon in Neon Blue #1F51FF)
@@ -1706,12 +1733,26 @@ export function BoosterViewport3D({
           }
         }
 
-        // Scale orbital beacon AFTER camera tracking so high-speed Follow never flashes a blue orb
+        // Show elongated yellow directional triangle whenever camera zooms far enough out
+        // (> 520 m) that the 41 m booster becomes small/imperceptible — oriented strictly along
+        // the rocket's 3D nose direction and facing the camera around that axis.
         const camDistToBooster = camera.position.distanceTo(smoothPos);
-        if (camDistToBooster > 1400 && cameraModeRef.current !== "follow") {
+        if (camDistToBooster > 520) {
           orbitalBeacon.visible = true;
           orbitalBeacon.position.copy(smoothPos);
-          const bScale = Math.min(180_000, camDistToBooster * 0.009);
+
+          markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+          markerToCam.copy(camera.position).sub(smoothPos).normalize();
+          markerRight.crossVectors(markerNoseDir, markerToCam);
+          if (markerRight.lengthSq() < 1e-5) {
+            markerRight.set(1, 0, 0).applyQuaternion(smoothQuat);
+          }
+          markerRight.normalize();
+          markerFaceNormal.crossVectors(markerRight, markerNoseDir).normalize();
+          markerBasis.makeBasis(markerRight, markerNoseDir, markerFaceNormal);
+          orbitalBeacon.quaternion.setFromRotationMatrix(markerBasis);
+
+          const bScale = Math.max(8.5, Math.min(260_000, camDistToBooster * 0.0145));
           orbitalBeacon.scale.setScalar(bScale);
         } else {
           orbitalBeacon.visible = false;
@@ -1863,6 +1904,8 @@ export function BoosterViewport3D({
       impactRingMat.dispose();
       orbitalBeaconGeom.dispose();
       orbitalBeaconMat.dispose();
+      orbitalBeaconOutlineGeom.dispose();
+      orbitalBeaconOutlineMat.dispose();
       outerPlumeGeom.dispose();
       outerPlumeMat.dispose();
       corePlumeGeom.dispose();
