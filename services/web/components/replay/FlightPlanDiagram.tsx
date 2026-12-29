@@ -127,30 +127,30 @@ const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     keyword: "STAGE SEP",
     icon: "stage_sep",
     arcPath: "M 196 76 C 244 64, 304 54, 334 54",
-    nodeXY: [232, 68],
+    nodeXY: [212, 74],
     angleDeg: 68,
     calloutSide: "left",
-    calloutXY: [140, 66],
+    calloutXY: [140, 74],
     isBurn: false,
   },
   {
     keyword: "BOOSTBACK",
     icon: "boostback",
     arcPath: "M 334 54 C 354 32, 334 14, 294 22 C 272 26, 254 40, 242 58",
-    nodeXY: [324, 26],
+    nodeXY: [322, 24],
     angleDeg: -145,
     calloutSide: "right",
-    calloutXY: [370, 22],
+    calloutXY: [364, 24],
     isBurn: true,
   },
   {
     keyword: "GRID FINS",
     icon: "grid_fins",
     arcPath: "M 242 58 C 224 80, 214 98, 210 116",
-    nodeXY: [234, 68],
+    nodeXY: [252, 46],
     angleDeg: 24,
     calloutSide: "left",
-    calloutXY: [152, 46],
+    calloutXY: [168, 44],
     isBurn: false,
   },
   {
@@ -655,17 +655,17 @@ export function FlightPlanDiagram({
         );
       })}
 
-      {/* Minimal top-right live MET badge */}
+      {/* Minimal top-left live MET badge (keeps right Boostback callout 100% clear) */}
       <text
-        x="448"
-        y="16"
-        textAnchor="end"
+        x="14"
+        y="18"
+        textAnchor="start"
         fill="#60a5fa"
         fontSize="8.5"
         fontFamily="monospace"
         fontWeight="700"
       >
-        {formatShortTime(currentSimTimeS)}
+        MET {formatShortTime(currentSimTimeS)}
       </text>
     </svg>
   );
