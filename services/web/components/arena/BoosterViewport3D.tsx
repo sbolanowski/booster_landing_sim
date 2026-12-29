@@ -959,8 +959,8 @@ export function BoosterViewport3D({
     nozzleBell.position.y = -nozzleLen / 2;
     tvcPivot.add(nozzleBell);
 
-    const outerPlumeLen = 13.5;
-    const outerPlumeGeom = new THREE.ConeGeometry(nozzleR * 1.65, outerPlumeLen, 28, 1, true);
+    const outerPlumeLen = 9.0;
+    const outerPlumeGeom = new THREE.ConeGeometry(nozzleR * 1.32, outerPlumeLen, 28, 1, true);
     // Point apex AWAY from nozzle (-Y) and anchor base directly at nozzle exit (y = 0)
     // so throttle scaling never detaches the plume or clips into the octaweb!
     outerPlumeGeom.rotateX(Math.PI);
@@ -981,8 +981,8 @@ export function BoosterViewport3D({
     outerPlume.frustumCulled = false;
     tvcPivot.add(outerPlume);
 
-    const corePlumeLen = 7.4;
-    const corePlumeGeom = new THREE.ConeGeometry(nozzleR * 0.92, corePlumeLen, 24);
+    const corePlumeLen = 4.8;
+    const corePlumeGeom = new THREE.ConeGeometry(nozzleR * 0.80, corePlumeLen, 24);
     corePlumeGeom.rotateX(Math.PI);
     corePlumeGeom.translate(0, -corePlumeLen / 2, 0);
     const corePlumeMat = new THREE.MeshBasicMaterial({
@@ -999,8 +999,8 @@ export function BoosterViewport3D({
     corePlume.frustumCulled = false;
     tvcPivot.add(corePlume);
 
-    const vacGlowLen = 19.0;
-    const vacGlowGeom = new THREE.ConeGeometry(nozzleR * 2.8, vacGlowLen, 28, 1, true);
+    const vacGlowLen = 11.8;
+    const vacGlowGeom = new THREE.ConeGeometry(nozzleR * 1.65, vacGlowLen, 28, 1, true);
     vacGlowGeom.rotateX(Math.PI);
     vacGlowGeom.translate(0, -vacGlowLen / 2, 0);
     const vacGlowMat = new THREE.MeshBasicMaterial({
@@ -1416,20 +1416,26 @@ export function BoosterViewport3D({
         corePlume.visible = armedActive;
         vacGlowPlume.visible = armedActive;
         if (armedActive) {
-          const jitter = 0.94 + 0.12 * Math.sin(nowMs * 0.045);
-          const vacFactor = 1.0 - Math.exp(-Math.max(0, latest.pose.agl_m) / 14000.0);
-          const widthScale = 1.0 + 0.55 * vacFactor;
-          const plumeScale = (0.48 + 0.92 * throttle) * (1.0 + 0.35 * vacFactor) * jitter;
+          const jitter = 0.95 + 0.10 * Math.sin(nowMs * 0.045);
+          // Clamp visual throttle (3-engine boostback reports >1.0) so plume stays realistic
+          const thVis = Math.min(1.30, Math.max(0.0, throttle));
+          const vacFactor = 1.0 - Math.exp(-Math.max(0, latest.pose.agl_m) / 18000.0);
+          const widthScale = 0.85 + 0.22 * thVis + 0.16 * vacFactor;
+          const plumeScale = (0.35 + 0.65 * thVis) * (1.0 + 0.14 * vacFactor) * jitter;
           outerPlume.scale.set(widthScale, plumeScale, widthScale);
-          corePlume.scale.set(1.0 + 0.25 * vacFactor, plumeScale * 0.95, 1.0 + 0.25 * vacFactor);
-          vacGlowPlume.scale.set(
-            widthScale * (1.05 + 0.55 * vacFactor),
-            plumeScale * (1.1 + 0.25 * vacFactor),
-            widthScale * (1.05 + 0.55 * vacFactor)
+          corePlume.scale.set(
+            0.85 + 0.18 * thVis,
+            plumeScale * 0.92,
+            0.85 + 0.18 * thVis
           );
-          outerPlumeMat.opacity = Math.min(0.86, 0.36 + 0.52 * throttle);
-          corePlumeMat.opacity = Math.min(0.98, 0.58 + 0.40 * throttle);
-          vacGlowMat.opacity = Math.min(0.42, (0.14 + 0.26 * vacFactor) * throttle);
+          vacGlowPlume.scale.set(
+            widthScale * (1.05 + 0.18 * vacFactor),
+            plumeScale * (1.05 + 0.10 * vacFactor),
+            widthScale * (1.05 + 0.18 * vacFactor)
+          );
+          outerPlumeMat.opacity = Math.min(0.84, 0.34 + 0.45 * thVis);
+          corePlumeMat.opacity = Math.min(0.95, 0.55 + 0.36 * thVis);
+          vacGlowMat.opacity = Math.min(0.26, (0.08 + 0.14 * vacFactor) * Math.min(1.0, thVis));
         } else {
           outerPlumeMat.opacity = 0;
           corePlumeMat.opacity = 0;
