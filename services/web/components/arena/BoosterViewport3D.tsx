@@ -295,6 +295,7 @@ export function BoosterViewport3D({
   const [cameraMode, setCameraMode] = useState<CameraMode>("orbit");
   const cameraModeRef = useRef<CameraMode>("orbit");
   const telemetryRef = useRef<TelemetryFrame | null>(null);
+  const telemetryRecvMsRef = useRef<number>(0);
   const trailRef = useRef<TelemetryFrame[]>([]);
 
   // Persistent episode trajectory accumulator (retains full flight path from liftoff)
@@ -310,6 +311,7 @@ export function BoosterViewport3D({
 
   useEffect(() => {
     telemetryRef.current = telemetry;
+    telemetryRecvMsRef.current = performance.now();
     if (!telemetry) return;
 
     const acc = persistentTrailRef.current;
@@ -1084,21 +1086,62 @@ export function BoosterViewport3D({
     resizeObserver.observe(container);
 
     let animId = 0;
+    let lastFrameMs = performance.now();
+    let smoothInitialized = false;
+    const smoothPos = new THREE.Vector3();
+    const smoothQuat = new THREE.Quaternion();
+    const targetQuat = new THREE.Quaternion();
+    const velThree = new THREE.Vector3();
+    const predPos = new THREE.Vector3();
+
+    // Free-orbit & free-zoom delta-tracking state for Follow camera mode
+    let followInitialized = false;
+    const prevFollowPos = new THREE.Vector3();
+    const followDelta = new THREE.Vector3();
+    let lastPredSeq = -1;
+
     const animate = () => {
       animId = window.requestAnimationFrame(animate);
+      const nowMs = performance.now();
+      const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
+
       const latest = telemetryRef.current;
 
       if (latest) {
-        const pos = enuToThree(latest.pose.x, latest.pose.y, latest.pose.z);
-        boosterGroup.position.copy(pos);
-
+        const rawPos = enuToThree(latest.pose.x, latest.pose.y, latest.pose.z);
         const [tx, ty, tz, tw] = enuQuaternionToThree(
           latest.pose.qw,
           latest.pose.qx,
           latest.pose.qy,
           latest.pose.qz
         );
-        boosterGroup.quaternion.set(tx, ty, tz, tw).normalize();
+        targetQuat.set(tx, ty, tz, tw).normalize();
+
+        // Smooth 60/120 FPS velocity-extrapolated pose interpolation eliminates 20 Hz stutter
+        const speed = Math.hypot(latest.velocity.vx, latest.velocity.vy, latest.velocity.vz);
+        const dtSincePacket = Math.min(0.075, Math.max(0, (nowMs - telemetryRecvMsRef.current) / 1000));
+        if (speed > 0.15) {
+          velThree.set(latest.velocity.vx, latest.velocity.vz, -latest.velocity.vy);
+          predPos.copy(rawPos).addScaledVector(velThree, dtSincePacket);
+        } else {
+          predPos.copy(rawPos);
+        }
+
+        if (!smoothInitialized || rawPos.distanceTo(smoothPos) > 120) {
+          smoothPos.copy(rawPos);
+          smoothQuat.copy(targetQuat);
+          smoothInitialized = true;
+          followInitialized = false;
+        } else {
+          const posAlpha = 1 - Math.exp(-28 * frameDt);
+          const rotAlpha = 1 - Math.exp(-24 * frameDt);
+          smoothPos.lerp(predPos, posAlpha);
+          smoothQuat.slerp(targetQuat, rotAlpha);
+        }
+
+        boosterGroup.position.copy(smoothPos);
+        boosterGroup.quaternion.copy(smoothQuat);
 
         tvcPivot.rotation.z = -latest.propulsion.tvc_pitch_deg * DEG_TO_RAD;
         tvcPivot.rotation.x = latest.propulsion.tvc_yaw_deg * DEG_TO_RAD;
@@ -1109,7 +1152,7 @@ export function BoosterViewport3D({
         outerPlume.visible = armedActive;
         corePlume.visible = armedActive;
         if (armedActive) {
-          const jitter = 0.94 + 0.12 * Math.sin(performance.now() * 0.045);
+          const jitter = 0.94 + 0.12 * Math.sin(nowMs * 0.045);
           const plumeScale = (0.45 + 0.85 * throttle) * jitter;
           outerPlume.scale.set(1, plumeScale, 1);
           corePlume.scale.set(1, plumeScale, 1);
@@ -1137,10 +1180,10 @@ export function BoosterViewport3D({
         });
 
         // Scale orbital beacon smoothly when camera zooms far out (> 800 m)
-        const camDistToBooster = camera.position.distanceTo(pos);
+        const camDistToBooster = camera.position.distanceTo(smoothPos);
         if (camDistToBooster > 800) {
           orbitalBeacon.visible = true;
-          orbitalBeacon.position.copy(pos);
+          orbitalBeacon.position.copy(smoothPos);
           const bScale = Math.min(180_000, camDistToBooster * 0.009);
           orbitalBeacon.scale.setScalar(bScale);
         } else {
@@ -1149,90 +1192,120 @@ export function BoosterViewport3D({
 
         // Update vertical drop-line & ground footprint ring onto curved Earth / LZ-1
         const groundY = Math.max(
-          earthSurfaceYAt(pos.x, pos.z, 0.35),
-          Math.hypot(pos.x, pos.z) <= padRadius ? padThick + 0.04 : -1e9
+          earthSurfaceYAt(smoothPos.x, smoothPos.z, 0.35),
+          Math.hypot(smoothPos.x, smoothPos.z) <= padRadius ? padThick + 0.04 : -1e9
         );
         const dropAttr = dropLineGeometry.getAttribute("position") as THREE.BufferAttribute;
-        dropAttr.setXYZ(0, pos.x, Math.max(groundY, pos.y + baseY), pos.z);
-        dropAttr.setXYZ(1, pos.x, groundY, pos.z);
+        dropAttr.setXYZ(0, smoothPos.x, Math.max(groundY, smoothPos.y + baseY), smoothPos.z);
+        dropAttr.setXYZ(1, smoothPos.x, groundY, smoothPos.z);
         dropAttr.needsUpdate = true;
         dropLine.computeLineDistances();
 
-        dropRing.position.set(pos.x, groundY, pos.z);
+        dropRing.position.set(smoothPos.x, groundY, smoothPos.z);
         const overPad =
           Math.hypot(latest.pose.x - padCenterX, latest.pose.y - padCenterY) <= padTolRadius;
         const dropColor = overPad ? THEME_COLORS.neonBlue : "#facc15";
         dropLineMaterial.color.set(dropColor);
         dropRingMaterial.color.set(dropColor);
 
-        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve
-        const speed = Math.hypot(latest.velocity.vx, latest.velocity.vy, latest.velocity.vz);
-        if (latest.pose.agl_m > 1.2 || speed > 1.5) {
-          const pred = predictBallisticArcEnu(
-            latest.pose.x,
-            latest.pose.y,
-            latest.pose.z,
-            latest.velocity.vx,
-            latest.velocity.vy,
-            latest.velocity.vz,
-            PREDICTED_ARC_MAX_POINTS
-          );
-          const pAttr = predArcGeometry.getAttribute("position") as THREE.BufferAttribute;
-          const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
-          for (let i = 0; i < pCount; i++) {
-            const [ex, ey, ez] = pred.pointsEnu[i];
-            const tv = enuToThree(ex, ey, ez);
-            pAttr.setXYZ(i, tv.x, tv.y, tv.z);
-          }
-          pAttr.needsUpdate = true;
-          predArcGeometry.setDrawRange(0, pCount);
-          predArcLine.visible = true;
-
-          // Apogee marker (scaled cleanly with camera distance)
-          const apThree = enuToThree(...pred.apogeeEnu);
-          apogeeMarker.position.copy(apThree);
-          const apScale = Math.max(1.8, Math.min(140_000, camera.position.distanceTo(apThree) * 0.007));
-          apogeeMarker.scale.setScalar(apScale);
-          apogeeMarker.visible = pred.apogeeAltM > latest.pose.z + 4.0;
-
-          if (pred.impactEnu) {
-            const impThree = enuToThree(...pred.impactEnu);
-            impactRing.position.set(
-              impThree.x,
-              earthSurfaceYAt(impThree.x, impThree.z, 0.6),
-              impThree.z
+        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve (recomputed per packet)
+        if (latest.seq !== lastPredSeq) {
+          lastPredSeq = latest.seq;
+          if (latest.pose.agl_m > 1.2 || speed > 1.5) {
+            const pred = predictBallisticArcEnu(
+              latest.pose.x,
+              latest.pose.y,
+              latest.pose.z,
+              latest.velocity.vx,
+              latest.velocity.vy,
+              latest.velocity.vz,
+              PREDICTED_ARC_MAX_POINTS
             );
-            const impScale = Math.max(
-              4.0,
-              Math.min(220_000, camera.position.distanceTo(impThree) * 0.014)
-            );
-            impactRing.scale.setScalar(impScale);
-            impactRing.visible = true;
+            const pAttr = predArcGeometry.getAttribute("position") as THREE.BufferAttribute;
+            const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
+            for (let i = 0; i < pCount; i++) {
+              const [ex, ey, ez] = pred.pointsEnu[i];
+              const tv = enuToThree(ex, ey, ez);
+              pAttr.setXYZ(i, tv.x, tv.y, tv.z);
+            }
+            pAttr.needsUpdate = true;
+            predArcGeometry.setDrawRange(0, pCount);
+            predArcLine.visible = true;
+
+            const apThree = enuToThree(...pred.apogeeEnu);
+            apogeeMarker.position.copy(apThree);
+            apogeeMarker.visible = pred.apogeeAltM > latest.pose.z + 4.0;
+
+            if (pred.impactEnu) {
+              const impThree = enuToThree(...pred.impactEnu);
+              impactRing.position.set(
+                impThree.x,
+                earthSurfaceYAt(impThree.x, impThree.z, 0.6),
+                impThree.z
+              );
+              impactRing.visible = true;
+            } else {
+              impactRing.visible = false;
+            }
           } else {
+            predArcLine.visible = false;
+            apogeeMarker.visible = false;
             impactRing.visible = false;
           }
-        } else {
-          predArcLine.visible = false;
-          apogeeMarker.visible = false;
-          impactRing.visible = false;
+        }
+        if (apogeeMarker.visible) {
+          const apScale = Math.max(
+            1.8,
+            Math.min(140_000, camera.position.distanceTo(apogeeMarker.position) * 0.007)
+          );
+          apogeeMarker.scale.setScalar(apScale);
+        }
+        if (impactRing.visible) {
+          const impScale = Math.max(
+            4.0,
+            Math.min(220_000, camera.position.distanceTo(impactRing.position) * 0.014)
+          );
+          impactRing.scale.setScalar(impScale);
         }
 
+        // Camera Modes: Follow uses exact delta-tracking so user can freely orbit & zoom!
         if (cameraModeRef.current === "follow") {
-          const desired = pos.clone().add(new THREE.Vector3(...VIEWPORT_DEFAULTS.followOffset));
-          camera.position.lerp(desired, 0.08);
-          controls.target.lerp(pos, 0.14);
-        } else if (cameraModeRef.current === "pad") {
-          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.snapPadCameraPos), 0.08);
-          controls.target.lerp(new THREE.Vector3(0, 14, 0), 0.12);
-        } else if (cameraModeRef.current === "top") {
-          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.topDownCameraPos), 0.08);
-          controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.12);
-        } else if (cameraModeRef.current === "coast") {
-          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.coastCameraPos), 0.07);
-          controls.target.lerp(new THREE.Vector3(0, 12, 0), 0.10);
-        } else if (cameraModeRef.current === "globe") {
-          camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.globeCameraPos), 0.06);
-          controls.target.lerp(new THREE.Vector3(0, -EARTH_RADIUS_M, 0), 0.08);
+          if (!followInitialized) {
+            const distFromTarget = controls.target.distanceTo(smoothPos);
+            const camDist = camera.position.distanceTo(smoothPos);
+            if (distFromTarget > 250 || camDist > 1200) {
+              camera.position
+                .copy(smoothPos)
+                .add(new THREE.Vector3(...VIEWPORT_DEFAULTS.followOffset));
+            } else {
+              // Preserve the operator's current viewing angle and zoom distance
+              followDelta.copy(smoothPos).sub(controls.target);
+              camera.position.add(followDelta);
+            }
+            controls.target.copy(smoothPos);
+            prevFollowPos.copy(smoothPos);
+            followInitialized = true;
+          } else {
+            followDelta.copy(smoothPos).sub(prevFollowPos);
+            camera.position.add(followDelta);
+            controls.target.copy(smoothPos);
+            prevFollowPos.copy(smoothPos);
+          }
+        } else {
+          followInitialized = false;
+          if (cameraModeRef.current === "pad") {
+            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.snapPadCameraPos), 0.08);
+            controls.target.lerp(new THREE.Vector3(0, 14, 0), 0.12);
+          } else if (cameraModeRef.current === "top") {
+            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.topDownCameraPos), 0.08);
+            controls.target.lerp(new THREE.Vector3(0, 0, 0), 0.12);
+          } else if (cameraModeRef.current === "coast") {
+            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.coastCameraPos), 0.07);
+            controls.target.lerp(new THREE.Vector3(0, 12, 0), 0.10);
+          } else if (cameraModeRef.current === "globe") {
+            camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.globeCameraPos), 0.06);
+            controls.target.lerp(new THREE.Vector3(0, -EARTH_RADIUS_M, 0), 0.08);
+          }
         }
       }
 
