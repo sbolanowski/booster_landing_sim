@@ -1,6 +1,6 @@
 <div align="center">
 
-# BoosterLanding-Sim
+# Booster Landing Sim
 
 **Autonomous Orbital Rocket Booster Recovery Sandbox — Inspired by SpaceX Falcon 9 Block 5**
 
