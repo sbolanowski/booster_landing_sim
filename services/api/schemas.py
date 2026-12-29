@@ -65,6 +65,21 @@ class OverrideRequest(BaseModel):
     enabled: bool = Field(description="True to bypass 20-deg tilt limit, False for SAS limit.")
 
 
+class SpawnRequest(BaseModel):
+    """Request payload to place the live booster into an airborne approach state."""
+
+    x_m: float = 500.0
+    y_m: float = 0.0
+    z_m: float = 1024.68
+    vx_mps: float = -28.0
+    vy_mps: float = 0.0
+    vz_mps: float = -40.0
+    pitch_deg: float = 8.0
+    legs_deployed: bool = False
+    armed: bool = True
+    propellant_kg: float | None = None
+
+
 class PoseSchema(BaseModel):
     """6-DoF World ENU booster pose including height above LZ-1 (`agl_m`) and quaternion."""
 

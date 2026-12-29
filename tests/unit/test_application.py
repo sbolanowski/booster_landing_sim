@@ -74,6 +74,24 @@ class FakeBoosterPhysics:
         """Toggle fake attitude override flag."""
         self._attitude_override = enabled
 
+    def set_initial_flight_state(
+        self,
+        position_xyz: tuple[float, float, float],
+        velocity_xyz: tuple[float, float, float],
+        pitch_rad: float = 0.0,
+        legs_deployed: bool = False,
+        propellant_kg: float | None = None,
+    ) -> BoosterState:
+        """Set fake airborne state for unit testing."""
+        _ = pitch_rad
+        self._pos = Vector3(*position_xyz)
+        self._vel = Vector3(*velocity_xyz)
+        self._agl_m = max(0.0, position_xyz[2] - 24.68)
+        self._legs_deployed = legs_deployed
+        if propellant_kg is not None:
+            self._prop_kg = propellant_kg
+        return self.read_booster_state()
+
     def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
         """Integrate deterministic booster kinematics for fast unit testing."""
         dt = 0.05

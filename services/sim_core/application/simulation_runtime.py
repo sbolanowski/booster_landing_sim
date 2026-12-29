@@ -93,6 +93,17 @@ class SimulationRuntime:
         self._propulsion_armed: bool = False
         self._attitude_override: bool = False
         self._pending_reset: tuple[int, bool] | None = None
+        self._pending_spawn: (
+            tuple[
+                tuple[float, float, float],
+                tuple[float, float, float],
+                float,
+                bool,
+                bool,
+                float | None,
+            ]
+            | None
+        ) = None
         self._pending_recording_toggle: bool | None = None
 
         self._telemetry_seq: int = 0
@@ -341,6 +352,34 @@ class SimulationRuntime:
             self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = 0.0
             self._pending_reset = (next_seed, record_episode)
+            return next_run_id
+
+    def request_airborne_spawn(
+        self,
+        position_xyz: tuple[float, float, float],
+        velocity_xyz: tuple[float, float, float],
+        pitch_rad: float = 0.0,
+        legs_deployed: bool = False,
+        armed: bool = True,
+        propellant_kg: float | None = None,
+    ) -> str:
+        """Schedule a clean airborne approach spawn safely on the physics thread."""
+        with self._control_lock:
+            next_run_id = _generate_run_id(self._config.mission.name, self._seed)
+            self._run_id = next_run_id
+            self._fts_active = False
+            self._propulsion_armed = armed
+            self._attitude_override = False
+            self._requested_cmd = BoosterCommand.zero()
+            self._last_cmd_monotonic = time.monotonic()
+            self._pending_spawn = (
+                position_xyz,
+                velocity_xyz,
+                pitch_rad,
+                legs_deployed,
+                armed,
+                propellant_kg,
+            )
             return next_run_id
 
     def set_recording(self, enabled: bool) -> None:
@@ -602,6 +641,8 @@ class SimulationRuntime:
         with self._control_lock:
             pending_reset = self._pending_reset
             self._pending_reset = None
+            pending_spawn = self._pending_spawn
+            self._pending_spawn = None
             pending_rec = self._pending_recording_toggle
             self._pending_recording_toggle = None
 
@@ -640,6 +681,26 @@ class SimulationRuntime:
                         payload={"seed": seed},
                     )
                 )
+            self._publish_initial_state(include_cameras=False)
+
+        if pending_spawn is not None:
+            pos_xyz, vel_xyz, pitch_rad, legs_deployed, _armed, prop_kg = pending_spawn
+            self._physics.reset(self._seed)
+            self._physics.set_initial_flight_state(
+                position_xyz=pos_xyz,
+                velocity_xyz=vel_xyz,
+                pitch_rad=pitch_rad,
+                legs_deployed=legs_deployed,
+                propellant_kg=prop_kg,
+            )
+            self._landing_monitor.reset()
+            self._perf_monitor.reset()
+            self._telemetry_seq = 0
+            self._camera_seq = 0
+            self._prev_corridor_clamped = False
+            self._prev_vision_locked = False
+            self._prev_propellant_low = False
+            self._prev_propellant_depleted = False
             self._publish_initial_state(include_cameras=False)
 
         if pending_rec is not None:

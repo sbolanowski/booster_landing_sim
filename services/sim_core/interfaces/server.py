@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -64,6 +65,21 @@ class InternalOverrideRequest(BaseModel):
     """Request payload to enable (True) or disable (False) 20-deg attitude limit override."""
 
     enabled: bool
+
+
+class InternalSpawnRequest(BaseModel):
+    """Request payload to spawn the live booster into an airborne approach state."""
+
+    x_m: float = 500.0
+    y_m: float = 0.0
+    z_m: float = 1024.68
+    vx_mps: float = -28.0
+    vy_mps: float = 0.0
+    vz_mps: float = -40.0
+    pitch_deg: float = 8.0
+    legs_deployed: bool = False
+    armed: bool = True
+    propellant_kg: float | None = None
 
 
 def _resolve_artifacts_dir() -> Path:
@@ -173,6 +189,19 @@ def create_sim_core_app() -> FastAPI:
             record_episode=payload.record_episode,
         )
         return {"reset": True, "run_id": run_id}
+
+    @app.post("/internal/spawn")
+    def spawn_airborne(payload: InternalSpawnRequest) -> dict[str, object]:
+        """Spawn the live booster directly into an airborne approach initial condition."""
+        run_id = runtime_holder["runtime"].request_airborne_spawn(
+            position_xyz=(payload.x_m, payload.y_m, payload.z_m),
+            velocity_xyz=(payload.vx_mps, payload.vy_mps, payload.vz_mps),
+            pitch_rad=math.radians(payload.pitch_deg),
+            legs_deployed=payload.legs_deployed,
+            armed=payload.armed,
+            propellant_kg=payload.propellant_kg,
+        )
+        return {"spawned": True, "run_id": run_id}
 
     @app.post("/internal/recording")
     def toggle_recording(payload: InternalRecordingRequest) -> dict[str, object]:

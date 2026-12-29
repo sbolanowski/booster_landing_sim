@@ -39,6 +39,17 @@ class PhysicsEnginePort(Protocol):
         """Enable (True) unlimited 360-deg rate override or restore (False) 20-deg SAS limit."""
         ...
 
+    def set_initial_flight_state(
+        self,
+        position_xyz: tuple[float, float, float],
+        velocity_xyz: tuple[float, float, float],
+        pitch_rad: float = 0.0,
+        legs_deployed: bool = False,
+        propellant_kg: float | None = None,
+    ) -> BoosterState:
+        """Place booster directly into an airborne initial condition (e.g. 1 km approach)."""
+        ...
+
     def read_booster_state(self) -> BoosterState:
         """Return the current kinematic `BoosterState` without stepping physics."""
         ...

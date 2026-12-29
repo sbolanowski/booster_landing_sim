@@ -30,6 +30,7 @@ from api.schemas import (
     OverrideRequest,
     RecordingRequest,
     ResetRequest,
+    SpawnRequest,
 )
 from api.stream_hub import StreamHub
 from sim_core.application.replay_service import ReplayService
@@ -280,6 +281,11 @@ def create_api_app(
     async def reset_simulation(request: ResetRequest) -> dict[str, object]:
         """Reset the live booster episode deterministically, clearing FTS."""
         return await _proxy_post("/internal/reset", request.model_dump())
+
+    @app.post("/api/v1/simulation/spawn")
+    async def spawn_airborne(request: SpawnRequest) -> dict[str, object]:
+        """Spawn the live booster into an airborne approach initial state (e.g. 1 km / 500 m)."""
+        return await _proxy_post("/internal/spawn", request.model_dump())
 
     @app.post("/api/v1/simulation/recording")
     async def toggle_recording(request: RecordingRequest) -> dict[str, object]:
