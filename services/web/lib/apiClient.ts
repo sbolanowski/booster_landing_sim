@@ -67,6 +67,15 @@ export function setLandingLegsDeployed(
   );
 }
 
+export function setAttitudeOverride(
+  enabled: boolean
+): Promise<{ attitude_override: boolean }> {
+  return fetchJson<{ attitude_override: boolean }>("/api/v1/simulation/override", {
+    method: "POST",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
 export function resetEpisode(
   seed: number,
   recordEpisode: boolean

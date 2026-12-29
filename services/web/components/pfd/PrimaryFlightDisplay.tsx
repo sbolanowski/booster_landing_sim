@@ -19,6 +19,8 @@ interface PrimaryFlightDisplayProps {
   throttleSetpointPct?: number;
   /** Optional click handler to set throttle directly from the curved throttle gauge. */
   onSelectThrottlePct?: (pct: number) => void;
+  /** Optional click handler to toggle flight-control attitude override directly from the OVR pill. */
+  onToggleOverride?: () => void;
 }
 
 const VB_W = 396;
@@ -78,6 +80,7 @@ export function PrimaryFlightDisplay({
   padToleranceM = 4.5,
   throttleSetpointPct,
   onSelectThrottlePct,
+  onToggleOverride,
 }: PrimaryFlightDisplayProps) {
   const pose = telemetry?.pose;
   const qw = pose?.qw ?? 1;
@@ -119,8 +122,9 @@ export function PrimaryFlightDisplay({
   const propPct = telemetry?.propulsion.propellant_pct ?? 100;
   const armed = telemetry?.safety.propulsion_armed ?? false;
   const fts = telemetry?.safety.fts_active ?? false;
+  const overrideActive = telemetry?.safety.attitude_override ?? false;
   const rcsActive = armed && !fts;
-  const sasActive = armed && !fts;
+  const sasActive = armed && !fts && !overrideActive;
 
   // Left Throttle Arc: clean sweep from 220° (0% bottom-left) up to 122° (100% top-left)
   const thrBotDeg = 220;
@@ -355,30 +359,60 @@ export function PrimaryFlightDisplay({
             {thrustKn.toFixed(0)} kN
           </text>
 
-          {/* Bottom-Left Status Pills: RCS & SAS cleanly stacked in bottom-left corner */}
-          <g transform="translate(32, 286)">
+          {/* Bottom-Left Status Pills: OVR (clickable), RCS & SAS cleanly stacked */}
+          <g
+            transform="translate(26, 262)"
+            onClick={onToggleOverride}
+            className={onToggleOverride ? "cursor-pointer" : undefined}
+          >
+            <title>
+              {overrideActive
+                ? "Flight Control OVERRIDE Active (360° Unlimited Tilt) — Click or [O] to restore 20° SAS"
+                : "20° SAS Tilt Limit Active — Click or [O] to engage 360° Override"}
+            </title>
             <circle
               cx="0"
               cy="0"
-              r="13"
+              r="11.5"
+              fill={overrideActive ? "rgba(245,158,11,0.38)" : "#070d1c"}
+              stroke={overrideActive ? "#f59e0b" : "#334155"}
+              strokeWidth={overrideActive ? "1.8" : "1.4"}
+            />
+            <text
+              x="0"
+              y="3"
+              textAnchor="middle"
+              fill={overrideActive ? "#fef3c7" : "#64748b"}
+              fontSize="7.4"
+              fontFamily="monospace"
+              fontWeight="800"
+            >
+              OVR
+            </text>
+          </g>
+          <g transform="translate(26, 291)">
+            <circle
+              cx="0"
+              cy="0"
+              r="11.5"
               fill={rcsActive ? "rgba(15,82,186,0.45)" : "#070d1c"}
               stroke={rcsActive ? THEME_COLORS.neonBlue : "#334155"}
               strokeWidth="1.5"
             />
-            <text x="0" y="3.5" textAnchor="middle" fill={rcsActive ? "#ffffff" : "#64748b"} fontSize="8" fontFamily="monospace" fontWeight="800">
+            <text x="0" y="3" textAnchor="middle" fill={rcsActive ? "#ffffff" : "#64748b"} fontSize="7.4" fontFamily="monospace" fontWeight="800">
               RCS
             </text>
           </g>
-          <g transform="translate(32, 319)">
+          <g transform="translate(26, 320)">
             <circle
               cx="0"
               cy="0"
-              r="13"
+              r="11.5"
               fill={sasActive ? "rgba(15,82,186,0.45)" : "#070d1c"}
               stroke={sasActive ? THEME_COLORS.neonBlue : "#334155"}
               strokeWidth="1.5"
             />
-            <text x="0" y="3.5" textAnchor="middle" fill={sasActive ? "#ffffff" : "#64748b"} fontSize="8" fontFamily="monospace" fontWeight="800">
+            <text x="0" y="3" textAnchor="middle" fill={sasActive ? "#ffffff" : "#64748b"} fontSize="7.4" fontFamily="monospace" fontWeight="800">
               SAS
             </text>
           </g>

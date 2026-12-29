@@ -85,20 +85,20 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(scaleX, 1);
-    ctx.font = `900 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
+    ctx.font = `600 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
 
     if (knockoutFill) {
       const m = ctx.measureText(text);
-      const padW = m.width / 2 + 8;
-      const padH = fontSize * 0.56;
+      const padW = m.width / 2 + 7;
+      const padH = fontSize * 0.52;
       ctx.fillStyle = knockoutFill;
       ctx.fillRect(-padW, -padH, padW * 2, padH * 2);
     }
 
-    ctx.lineWidth = Math.max(4, fontSize * 0.14);
-    ctx.strokeStyle = "rgba(2, 6, 23, 0.55)";
+    ctx.lineWidth = Math.max(1.8, fontSize * 0.065);
+    ctx.strokeStyle = "rgba(2, 6, 23, 0.38)";
     ctx.lineJoin = "round";
     ctx.strokeText(text, 0, 1);
     ctx.fillStyle = fillStyle;
@@ -109,8 +109,8 @@ function buildNavBallTexture(): THREE.CanvasTexture {
   // Crisp latitude parallels at ±45° and ±80° (Zenith/Nadir cap rings)
   for (const lat of [-80, -45, 45, 80]) {
     const y = latToY(lat);
-    ctx.strokeStyle = Math.abs(lat) === 45 ? "rgba(255,255,255,0.68)" : "rgba(255,255,255,0.45)";
-    ctx.lineWidth = Math.abs(lat) === 45 ? 4.0 : 2.6;
+    ctx.strokeStyle = Math.abs(lat) === 45 ? "rgba(255,255,255,0.62)" : "rgba(255,255,255,0.40)";
+    ctx.lineWidth = Math.abs(lat) === 45 ? 3.2 : 2.0;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(TEX_W, y);
@@ -127,16 +127,16 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     ctx.strokeStyle = isNorth
       ? "#f87171"
       : isCardinal
-        ? "rgba(255,255,255,0.92)"
-        : "rgba(255,255,255,0.52)";
-    ctx.lineWidth = isNorth ? 6.5 : isCardinal ? 4.4 : 2.6;
+        ? "rgba(255,255,255,0.88)"
+        : "rgba(255,255,255,0.46)";
+    ctx.lineWidth = isNorth ? 5.0 : isCardinal ? 3.4 : 2.0;
     ctx.beginPath();
     ctx.moveTo(x, 0);
     ctx.lineTo(x, TEX_H);
     ctx.stroke();
   }
 
-  // Large, crisp 5°/10° pitch ladder rungs & aspect-compensated numerals across 4 clean sectors
+  // Clean 5°/10° pitch ladder rungs & aspect-compensated numerals across 4 clean sectors
   const sectorStepX = TEX_W / 8;
   for (let s = 0; s < 8; s++) {
     const centerX = (s + 0.5) * sectorStepX;
@@ -146,20 +146,20 @@ function buildNavBallTexture(): THREE.CanvasTexture {
       if (lat === 0) continue;
       const y = latToY(lat);
       const isMajor = Math.abs(lat) % 10 === 0;
-      const cosLat = Math.max(0.32, Math.cos((lat * Math.PI) / 180));
-      const tickHalf = (isMajor ? 22 : 12) / cosLat;
+      const cosLat = Math.max(0.44, Math.cos((lat * Math.PI) / 180));
+      const tickHalf = (isMajor ? 20 : 11) / cosLat;
 
-      ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.96)" : "rgba(255,255,255,0.62)";
-      ctx.lineWidth = isMajor ? 4.0 : 2.5;
+      ctx.strokeStyle = isMajor ? "rgba(255,255,255,0.92)" : "rgba(255,255,255,0.56)";
+      ctx.lineWidth = isMajor ? 3.0 : 1.9;
 
       if (isMajor && showNumeralInSector) {
-        const fontSize = Math.abs(lat) >= 70 ? 34 : Math.abs(lat) >= 60 ? 38 : 42;
+        const fontSize = Math.abs(lat) >= 70 ? 28 : Math.abs(lat) >= 60 ? 31 : 34;
         const text = `${lat}`;
         drawSphereLabel(text, centerX, lat, fontSize, "#ffffff");
 
         // Clean flanking ticks outside the compensated numeral
-        const gap = (text.length * fontSize * 0.34 + 12) / cosLat;
-        const flank = 18 / cosLat;
+        const gap = (text.length * fontSize * 0.32 + 10) / cosLat;
+        const flank = 16 / cosLat;
         ctx.beginPath();
         ctx.moveTo(centerX - gap - flank, y);
         ctx.lineTo(centerX - gap, y);
@@ -177,13 +177,13 @@ function buildNavBallTexture(): THREE.CanvasTexture {
 
   // Horizon Equator (0°): sharp solid white band
   ctx.strokeStyle = "#ffffff";
-  ctx.lineWidth = 7.5;
+  ctx.lineWidth = 6.0;
   ctx.beginPath();
   ctx.moveTo(0, halfH);
   ctx.lineTo(TEX_W, halfH);
   ctx.stroke();
 
-  // Bold aspect-compensated compass heading labels along Horizon & ±45° parallels
+  // Crisp aspect-compensated compass heading labels along Horizon & ±45° parallels
   const headingLabels: ReadonlyArray<[number, string, boolean]> = [
     [0, "N", true],
     [45, "45", false],
@@ -211,9 +211,9 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     }
   };
 
-  stampHeadingBand(6.5, 50, 42, "#0C449E");
-  stampHeadingBand(45, 48, 38, "#0F52BA");
-  stampHeadingBand(-45, 44, 36, "#8E3916");
+  stampHeadingBand(6.5, 42, 35, "#0C449E");
+  stampHeadingBand(45, 39, 32, "#0F52BA");
+  stampHeadingBand(-45, 37, 30, "#8E3916");
 
   // Crisp +90° Zenith center dot & -90° Nadir dot
   const yZen = latToY(87.8);

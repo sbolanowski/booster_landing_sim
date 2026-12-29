@@ -49,6 +49,7 @@ export function CompactFlightDeck({
   const isRecording = telemetry?.recording ?? false;
   const legsState = telemetry?.surfaces.legs_state ?? "LOCKED";
   const legsDeployed = legsState !== "STOWED";
+  const overrideActive = telemetry?.safety.attitude_override ?? false;
   const flightLocked = disabled || !propulsionArmed || ftsActive || propDepleted;
 
   const actualThrottlePct = Math.round((telemetry?.propulsion.throttle ?? 0) * 100);
@@ -297,25 +298,44 @@ export function CompactFlightDeck({
         </button>
       </div>
 
-      {/* 4 Shock-Absorbing Landing Legs Deployment Control */}
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => void control.toggleLandingLegs(legsDeployed)}
-        className={`w-full rounded border py-1 text-[9.5px] font-extrabold uppercase tracking-widest transition disabled:opacity-35 ${
-          legsState === "LOCKED"
-            ? "border-neon bg-sapphire/35 text-white hover:bg-sapphire/55"
+      {/* 4 Landing Legs Deployment + Flight Control Attitude Override (20° SAS Bypass) */}
+      <div className="grid grid-cols-2 gap-1">
+        <button
+          type="button"
+          disabled={disabled}
+          onClick={() => void control.toggleLandingLegs(legsDeployed)}
+          className={`rounded border py-1 text-[9px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+            legsState === "LOCKED"
+              ? "border-neon bg-sapphire/35 text-white hover:bg-sapphire/55"
+              : legsState === "DEPLOYING"
+                ? "border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse"
+                : "border-sapphire/55 bg-black text-neon-bright hover:border-neon hover:bg-sapphire/25"
+          }`}
+        >
+          {legsState === "LOCKED"
+            ? "▼ LEGS LOCKED [L]"
             : legsState === "DEPLOYING"
-              ? "border-amber-400 bg-amber-500/25 text-amber-200 animate-pulse"
-              : "border-sapphire/55 bg-black text-neon-bright hover:border-neon hover:bg-sapphire/25"
-        }`}
-      >
-        {legsState === "LOCKED"
-          ? "▼ LEGS LOCKED (4/4) — CLICK OR [L] TO STOW"
-          : legsState === "DEPLOYING"
-            ? "⟳ LANDING LEGS IN TRANSIT..."
-            : "▲ LEGS STOWED — CLICK OR [L] TO DEPLOY"}
-      </button>
+              ? "⟳ LEGS TRANSIT..."
+              : "▲ LEGS STOWED [L]"}
+        </button>
+        <button
+          type="button"
+          disabled={disabled || ftsActive}
+          onClick={() => void control.toggleAttitudeOverride(overrideActive)}
+          title={
+            overrideActive
+              ? "Override ACTIVE: 360° unlimited pitch/roll via WASD (Click or [O] to re-enable 20° SAS limit)"
+              : "SAS 20° Tilt Limit ACTIVE (Click or [O] to engage 360° Flight Control Override)"
+          }
+          className={`rounded border py-1 text-[9px] font-extrabold uppercase tracking-wider transition disabled:opacity-35 ${
+            overrideActive
+              ? "border-amber-400 bg-amber-500/25 text-amber-200 shadow-[0_0_10px_rgba(245,158,11,0.35)] hover:bg-amber-500/40"
+              : "border-sapphire/55 bg-black text-slate-300 hover:border-amber-400/70 hover:text-amber-200"
+          }`}
+        >
+          {overrideActive ? "● OVR: 360° FREE [O]" : "○ SAS: 20° LIMIT [O]"}
+        </button>
+      </div>
 
       {/* Quick Actions: Liftoff Hop, Full Burn Z, Record, Reset */}
       <div className="grid grid-cols-4 gap-1">

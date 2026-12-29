@@ -28,8 +28,9 @@ export default function CockpitPage() {
 
   const propulsionArmed = live.liveTelemetry?.safety.propulsion_armed ?? false;
   const legsDeployed = (live.liveTelemetry?.surfaces.legs_state ?? "LOCKED") !== "STOWED";
+  const overrideEnabled = live.liveTelemetry?.safety.attitude_override ?? false;
   const controlEnabled = !live.isReplayOnly && !isReplayScreen && propulsionArmed;
-  const control = useBoosterControl(live.config, controlEnabled, legsDeployed);
+  const control = useBoosterControl(live.config, controlEnabled, legsDeployed, overrideEnabled);
 
   useEffect(() => {
     if (live.isReplayOnly) {
@@ -102,6 +103,11 @@ export default function CockpitPage() {
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
                 onSelectThrottlePct={controlEnabled ? control.setThrottlePct : undefined}
+                onToggleOverride={
+                  !live.isReplayOnly && !isReplayScreen
+                    ? () => void control.toggleAttitudeOverride(overrideEnabled)
+                    : undefined
+                }
               />
               <CompactFlightDeck
                 config={live.config}
@@ -134,6 +140,11 @@ export default function CockpitPage() {
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
                 onSelectThrottlePct={controlEnabled ? control.setThrottlePct : undefined}
+                onToggleOverride={
+                  !live.isReplayOnly && !isReplayScreen
+                    ? () => void control.toggleAttitudeOverride(overrideEnabled)
+                    : undefined
+                }
               />
               <CompactFlightDeck
                 config={live.config}

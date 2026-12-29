@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   sendBoosterCommand,
+  setAttitudeOverride,
   setLandingLegsDeployed,
   triggerFlightTermination,
 } from "@/lib/apiClient";
@@ -55,6 +56,7 @@ export interface BoosterControlState {
   setButtonVector: (cmd: BoosterCommandPayload) => void;
   triggerAscentPulse: () => void;
   toggleLandingLegs: (currentlyDeployed: boolean) => Promise<void>;
+  toggleAttitudeOverride: (currentlyEnabled: boolean) => Promise<void>;
   triggerFts: () => Promise<void>;
 }
 
@@ -76,7 +78,8 @@ function clampThrottlePct(pct: number): number {
 export function useBoosterControl(
   config: PublicConfig | null,
   enabled: boolean,
-  legsCurrentlyDeployed: boolean
+  legsCurrentlyDeployed: boolean,
+  overrideCurrentlyEnabled: boolean
 ): BoosterControlState {
   const [throttlePct, setThrottlePctState] = useState<number>(0);
   const [activeKeys, setActiveKeys] = useState<Set<string>>(new Set());
@@ -91,10 +94,15 @@ export function useBoosterControl(
   const burnTimerRef = useRef<number | null>(null);
   const burnActiveRef = useRef<boolean>(false);
   const legsDeployedRef = useRef<boolean>(legsCurrentlyDeployed);
+  const overrideEnabledRef = useRef<boolean>(overrideCurrentlyEnabled);
 
   useEffect(() => {
     legsDeployedRef.current = legsCurrentlyDeployed;
   }, [legsCurrentlyDeployed]);
+
+  useEffect(() => {
+    overrideEnabledRef.current = overrideCurrentlyEnabled;
+  }, [overrideCurrentlyEnabled]);
 
   // Reset persistent throttle to 0% whenever propulsion is disarmed or disabled
   useEffect(() => {
@@ -203,6 +211,10 @@ export function useBoosterControl(
     await setLandingLegsDeployed(!currentlyDeployed).catch(() => undefined);
   }, []);
 
+  const toggleAttitudeOverride = useCallback(async (currentlyEnabled: boolean) => {
+    await setAttitudeOverride(!currentlyEnabled).catch(() => undefined);
+  }, []);
+
   const setButtonVector = useCallback(
     (cmd: BoosterCommandPayload) => {
       buttonVecRef.current = cmd;
@@ -289,6 +301,12 @@ export function useBoosterControl(
       if (event.code === "KeyL" && !event.repeat) {
         event.preventDefault();
         void toggleLandingLegs(legsDeployedRef.current);
+        return;
+      }
+
+      if (event.code === "KeyO" && !event.repeat) {
+        event.preventDefault();
+        void toggleAttitudeOverride(overrideEnabledRef.current);
         return;
       }
 
@@ -379,6 +397,7 @@ export function useBoosterControl(
     dispatchCommand,
     enabled,
     setThrottlePct,
+    toggleAttitudeOverride,
     toggleLandingLegs,
     triggerFts,
   ]);
@@ -400,6 +419,7 @@ export function useBoosterControl(
     setButtonVector,
     triggerAscentPulse,
     toggleLandingLegs,
+    toggleAttitudeOverride,
     triggerFts,
   };
 }
