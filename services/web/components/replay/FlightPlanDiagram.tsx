@@ -799,10 +799,10 @@ export function FlightPlanDiagram({
         <button
           type="button"
           onClick={() => setExpandedModal(true)}
-          title="Ampliar diagrama del plan de vuelo"
+          title="Expand flight plan diagram"
           className="absolute right-2 bottom-2 rounded border border-sapphire/60 bg-black/85 px-2 py-0.5 font-mono text-[9px] font-bold text-neon-bright hover:border-neon hover:bg-sapphire/30 hover:text-white"
         >
-          ⤢ Ampliar
+          ⤢ Expand
         </button>
       </div>
 
@@ -818,14 +818,14 @@ export function FlightPlanDiagram({
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                Diagrama Interactivo del Plan de Vuelo (Haz clic en cualquier fase para saltar)
+                Interactive Flight Plan Diagram (Click any phase to seek)
               </span>
               <button
                 type="button"
                 onClick={() => setExpandedModal(false)}
                 className="rounded border border-sapphire/60 bg-cockpit-panel px-2.5 py-1 font-mono text-xs font-bold text-white hover:border-neon hover:bg-sapphire/40"
               >
-                ✕ Cerrar
+                ✕ Close
               </button>
             </div>
             {renderSvg(true)}

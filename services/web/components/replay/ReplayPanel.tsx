@@ -268,10 +268,10 @@ export function ReplayPanel({
                     type="button"
                     disabled={loading || totalFrames === 0}
                     onClick={onRestart}
-                    title="Reiniciar simulación desde T+0.0s"
+                    title="Restart simulation from T+0.0s"
                     className="rounded border border-amber-400/60 bg-amber-500/15 px-2.5 py-1 font-mono text-[11px] font-bold text-amber-200 hover:bg-amber-500/30 disabled:opacity-35"
                   >
-                    ↺ Reiniciar
+                    ↺ Restart
                   </button>
                 </div>
 
@@ -326,11 +326,11 @@ export function ReplayPanel({
                     className="flex w-full items-center justify-between border-b border-sapphire/30 px-2 py-1.5 text-left font-mono text-[10px] font-bold uppercase tracking-wider text-neon-bright hover:bg-sapphire/20"
                   >
                     <span>
-                      {diagramOpen ? "▾" : "▸"} Diagrama del Plan de Vuelo
+                      {diagramOpen ? "▾" : "▸"} Flight Plan Diagram
                     </span>
                     {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
                       <span className="rounded bg-neon/20 px-1.5 py-0.5 text-[8.5px] font-extrabold text-sky-300 ring-1 ring-neon/50">
-                        FASE #{String(phases[activePhaseIdx].index).padStart(2, "0")} ACTIVA
+                        PHASE #{String(phases[activePhaseIdx].index).padStart(2, "0")} ACTIVE
                       </span>
                     )}
                   </button>
@@ -357,7 +357,7 @@ export function ReplayPanel({
                     className="flex w-full items-center justify-between border-b border-sapphire/30 px-2 py-1.5 text-left font-mono text-[10px] font-bold uppercase tracking-wider text-neon-bright hover:bg-sapphire/20"
                   >
                     <span>
-                      {phasesOpen ? "▾" : "▸"} Fases del Plan de Vuelo ({phases.length})
+                      {phasesOpen ? "▾" : "▸"} Flight Plan Phases ({phases.length})
                     </span>
                     {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
                       <span className="max-w-[52%] truncate text-[9px] text-sky-300">
