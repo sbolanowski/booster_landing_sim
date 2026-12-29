@@ -63,6 +63,8 @@ interface BoosterViewport3DProps {
   defaultCameraMode?: CameraMode;
   hideBottomLegend?: boolean;
   bottomOverlay?: ReactNode;
+  /** Optional compact control rendered at the far left of the 3D viewport header bar. */
+  leftHeaderControl?: ReactNode;
   className?: string;
 }
 
@@ -412,6 +414,7 @@ export function BoosterViewport3D({
   defaultCameraMode = "orbit",
   hideBottomLegend = false,
   bottomOverlay = null,
+  leftHeaderControl = null,
   className = "h-full",
 }: BoosterViewport3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -2939,6 +2942,7 @@ export function BoosterViewport3D({
     >
       <div className="z-10 flex flex-nowrap items-center justify-between gap-2 overflow-x-auto border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5">
         <div className="flex min-w-0 shrink-0 items-center gap-2">
+          {leftHeaderControl}
           <h2 className="shrink-0 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-neon">
             3D Booster Twin
           </h2>
