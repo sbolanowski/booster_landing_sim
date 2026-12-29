@@ -304,40 +304,40 @@ const F9_ASDS_OCEAN_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     keyword: "ENTRY BURN",
     icon: "entry_burn",
     arcPath: "M 336 96 C 344 110, 348 120, 350 130",
-    nodeXY: [342, 110],
+    nodeXY: [342, 108],
     angleDeg: -16,
     calloutSide: "left",
-    calloutXY: [288, 110],
+    calloutXY: [288, 108],
     isBurn: true,
   },
   {
     keyword: "AERO GLIDE",
     icon: "aero_glide",
     arcPath: "M 350 130 L 352 158",
-    nodeXY: [351, 142],
+    nodeXY: [351, 139],
     angleDeg: -6,
     calloutSide: "left",
-    calloutXY: [288, 142],
+    calloutXY: [288, 139],
     isBurn: false,
   },
   {
     keyword: "HOVERSLAM",
     icon: "landing_burn",
     arcPath: "M 352 158 L 352 184",
-    nodeXY: [352, 171],
+    nodeXY: [352, 168],
     angleDeg: -4,
     calloutSide: "left",
-    calloutXY: [288, 171],
+    calloutXY: [288, 168],
     isBurn: true,
   },
   {
     keyword: "ASDS-01 PAD",
     icon: "droneship",
     arcPath: "M 352 184 L 352 200",
-    nodeXY: [352, 198],
+    nodeXY: [352, 196],
     angleDeg: 0,
     calloutSide: "left",
-    calloutXY: [288, 198],
+    calloutXY: [288, 194],
     isBurn: false,
   },
 ];
@@ -730,9 +730,9 @@ export function FlightPlanDiagram({
             strokeWidth="0.9"
             strokeDasharray="2 3"
           />
-          {/* Subtle Atlantic Ocean wave horizon */}
+          {/* Subtle Atlantic Ocean wave horizon cleanly below ASDS-01 PAD timestamp */}
           <path
-            d="M 150 207 Q 225 203 300 207 T 448 207"
+            d="M 150 212 Q 225 208 300 212 T 448 212"
             fill="none"
             stroke="rgba(56, 189, 248, 0.32)"
             strokeWidth="1"
