@@ -92,6 +92,7 @@ class SimulationRuntime:
         self._fts_active: bool = False
         self._propulsion_armed: bool = False
         self._attitude_override: bool = False
+        self._sas_mode: str = "STABILITY"
         self._pending_reset: tuple[int, bool] | None = None
         self._pending_spawn: (
             tuple[
@@ -163,6 +164,7 @@ class SimulationRuntime:
             propulsion_armed=self._propulsion_armed,
             propellant_depleted=propulsion.propellant_mass_kg <= 0.0,
             attitude_override=self._attitude_override,
+            sas_mode=self._sas_mode,
         )
         bus_sample = self._avionics_bus.evaluate(
             propulsion_armed=safety.propulsion_armed,
@@ -232,9 +234,17 @@ class SimulationRuntime:
 
     def set_command(self, command: BoosterCommand) -> None:
         """Update the latest operator or guidance velocity/yaw-rate setpoint."""
+        cancel_sas = False
         with self._control_lock:
             self._requested_cmd = command
             self._last_cmd_monotonic = time.monotonic()
+            if self._sas_mode != "STABILITY" and (
+                abs(command.vx_mps) > 0.25 or abs(command.vy_mps) > 0.25
+            ):
+                self._sas_mode = "STABILITY"
+                cancel_sas = True
+        if cancel_sas:
+            self._physics.set_sas_mode("STABILITY")
 
     def trigger_fts(self) -> None:
         """Engage Flight Termination System (FTS / E-Stop), cutting propulsion immediately."""
@@ -243,8 +253,10 @@ class SimulationRuntime:
             self._fts_active = True
             self._propulsion_armed = False
             self._attitude_override = False
+            self._sas_mode = "STABILITY"
             self._requested_cmd = BoosterCommand.zero()
         self._physics.set_attitude_override(False)
+        self._physics.set_sas_mode("STABILITY")
         if not was_active:
             self._recorder.record_event(
                 AuditEvent(
@@ -339,6 +351,30 @@ class SimulationRuntime:
             )
         return enabled
 
+    def set_sas_mode(self, mode: str) -> str:
+        """Set KSP-style SAS vector hold mode (STABILITY, PROGRADE, RETROGRADE, etc.)."""
+        valid_modes = {
+            "STABILITY",
+            "PROGRADE",
+            "RETROGRADE",
+            "NORMAL",
+            "ANTINORMAL",
+            "RADIAL_OUT",
+            "RADIAL_IN",
+            "TARGET_PAD",
+        }
+        normalized = mode.upper().strip()
+        if normalized not in valid_modes:
+            normalized = "STABILITY"
+        with self._control_lock:
+            if self._fts_active:
+                self._sas_mode = "STABILITY"
+                self._physics.set_sas_mode("STABILITY")
+                return "STABILITY"
+            self._sas_mode = normalized
+        self._physics.set_sas_mode(normalized)
+        return normalized
+
     def request_reset(self, seed: int | None = None, record_episode: bool = False) -> str:
         """Schedule a deterministic simulation reset on the physics thread."""
         with self._control_lock:
@@ -349,6 +385,7 @@ class SimulationRuntime:
             self._fts_active = False
             self._propulsion_armed = False
             self._attitude_override = False
+            self._sas_mode = "STABILITY"
             self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = 0.0
             self._pending_reset = (next_seed, record_episode)
@@ -370,6 +407,7 @@ class SimulationRuntime:
             self._fts_active = False
             self._propulsion_armed = armed
             self._attitude_override = False
+            self._sas_mode = "STABILITY"
             self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = time.monotonic()
             self._pending_spawn = (
@@ -398,6 +436,7 @@ class SimulationRuntime:
             fts = self._fts_active
             armed = self._propulsion_armed
             override = self._attitude_override
+            sas_mode = self._sas_mode
             run_id = self._run_id
 
         prev_state = self._physics.read_booster_state()
@@ -413,6 +452,7 @@ class SimulationRuntime:
             propulsion_armed=armed,
             propellant_depleted=depleted,
             attitude_override=override,
+            sas_mode=sas_mode,
         )
 
         propulsion_off = safety.fts_active or not safety.propulsion_armed or depleted
@@ -519,6 +559,7 @@ class SimulationRuntime:
                 fts = self._fts_active
                 armed = self._propulsion_armed
                 override = self._attitude_override
+                sas_mode = self._sas_mode
                 run_id = self._run_id
 
             behind_s = now_mono - next_step_wall
@@ -543,6 +584,7 @@ class SimulationRuntime:
                     propulsion_armed=armed,
                     propellant_depleted=depleted,
                     attitude_override=override,
+                    sas_mode=sas_mode,
                 )
                 propulsion_off = (
                     safety_out.fts_active or not safety_out.propulsion_armed or depleted

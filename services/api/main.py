@@ -30,6 +30,7 @@ from api.schemas import (
     OverrideRequest,
     RecordingRequest,
     ResetRequest,
+    SasModeRequest,
     SpawnRequest,
 )
 from api.stream_hub import StreamHub
@@ -276,6 +277,11 @@ def create_api_app(
     async def set_override(request: OverrideRequest) -> dict[str, object]:
         """Enable or disable flight-control attitude override (bypasses 20-deg tilt limit)."""
         return await _proxy_post("/internal/override", request.model_dump())
+
+    @app.post("/api/v1/simulation/sas-mode")
+    async def set_sas_mode(request: SasModeRequest) -> dict[str, object]:
+        """Select KSP-style NavBall SAS attitude hold vector (PROGRADE, RETROGRADE, NORMAL...)."""
+        return await _proxy_post("/internal/sas-mode", request.model_dump())
 
     @app.post("/api/v1/simulation/reset")
     async def reset_simulation(request: ResetRequest) -> dict[str, object]:

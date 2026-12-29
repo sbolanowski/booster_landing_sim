@@ -39,6 +39,10 @@ class PhysicsEnginePort(Protocol):
         """Enable (True) unlimited 360-deg rate override or restore (False) 20-deg SAS limit."""
         ...
 
+    def set_sas_mode(self, mode: str) -> None:
+        """Set KSP-style SAS attitude hold target mode (e.g. STABILITY, PROGRADE, RETROGRADE)."""
+        ...
+
     def set_initial_flight_state(
         self,
         position_xyz: tuple[float, float, float],

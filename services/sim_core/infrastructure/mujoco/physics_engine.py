@@ -162,6 +162,7 @@ class MuJoCoPhysicsEngine:
         self._legs_target_deployed = config.mission.initial_legs_deployed
         self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
         self._attitude_override = False
+        self._sas_mode = "STABILITY"
         self._tps_temp_k = config.atmosphere.aerothermal_plasma.tps_initial_temp_k
         self._latest_aero = AeroThermalTelemetry(tps_temp_k=self._tps_temp_k)
         self._latest_propulsion = self._build_propulsion_telemetry_unlocked(
@@ -183,6 +184,7 @@ class MuJoCoPhysicsEngine:
             self._legs_target_deployed = self._config.mission.initial_legs_deployed
             self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
             self._attitude_override = False
+            self._sas_mode = "STABILITY"
             self._tps_temp_k = self._config.atmosphere.aerothermal_plasma.tps_initial_temp_k
 
             mujoco.mj_resetData(self._model, self._data)
@@ -213,6 +215,11 @@ class MuJoCoPhysicsEngine:
         """Enable unlimited 360-deg body-rate override or restore 20-deg SAS tilt limit."""
         with self._state_lock:
             self._attitude_override = enabled
+
+    def set_sas_mode(self, mode: str) -> None:
+        """Set KSP-style SAS attitude hold target mode (e.g. PROGRADE, RETROGRADE, NORMAL)."""
+        with self._state_lock:
+            self._sas_mode = mode
 
     def set_initial_flight_state(
         self,
@@ -581,7 +588,33 @@ class MuJoCoPhysicsEngine:
         # Attitude torque allocation -> 2-axis TVC gimbal (when burning) + Grid Fins / RCS
         ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
         izz_now = float(self._model.body_inertia[self._booster_body_id, 2])
-        if self._attitude_override:
+        rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
+        body_z_world = rot_mat[:, 2]
+
+        if self._sas_mode != "STABILITY":
+            # KSP-style 3D vector attitude hold (Prograde, Retrograde, Normal, Anti-Normal,
+            # Radial Out/In, Target LZ-1) with smooth full-360° slewing and zero gimbal lock.
+            if legs_on_pad and not engine_active:
+                alpha_roll = -4.6 * ang_b.x
+                alpha_pitch = -4.6 * ang_b.y
+            else:
+                d_des = self._resolve_sas_target_vector_unlocked(state)
+                dot_align = float(np.clip(np.dot(body_z_world, d_des), -1.0, 1.0))
+                cross_w = np.cross(body_z_world, d_des)
+                cross_norm = float(np.linalg.norm(cross_w))
+                if cross_norm < 1e-5 and dot_align < -0.99:
+                    err_w = rot_mat[:, 1] * math.pi
+                elif cross_norm > 1e-6:
+                    err_w = (cross_w / cross_norm) * math.atan2(cross_norm, dot_align)
+                else:
+                    err_w = np.zeros(3, dtype=np.float64)
+                err_b = rot_mat.T @ err_w
+                max_slew_radps = 1.05
+                target_wx_b = max(-max_slew_radps, min(max_slew_radps, 2.2 * float(err_b[0])))
+                target_wy_b = max(-max_slew_radps, min(max_slew_radps, 2.2 * float(err_b[1])))
+                alpha_roll = 5.2 * (target_wx_b - ang_b.x)
+                alpha_pitch = 5.2 * (target_wy_b - ang_b.y)
+        elif self._attitude_override:
             # Unlimited 360-deg Acro/Gravity-Turn mode: direct body angular rate control
             # with smooth SAS rate-damping hold when WASD keys are released (zero gimbal lock)
             if legs_on_pad and not engine_active:
@@ -639,8 +672,6 @@ class MuJoCoPhysicsEngine:
         for idx, f_tgt in enumerate(fin_targets):
             self._grid_fins_rad[idx] += fin_alpha * (f_tgt - self._grid_fins_rad[idx])
 
-        rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-        body_z_world = rot_mat[:, 2]
         fx_w = (
             self._filtered_thrust_n * float(body_z_world[0])
             + aero_force_w[0]
@@ -665,6 +696,40 @@ class MuJoCoPhysicsEngine:
             ),
             isp_s,
         )
+
+    def _resolve_sas_target_vector_unlocked(self, state: BoosterState) -> np.ndarray:
+        """Compute World ENU desired nose unit vector for the active KSP SAS hold mode."""
+        mode = self._sas_mode
+        if mode == "RADIAL_OUT":
+            return np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        if mode == "RADIAL_IN":
+            return np.array([0.0, 0.0, -1.0], dtype=np.float64)
+
+        pos = state.pose.position
+        vel = state.twist.linear
+        v_vec = np.array([vel.x, vel.y, vel.z], dtype=np.float64)
+        v_norm = float(np.linalg.norm(v_vec))
+
+        if mode == "PROGRADE":
+            return v_vec / v_norm if v_norm > 0.45 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        if mode == "RETROGRADE":
+            return -v_vec / v_norm if v_norm > 0.45 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+        if mode in ("NORMAL", "ANTINORMAL"):
+            r_earth = np.array([pos.x, pos.y, pos.z + 6_371_000.0], dtype=np.float64)
+            n_vec = np.cross(r_earth, v_vec) if v_norm > 0.45 else np.zeros(3, dtype=np.float64)
+            n_norm = float(np.linalg.norm(n_vec))
+            unit_n = (
+                n_vec / n_norm if n_norm > 1e-3 else np.array([0.0, 1.0, 0.0], dtype=np.float64)
+            )
+            return unit_n if mode == "NORMAL" else -unit_n
+        if mode == "TARGET_PAD":
+            pad = self._config.landing_zone.landing_pad.center_m
+            to_pad = np.array([pad[0] - pos.x, pad[1] - pos.y, pad[2] - pos.z], dtype=np.float64)
+            d_norm = float(np.linalg.norm(to_pad))
+            return (
+                to_pad / d_norm if d_norm > 1.0 else np.array([0.0, 0.0, 1.0], dtype=np.float64)
+            )
+        return np.array([0.0, 0.0, 1.0], dtype=np.float64)
 
     def _build_propulsion_telemetry_unlocked(self, isp_s: float) -> PropulsionTelemetry:
         """Assemble immutable `PropulsionTelemetry` from instantaneous booster mass & TVC."""

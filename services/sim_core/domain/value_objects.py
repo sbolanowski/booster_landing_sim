@@ -158,6 +158,7 @@ class RangeSafetyStatus:
     propellant_depleted: bool
     propulsion_armed: bool = False
     attitude_override: bool = False
+    sas_mode: str = "STABILITY"
 
 
 @dataclass(frozen=True)

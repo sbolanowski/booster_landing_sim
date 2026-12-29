@@ -67,6 +67,12 @@ class InternalOverrideRequest(BaseModel):
     enabled: bool
 
 
+class InternalSasModeRequest(BaseModel):
+    """Request payload to select a KSP-style SAS attitude hold vector mode."""
+
+    mode: str = "STABILITY"
+
+
 class InternalSpawnRequest(BaseModel):
     """Request payload to spawn the live booster into an airborne approach state."""
 
@@ -180,6 +186,12 @@ def create_sim_core_app() -> FastAPI:
         """Enable unlimited 360-deg flight control override or restore 20-deg SAS tilt limit."""
         resulting = runtime_holder["runtime"].set_attitude_override(payload.enabled)
         return {"attitude_override": resulting}
+
+    @app.post("/internal/sas-mode")
+    def set_sas_mode(payload: InternalSasModeRequest) -> dict[str, object]:
+        """Select KSP-style SAS attitude hold target mode (PROGRADE, RETROGRADE, NORMAL, etc.)."""
+        resulting = runtime_holder["runtime"].set_sas_mode(payload.mode)
+        return {"sas_mode": resulting}
 
     @app.post("/internal/reset")
     def reset_simulation(payload: InternalResetRequest) -> dict[str, object]:

@@ -65,6 +65,18 @@ class OverrideRequest(BaseModel):
     enabled: bool = Field(description="True to bypass 20-deg tilt limit, False for SAS limit.")
 
 
+class SasModeRequest(BaseModel):
+    """Request payload to select a KSP-style NavBall SAS attitude hold mode."""
+
+    mode: str = Field(
+        default="STABILITY",
+        description=(
+            "Target vector hold mode: STABILITY, PROGRADE, RETROGRADE, NORMAL, "
+            "ANTINORMAL, RADIAL_OUT, RADIAL_IN, or TARGET_PAD."
+        ),
+    )
+
+
 class SpawnRequest(BaseModel):
     """Request payload to place the live booster into an airborne approach state."""
 
@@ -172,6 +184,7 @@ class RangeSafetySchema(BaseModel):
     propellant_depleted: bool
     propulsion_armed: bool
     attitude_override: bool = False
+    sas_mode: str = "STABILITY"
 
 
 class AvionicsBusSchema(BaseModel):
