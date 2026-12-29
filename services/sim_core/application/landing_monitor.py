@@ -62,6 +62,7 @@ class LandingQualityMonitor:
             touched_down = agl_m <= self._landing.touchdown_agl_m or any(surfaces.leg_contacts)
             if touched_down:
                 impact_vz = round(max(downward_speed, self._recent_descent_vz_mps), 3)
+                lateral_v = state.twist.linear.horizontal_norm()
                 tilt_deg = round(
                     state.pose.orientation.tilt_from_vertical_rad() * _RADIANS_TO_DEGREES, 2
                 )
@@ -75,7 +76,10 @@ class LandingQualityMonitor:
 
                 if tilt_deg > self._landing.max_safe_tilt_deg or not legs_locked:
                     classification = EventType.TIP_OVER.value
-                elif impact_vz <= self._landing.soft_landing_max_vz_mps:
+                elif (
+                    impact_vz <= self._landing.soft_landing_max_vz_mps
+                    and lateral_v <= self._landing.soft_landing_max_vz_mps
+                ):
                     classification = EventType.SOFT_LANDING.value
                 else:
                     classification = EventType.HARD_LANDING.value

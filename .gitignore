@@ -31,9 +31,9 @@ uv.lock
 mlruns/
 mlartifacts/
 
-# Generated runtime artifacts (keep sample replay & directory marker)
+# Generated runtime artifacts (keep demo flight-plan replays & directory marker)
 artifacts/generated/
 artifacts/episodes/*
 !artifacts/episodes/.gitkeep
-!artifacts/episodes/sample_phase0_booster_demo/
-!artifacts/episodes/sample_phase0_booster_demo/**
+!artifacts/episodes/demo_*/
+!artifacts/episodes/demo_*/**
