@@ -16,12 +16,12 @@ html,
 body {
   background-color: #000000;
   color: #1F51FF;
-  font-family: "Orbitron Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
 }
 
 svg text {
-  font-family: "Orbitron Variable", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: "JetBrains Mono Variable", "Space Grotesk Variable", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }
 

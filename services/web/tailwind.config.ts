@@ -5,8 +5,9 @@ const config: Config = {
   theme: {
     extend: {
       fontFamily: {
-        sans: ['"Orbitron Variable"', "ui-monospace", "monospace"],
-        mono: ['"Orbitron Variable"', "ui-monospace", "monospace"],
+        sans: ['"Space Grotesk Variable"', "ui-sans-serif", "system-ui", "sans-serif"],
+        mono: ['"JetBrains Mono Variable"', "ui-monospace", "SFMono-Regular", "monospace"],
+        display: ['"Orbitron Variable"', '"Space Grotesk Variable"', "sans-serif"],
       },
       colors: {
         neon: {

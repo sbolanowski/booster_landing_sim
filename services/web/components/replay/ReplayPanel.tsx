@@ -175,10 +175,10 @@ export function ReplayPanel({
       {/* Header */}
       <div className="mb-2 flex items-center justify-between gap-2">
         <div>
-          <h2 className="font-mono text-xs font-bold uppercase tracking-wider text-neon">
+          <h2 className="font-display text-xs font-bold uppercase tracking-wider text-neon">
             Flight Plans &amp; Replay Simulator
           </h2>
-          <p className="font-mono text-[9.5px] text-slate-400">
+          <p className="font-sans text-[10.5px] text-slate-400">
             Select mission profile, inspect phases &amp; replay 6-DoF telemetry
           </p>
         </div>
@@ -197,8 +197,8 @@ export function ReplayPanel({
         </p>
       ) : (
         <div className="flex min-h-0 flex-1 flex-col gap-2">
-          {/* 1. Flight Plan Mission List */}
-          <div className="max-h-[34%] shrink-0 space-y-1.5 overflow-y-auto pr-0.5">
+          {/* 1. Flight Plan Mission List (Description shown ONLY for the active selected mission) */}
+          <div className="max-h-[38%] shrink-0 space-y-1.5 overflow-y-auto pr-0.5">
             {episodes.map((ep) => {
               const selected = ep.run_id === selectedRunId;
               const meta = FLIGHT_PLAN_CATALOG[ep.run_id];
@@ -207,32 +207,32 @@ export function ReplayPanel({
                   key={ep.run_id}
                   type="button"
                   onClick={() => onSelectEpisode(ep.run_id)}
-                  className={`flex w-full flex-col gap-1 rounded-lg border px-2.5 py-2 text-left transition ${
+                  className={`flex w-full flex-col gap-1 rounded-lg border px-2.5 text-left transition ${
                     selected
-                      ? "border-neon bg-sapphire/25 text-white shadow-[0_0_12px_rgba(31,81,255,0.28)]"
-                      : "border-sapphire/35 bg-black text-slate-200/85 hover:border-neon/65"
+                      ? "border-neon bg-sapphire/25 py-2 text-white shadow-[0_0_12px_rgba(31,81,255,0.28)]"
+                      : "border-sapphire/35 bg-black py-1.5 text-slate-200/85 hover:border-neon/65"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5">
                         {meta && (
-                          <span className="font-mono text-[10px] font-extrabold text-neon-bright">
+                          <span className="font-mono text-[10.5px] font-bold text-neon-bright">
                             {meta.code}
                           </span>
                         )}
-                        <span className="truncate font-mono text-[11px] font-bold text-white">
+                        <span className="truncate font-sans text-[12px] font-semibold tracking-tight text-white">
                           {meta ? meta.title : ep.run_id}
                         </span>
                       </div>
-                      {meta && (
-                        <p className="mt-0.5 line-clamp-2 text-[9.5px] leading-snug text-slate-300/80">
+                      {selected && meta && (
+                        <p className="mt-1 font-sans text-[10.5px] leading-snug text-slate-300/90">
                           {meta.subtitle}
                         </p>
                       )}
                     </div>
                     <span
-                      className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[8.5px] font-extrabold tracking-wider ${
+                      className={`shrink-0 rounded border px-1.5 py-0.5 font-mono text-[9px] font-bold tracking-wider ${
                         meta
                           ? meta.accentClass
                           : "border-sapphire/50 bg-cockpit-panel text-slate-300"

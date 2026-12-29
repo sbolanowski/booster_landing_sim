@@ -1,4 +1,6 @@
+import "@fontsource-variable/jetbrains-mono";
 import "@fontsource-variable/orbitron";
+import "@fontsource-variable/space-grotesk";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import "./globals.css";
