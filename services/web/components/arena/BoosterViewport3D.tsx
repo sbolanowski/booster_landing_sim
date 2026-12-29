@@ -18,7 +18,14 @@ import {
   buildTitaniumGridFin,
   type FalconLegAssembly,
 } from "@/components/arena/falconGeometry";
+import {
+  buildLaunchPadComplex,
+  FULL_LAUNCH_RTLS_RUN_ID,
+  LAUNCH_PAD_X_M,
+  LAUNCH_PAD_Y_M,
+} from "@/components/arena/launchPadGeometry";
 import { TranslucentTelemetryOverlay } from "@/components/arena/TranslucentTelemetryOverlay";
+import { buildUpperStageAssembly } from "@/components/arena/upperStageGeometry";
 import { buildBoosterVolumetricVfx } from "@/components/arena/volumetricVfx";
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import {
@@ -45,6 +52,8 @@ interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
   config: PublicConfig | null;
   trail: TelemetryFrame[];
+  /** Full planned mission trajectory frames (used by the magenta Trajectory overlay). */
+  plannedTrajectory?: TelemetryFrame[];
   /** Sliding telemetry history window used by the translucent left-side charts overlay. */
   history?: TelemetryFrame[];
   cameras?: CameraBundle | null;
@@ -390,6 +399,7 @@ export function BoosterViewport3D({
   telemetry,
   config,
   trail,
+  plannedTrajectory,
   history,
   cameras = null,
   expectedMarkerIds = [0, 1, 2, 3, 4, 5, 6, 7],
@@ -402,24 +412,33 @@ export function BoosterViewport3D({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const interstageSlotRef = useRef<HTMLDivElement | null>(null);
   const bellySlotRef = useRef<HTMLDivElement | null>(null);
+  const upperStageSlotRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
   const [showOrbit, setShowOrbit] = useState(true);
+  const [showTrajectory, setShowTrajectory] = useState(false);
   const [showInterstageCam, setShowInterstageCam] = useState(false);
   const [showBellyCam, setShowBellyCam] = useState(false);
+  const [showUpperStageCam, setShowUpperStageCam] = useState(false);
   const [showTelemetryOverlay, setShowTelemetryOverlay] = useState(false);
   const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
   const followSnapNonceRef = useRef<number>(0);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const trailRef = useRef<TelemetryFrame[]>([]);
+  const plannedTrajectoryRef = useRef<TelemetryFrame[]>([]);
   const camerasRef = useRef<CameraBundle | null>(cameras);
   const showOrbitRef = useRef<boolean>(true);
+  const showTrajectoryRef = useRef<boolean>(false);
   const showInterstageRef = useRef<boolean>(false);
   const showBellyRef = useRef<boolean>(false);
+  const showUpperStageRef = useRef<boolean>(false);
 
   camerasRef.current = cameras;
+  plannedTrajectoryRef.current = plannedTrajectory ?? [];
   showOrbitRef.current = showOrbit;
+  showTrajectoryRef.current = showTrajectory;
   showInterstageRef.current = showInterstageCam;
   showBellyRef.current = showBellyCam;
+  showUpperStageRef.current = showUpperStageCam;
 
   // Persistent episode trajectory accumulator (strictly monotonic, deduplicated >= 1.5 m)
   const persistentTrailRef = useRef<{
@@ -1005,6 +1024,12 @@ export function BoosterViewport3D({
     asdsAssembly.group.position.set(ASDS_OCISLY_X_M, asdsSurfaceY, -ASDS_OCISLY_Y_M);
     scene.add(asdsAssembly.group);
 
+    // Dedicated Cape Canaveral Launch Complex LC-39A / SLC-40 (Strongback Tower & Flame Trench)
+    const launchPadAssembly = buildLaunchPadComplex();
+    const launchPadSurfaceY = earthSurfaceYAt(LAUNCH_PAD_X_M, -LAUNCH_PAD_Y_M, 0);
+    launchPadAssembly.group.position.set(LAUNCH_PAD_X_M, launchPadSurfaceY, -LAUNCH_PAD_Y_M);
+    scene.add(launchPadAssembly.group);
+
     // -------------------------------------------------------------------------
     // Articulated Falcon 9 Block 5 First-Stage Booster Assembly
     // -------------------------------------------------------------------------
@@ -1243,6 +1268,11 @@ export function BoosterViewport3D({
     boosterGroup.add(volumetricVfx.localGroup);
     scene.add(volumetricVfx.worldGroup);
 
+    // Full-Stack Upper Stage (Stage 2 + Glowing MVac + Split Payload Fairing + Satellite Payload)
+    const upperStageAssembly = buildUpperStageAssembly(radius);
+    upperStageAssembly.group.visible = false;
+    scene.add(upperStageAssembly.group);
+
     const finY = bCfg?.grid_fin_z_from_com_m ?? 18.2;
     const finSpan = bCfg?.grid_fin_span_m ?? 1.58;
     const finChord = bCfg?.grid_fin_chord_m ?? 1.24;
@@ -1319,6 +1349,20 @@ export function BoosterViewport3D({
     bellyPipCam.up.set(camDiag, 0, camDiag);
     bellyPipCam.lookAt(0, baseY - 240, 0);
     boosterGroup.add(bellyPipCam);
+
+    // Onboard Stage-1 Interstage Separation Camera tracking Stage 2 & Payload
+    const upperStagePipCam = new THREE.PerspectiveCamera(
+      56,
+      16 / 9,
+      0.35,
+      VIEWPORT_DEFAULTS.farPlaneM
+    );
+    const s2PosTmp = new THREE.Vector3();
+    const s2QuatTmp = new THREE.Quaternion();
+    const s2UpTmp = new THREE.Vector3();
+    const s2LookTarget = new THREE.Vector3();
+    const s1UpWorld = new THREE.Vector3();
+    const s1SideWorld = new THREE.Vector3();
     const pipWorldPos = new THREE.Vector3();
     const skyLocalUpTmp = new THREE.Vector3();
 
@@ -1422,6 +1466,29 @@ export function BoosterViewport3D({
     predArcLine.renderOrder = 11;
     predArcLine.visible = false;
     scene.add(predArcLine);
+
+    // Full Planned Mission Trajectory Ribbon in Crisp Magenta (#e879f9) — toggled via Trajectory btn
+    const plannedTrajGeometry = new LineGeometry();
+    plannedTrajGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
+    const plannedTrajMaterial = new LineMaterial({
+      color: 0xe879f9,
+      linewidth: 3.4,
+      worldUnits: false,
+      transparent: true,
+      opacity: 0.94,
+      depthWrite: false,
+      resolution: new THREE.Vector2(initW, initH),
+    });
+    const plannedTrajLine = new Line2(plannedTrajGeometry, plannedTrajMaterial);
+    plannedTrajLine.frustumCulled = false;
+    plannedTrajLine.renderOrder = 11;
+    plannedTrajLine.visible = false;
+    scene.add(plannedTrajLine);
+    let activePlannedGeom = plannedTrajGeometry;
+    let lastPlannedRunId = "";
+    let lastPlannedCount = -1;
+    const plannedRawCoords = new Float32Array((TRAIL_MAX_POINTS + 4) * 3);
+    const plannedSmoothCoords = new Float32Array(9000 * 3);
     const predArcRawCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
     const predArcSmoothMaxPts = (PREDICTED_ARC_MAX_POINTS + 4) * 3;
     const predArcSmoothCoords = new Float32Array(predArcSmoothMaxPts * 3);
@@ -1456,6 +1523,7 @@ export function BoosterViewport3D({
       renderer.setSize(w, h);
       trailMaterial.resolution.set(w, h);
       predArcMaterial.resolution.set(w, h);
+      plannedTrajMaterial.resolution.set(w, h);
     });
     resizeObserver.observe(container);
 
@@ -2335,6 +2403,130 @@ export function BoosterViewport3D({
         }
       }
 
+      // Update Full-Stack Upper Stage (Stage 2 + Glowing MVac + Split Fairing + Satellite)
+      const uStage = telemetryRef.current?.upper_stage;
+      if (uStage?.present && smoothInitialized) {
+        upperStageAssembly.group.visible = true;
+        s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+        if (uStage.attached) {
+          // Strictly locked 1-to-1 atop Stage 1 interstage during Liftoff & Ascent
+          s2PosTmp.copy(smoothPos).addScaledVector(s1UpWorld, topY);
+          s2QuatTmp.copy(smoothQuat);
+        } else {
+          const [sx, sy, sz] = enuToThreeCurvedCoords(uStage.x, uStage.y, uStage.z);
+          s2PosTmp.set(sx, sy, sz);
+          const [qtx, qty, qtz, qtw] = enuQuaternionToThree(
+            uStage.qw,
+            uStage.qx,
+            uStage.qy,
+            uStage.qz
+          );
+          s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
+        }
+        upperStageAssembly.group.position.copy(s2PosTmp);
+        upperStageAssembly.group.quaternion.copy(s2QuatTmp);
+        upperStageAssembly.update({
+          mvacThrottle: uStage.mvac_throttle,
+          fairingSepProgress: uStage.fairing_sep_progress,
+          timeS: telemetryRef.current?.sim_time_s ?? performance.now() * 0.001,
+        });
+
+        // Position onboard Stage-1 Separation Camera looking straight at Stage 2 & Payload!
+        s1SideWorld.set(1, 0, 0).applyQuaternion(smoothQuat).normalize();
+        s2UpTmp.set(0, 1, 0).applyQuaternion(s2QuatTmp).normalize();
+        if (uStage.attached) {
+          upperStagePipCam.position
+            .copy(smoothPos)
+            .addScaledVector(s1UpWorld, topY - 4.5)
+            .addScaledVector(s1SideWorld, radius + 3.2);
+          s2LookTarget.copy(s2PosTmp).addScaledVector(s2UpTmp, 12.0);
+        } else {
+          upperStagePipCam.position
+            .copy(smoothPos)
+            .addScaledVector(s1UpWorld, topY + 2.2)
+            .addScaledVector(s1SideWorld, radius + 1.4);
+          s2LookTarget.copy(s2PosTmp).addScaledVector(s2UpTmp, 4.5);
+        }
+        upperStagePipCam.up.copy(s1SideWorld);
+        upperStagePipCam.lookAt(s2LookTarget);
+      } else {
+        upperStageAssembly.group.visible = false;
+      }
+
+      // Animate LC-39A Strongback Umbilical Tower retraction at Liftoff (T+1.2s -> T+6.0s)
+      const isLaunchRun = telemetryRef.current?.run_id === FULL_LAUNCH_RTLS_RUN_ID;
+      const launchT = telemetryRef.current?.sim_time_s ?? 0;
+      const retractFrac = isLaunchRun ? Math.max(0, Math.min(1, (launchT - 1.1) / 4.2)) : 0.15;
+      launchPadAssembly.update(retractFrac, performance.now() * 0.001);
+
+      // Render Magenta Full Planned Trajectory Ribbon (mutually exclusive with Orbit!)
+      const plannedFrames = plannedTrajectoryRef.current;
+      if (!showTrajectoryRef.current || plannedFrames.length < 2) {
+        plannedTrajLine.visible = false;
+      } else {
+        const pRunId = plannedFrames[0]?.run_id ?? "";
+        const pLen = plannedFrames.length;
+        if (pRunId !== lastPlannedRunId || pLen !== lastPlannedCount || !plannedTrajLine.visible) {
+          lastPlannedRunId = pRunId;
+          lastPlannedCount = pLen;
+          const isAsdsPlan = pRunId === ASDS_OCISLY_RUN_ID;
+          const pax = isAsdsPlan ? ASDS_OCISLY_X_M : 0;
+          const paz = isAsdsPlan ? -ASDS_OCISLY_Y_M : 0;
+          const pay = earthSurfaceYAt(pax, paz, 0);
+          plannedTrajLine.position.set(pax, pay, paz);
+
+          // Downsample & deduplicate full planned flight path cleanly
+          const stepStride = Math.max(1, Math.floor(pLen / 900));
+          let pw = 0;
+          let pPrevX = 0;
+          let pPrevY = 0;
+          let pPrevZ = 0;
+          for (let i = 0; i < pLen; i += stepStride) {
+            const f = plannedFrames[i];
+            const [vx, vy, vz] = enuToThreeCurvedCoords(f.pose.x, f.pose.y, f.pose.z);
+            const lx = vx - pax;
+            const ly = vy - pay;
+            const lz = vz - paz;
+            if (pw === 0 || Math.hypot(lx - pPrevX, ly - pPrevY, lz - pPrevZ) >= 2.0) {
+              plannedRawCoords[pw * 3] = lx;
+              plannedRawCoords[pw * 3 + 1] = ly;
+              plannedRawCoords[pw * 3 + 2] = lz;
+              pPrevX = lx;
+              pPrevY = ly;
+              pPrevZ = lz;
+              pw++;
+            }
+          }
+          // Always include exact final landing point
+          const lastF = plannedFrames[pLen - 1];
+          const [lvx, lvy, lvz] = enuToThreeCurvedCoords(
+            lastF.pose.x,
+            lastF.pose.y,
+            lastF.pose.z
+          );
+          if (
+            pw === 0 ||
+            Math.hypot(lvx - pax - pPrevX, lvy - pay - pPrevY, lvz - paz - pPrevZ) >= 0.5
+          ) {
+            plannedRawCoords[pw * 3] = lvx - pax;
+            plannedRawCoords[pw * 3 + 1] = lvy - pay;
+            plannedRawCoords[pw * 3 + 2] = lvz - paz;
+            pw++;
+          }
+          if (pw >= 2) {
+            const smCnt = writeCatmullRomCurve(plannedRawCoords, pw, plannedSmoothCoords, 9000, 2);
+            const nextPlanGeom = new LineGeometry();
+            nextPlanGeom.setPositions(plannedSmoothCoords.subarray(0, smCnt * 3));
+            plannedTrajLine.geometry = nextPlanGeom;
+            activePlannedGeom.dispose();
+            activePlannedGeom = nextPlanGeom;
+            plannedTrajLine.visible = true;
+          } else {
+            plannedTrajLine.visible = false;
+          }
+        }
+      }
+
       // Drive gentle per-star scintillation twinkling, Atlantic ocean wave drift & atmosphere fade
       starUniforms.uTime.value = performance.now() * 0.001;
       const od = telemetryRef.current?.ocean_deck;
@@ -2378,13 +2570,18 @@ export function BoosterViewport3D({
       renderer.setViewport(0, 0, fullW, fullH);
       renderer.render(scene, camera);
 
-      // Render live 60 FPS 3D onboard Interstage / Belly PiP cameras in Replay mode (when no MuJoCo JPEG)
-      if (!camerasRef.current && (showInterstageRef.current || showBellyRef.current)) {
+      // Render live 60 FPS 3D onboard Interstage / Belly / Upper Stage PiP cameras via WebGL scissor
+      const needReplayPip =
+        !camerasRef.current && (showInterstageRef.current || showBellyRef.current);
+      const needUpperPip =
+        showUpperStageRef.current && Boolean(telemetryRef.current?.upper_stage?.present);
+      if (needReplayPip || needUpperPip) {
         const cRect = container.getBoundingClientRect();
         const prevBeacon = orbitalBeacon.visible;
         const prevTrail = trailLine.visible;
         const prevTrailTip = trailTipLine.visible;
         const prevPred = predArcLine.visible;
+        const prevPlanned = plannedTrajLine.visible;
         const prevImpact = impactRing.visible;
         const prevApogee = apogeeMarker.visible;
 
@@ -2392,10 +2589,12 @@ export function BoosterViewport3D({
         trailLine.visible = false;
         trailTipLine.visible = false;
         predArcLine.visible = false;
+        plannedTrajLine.visible = false;
         impactRing.visible = false;
         apogeeMarker.visible = false;
 
         boosterGroup.updateMatrixWorld(true);
+        upperStageAssembly.group.updateMatrixWorld(true);
 
         const renderPipSlot = (slotEl: HTMLDivElement | null, pipCam: THREE.PerspectiveCamera) => {
           if (!slotEl) return;
@@ -2415,12 +2614,10 @@ export function BoosterViewport3D({
           renderer.render(scene, pipCam);
         };
 
-        if (showInterstageRef.current) {
+        if (!camerasRef.current && showInterstageRef.current) {
           renderPipSlot(interstageSlotRef.current, interstagePipCam);
         }
-        if (showBellyRef.current) {
-          // Temporarily hide exhaust plume cones & plasma sheath during Belly LZ-1 pass
-          // so the downward optical vision feed is never blinded by engine glare during burns.
+        if (!camerasRef.current && showBellyRef.current) {
           const prevOuter = outerPlume.visible;
           const prevCore = corePlume.visible;
           const prevVac = vacGlowPlume.visible;
@@ -2447,6 +2644,9 @@ export function BoosterViewport3D({
             outerEnginePlumes[i].core.visible = prevSideVis[i][1];
           }
         }
+        if (needUpperPip) {
+          renderPipSlot(upperStageSlotRef.current, upperStagePipCam);
+        }
 
         renderer.setScissorTest(false);
         renderer.setViewport(0, 0, fullW, fullH);
@@ -2454,6 +2654,7 @@ export function BoosterViewport3D({
         trailLine.visible = prevTrail;
         trailTipLine.visible = prevTrailTip;
         predArcLine.visible = prevPred;
+        plannedTrajLine.visible = prevPlanned;
         impactRing.visible = prevImpact;
         apogeeMarker.visible = prevApogee;
       }
@@ -2502,6 +2703,8 @@ export function BoosterViewport3D({
       trailMaterial.dispose();
       activePredGeom.dispose();
       predArcMaterial.dispose();
+      activePlannedGeom.dispose();
+      plannedTrajMaterial.dispose();
       apogeeMarkerGeom.dispose();
       apogeeMarkerMat.dispose();
       impactRingGeom.dispose();
@@ -2522,6 +2725,8 @@ export function BoosterViewport3D({
       sideCoreMat.dispose();
       outerBellGeom.dispose();
       asdsAssembly.dispose();
+      launchPadAssembly.dispose();
+      upperStageAssembly.dispose();
       volumetricVfx.dispose();
       renderer.dispose();
     };
@@ -2629,32 +2834,50 @@ export function BoosterViewport3D({
 
         {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
         {hideBottomLegend ? (
-          showOrbit && (
+          (showOrbit || showTrajectory) && (
             <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
-              </span>
-              <span className="flex items-center gap-1">
-                <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
-              </span>
+              {showTrajectory ? (
+                <span className="flex items-center gap-1.5 text-fuchsia-300">
+                  <span className="inline-block h-1.5 w-3.5 rounded bg-fuchsia-400" /> PLANNED
+                  TRAJECTORY
+                </span>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+                  </span>
+                </>
+              )}
             </div>
           )
         ) : (
           <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
-            {showOrbit && (
+            {(showOrbit || showTrajectory) && (
               <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
-                </span>
+                {showTrajectory ? (
+                  <span className="flex items-center gap-1.5 text-fuchsia-300">
+                    <span className="inline-block h-1.5 w-3.5 rounded bg-fuchsia-400" /> PLANNED
+                    TRAJECTORY
+                  </span>
+                ) : (
+                  <>
+                    <span className="flex items-center gap-1">
+                      <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+                    </span>
+                    <span className="flex items-center gap-1">
+                      <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+                    </span>
+                  </>
+                )}
               </div>
             )}
             <div className="rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold tabular-nums text-slate-200 ring-1 ring-sapphire/60">
@@ -2676,21 +2899,45 @@ export function BoosterViewport3D({
           </div>
         )}
 
-        {/* Top-Right Overlay Controls: Orbit Path Toggle, Telemetry Charts, Interstage & Belly Cams */}
+        {/* Top-Right Overlay Controls: Orbit / Trajectory (mutually exclusive), Telemetry & Onboard Cams */}
         <div className="pointer-events-none absolute right-3 top-2.5 z-30 flex flex-col items-end gap-2 select-none">
-          <div className="pointer-events-auto flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setShowOrbit((v) => !v)}
-              title="Show or hide 3D trajectory & predicted orbital arc"
-              className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
-                showOrbit
-                  ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
-                  : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
-              }`}
-            >
-              Orbit
-            </button>
+          <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+            {!showTrajectory && (
+              <button
+                type="button"
+                onClick={() => setShowOrbit((v) => !v)}
+                title="Show or hide live flown path & predicted ballistic orbital arc"
+                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                  showOrbit
+                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                }`}
+              >
+                Orbit
+              </button>
+            )}
+            {(plannedTrajectory?.length ?? 0) >= 2 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setShowTrajectory((prev) => {
+                    const next = !prev;
+                    if (next) {
+                      setShowOrbit(false);
+                    }
+                    return next;
+                  });
+                }}
+                title="Show full planned mission trajectory in magenta (disables Orbit mode while active)"
+                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                  showTrajectory
+                    ? "border-fuchsia-400 bg-fuchsia-600 text-white shadow-[0_0_10px_rgba(232,121,249,0.55)]"
+                    : "border-fuchsia-500/55 bg-black/80 text-fuchsia-300 hover:bg-fuchsia-500/20 hover:text-white"
+                }`}
+              >
+                Trajectory
+              </button>
+            )}
             {showCameraPipControls && (
               <>
                 <button
@@ -2710,11 +2957,11 @@ export function BoosterViewport3D({
                   className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
                     showInterstageCam
                       ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
-                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
-                }`}
-              >
-                Interstage Cam
-              </button>
+                      : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                  }`}
+                >
+                  Interstage Cam
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowBellyCam((v) => !v)}
@@ -2726,9 +2973,41 @@ export function BoosterViewport3D({
                 >
                   Belly Cam
                 </button>
+                {telemetry?.upper_stage?.present && (
+                  <button
+                    type="button"
+                    onClick={() => setShowUpperStageCam((v) => !v)}
+                    title="Onboard forward separation camera tracking Stage 2, MVac ignition & fairing separation"
+                    className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                      showUpperStageCam
+                        ? "border-amber-400 bg-amber-500/80 text-white shadow-[0_0_10px_rgba(251,146,60,0.5)]"
+                        : "border-amber-400/55 bg-black/80 text-amber-200 hover:bg-amber-500/25 hover:text-white"
+                    }`}
+                  >
+                    Upper Stage Cam
+                  </button>
+                )}
               </>
             )}
           </div>
+
+          {showCameraPipControls && showUpperStageCam && telemetry?.upper_stage?.present && (
+            <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-amber-400/70 shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between border-b border-amber-400/35 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-amber-300 backdrop-blur-sm">
+                <span>UPPER STAGE CAM</span>
+                <span className="text-slate-300">
+                  {telemetry.upper_stage.attached
+                    ? "STAGE 2 LOCKED"
+                    : telemetry.upper_stage.fairing_sep_progress > 0.05
+                      ? `FAIRING SEP • ${formatDistanceParts(telemetry.upper_stage.separation_dist_m).text}`
+                      : telemetry.upper_stage.mvac_throttle > 0.05
+                        ? `MVAC ON • ${formatDistanceParts(telemetry.upper_stage.separation_dist_m).text}`
+                        : `SEP ${formatDistanceParts(telemetry.upper_stage.separation_dist_m).text}`}
+                </span>
+              </div>
+              <div ref={upperStageSlotRef} className="min-h-0 flex-1 bg-transparent" />
+            </div>
+          )}
 
           {showCameraPipControls && showInterstageCam && (
             <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">

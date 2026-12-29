@@ -101,6 +101,24 @@ const FLIGHT_PLAN_CATALOG: Readonly<Record<string, FlightPlanMeta>> = {
       "6. Touchdown on ASDS-01 Sea Platform",
     ],
   },
+  demo_f9_full_launch_rtls: {
+    code: "05",
+    title: "Full Orbital Launch & RTLS — LC-39A to LZ-1",
+    badge: "LC-39A • FULL STACK",
+    subtitle:
+      "379 t full-stack 9-Merlin liftoff from LC-39A tower, MECO & Stage 2 separation (MVac ignition + fairing sep + 12.4 t satellite), 3-engine RTLS boostback & LZ-1 landing.",
+    accentClass: "border-fuchsia-400/80 bg-fuchsia-500/20 text-fuchsia-200",
+    previewPhases: [
+      "1. 9-Merlin Liftoff & LC-39A Tower Clear",
+      "2. Supersonic Gravity Turn & Max-Q",
+      "3. MECO, Stage 2 Sep (MVac + Fairing) & Flip",
+      "4. 3-Engine RTLS Boostback Burn",
+      "5. Apogee Coast (85 km) & Grid-Fin Deploy",
+      "6. 3-Engine Entry Burn & Thermal Soot",
+      "7. Aerodynamic Grid-Fin Glide",
+      "8. Hoverslam & Soft Touchdown on LZ-1",
+    ],
+  },
 };
 
 interface ParsedPhase {

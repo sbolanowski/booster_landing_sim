@@ -50,6 +50,7 @@ function toShortMilestoneLabel(rawTitle: string): string {
 
 function getMissionSubtitle(runId: string | undefined): string {
   if (!runId) return "FALCON 9 • LZ-1 RTLS";
+  if (runId.includes("full_launch")) return "LC-39A ORBITAL LAUNCH • STAGE 2 + LZ-1 RTLS";
   if (runId.includes("asds_ocean")) return "BOOSTER ASDS-01 • ATLANTIC OCEAN";
   if (runId.includes("75km")) return "FALCON 9 RTLS • 75 KM";
   if (runId.includes("10km")) return "SUPERSONIC RTLS • 10 KM";
@@ -220,7 +221,13 @@ export function SpaceXBroadcastOverlay({
   const throttle = telemetry?.propulsion.throttle ?? 0;
   const armed =
     (telemetry?.safety.propulsion_armed ?? false) && !(telemetry?.safety.fts_active ?? false);
-  const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
+  const burn = getActiveMerlinEngines(
+    thrustKn,
+    throttle,
+    armed,
+    telemetry?.propulsion.engine_config,
+    telemetry?.propulsion.engine_out_index
+  );
 
   const speedDial = formatSpeedDial(totalSpeedMps);
   const altDial = formatAltitudeDial(aglM);

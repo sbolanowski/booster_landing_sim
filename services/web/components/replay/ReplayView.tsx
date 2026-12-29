@@ -48,6 +48,7 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
           telemetry={replay.currentFrame}
           config={config}
           trail={replay.trailSlice}
+          plannedTrajectory={replay.frames}
           history={replay.historyWindow}
           showCameraPipControls
           defaultCameraMode="follow"

@@ -123,6 +123,89 @@ const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   },
 ];
 
+const FULL_LAUNCH_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
+  {
+    keyword: "LC-39A LIFTOFF",
+    icon: "launch",
+    arcPath: "M 54 198 C 56 168, 66 138, 88 112",
+    nodeXY: [54, 186],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [94, 184],
+    isBurn: true,
+  },
+  {
+    keyword: "GRAVITY TURN",
+    icon: "ascent",
+    arcPath: "M 88 112 C 118 86, 158 70, 200 62",
+    nodeXY: [122, 92],
+    angleDeg: 48,
+    calloutSide: "left",
+    calloutXY: [74, 92],
+    isBurn: true,
+  },
+  {
+    keyword: "STAGE SEP",
+    icon: "stage_sep",
+    arcPath: "M 200 62 C 254 52, 306 48, 336 52",
+    nodeXY: [224, 58],
+    angleDeg: 66,
+    calloutSide: "left",
+    calloutXY: [152, 56],
+    isBurn: false,
+  },
+  {
+    keyword: "BOOSTBACK",
+    icon: "boostback",
+    arcPath: "M 336 52 C 354 30, 334 12, 294 20 C 268 25, 250 38, 236 58",
+    nodeXY: [322, 22],
+    angleDeg: -145,
+    calloutSide: "right",
+    calloutXY: [364, 22],
+    isBurn: true,
+  },
+  {
+    keyword: "GRID FINS",
+    icon: "grid_fins",
+    arcPath: "M 236 58 C 222 76, 214 96, 210 116",
+    nodeXY: [226, 78],
+    angleDeg: 22,
+    calloutSide: "left",
+    calloutXY: [164, 78],
+    isBurn: false,
+  },
+  {
+    keyword: "ENTRY BURN",
+    icon: "entry_burn",
+    arcPath: "M 210 116 L 210 142",
+    nodeXY: [210, 126],
+    angleDeg: 6,
+    calloutSide: "right",
+    calloutXY: [262, 126],
+    isBurn: true,
+  },
+  {
+    keyword: "AERO GLIDE",
+    icon: "aero_glide",
+    arcPath: "M 210 142 L 210 168",
+    nodeXY: [210, 155],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [262, 155],
+    isBurn: false,
+  },
+  {
+    keyword: "LZ-1 LANDING",
+    icon: "landing_zone",
+    arcPath: "M 210 168 L 210 202",
+    nodeXY: [210, 194],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [262, 194],
+    isBurn: true,
+  },
+];
+
 const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
     keyword: "STAGE SEP",
@@ -547,11 +630,14 @@ export function FlightPlanDiagram({
 
   const isAsds = runId === "demo_f9_asds_ocean_70km";
   const is75km = runId === "demo_f9_reentry_75km";
-  const baseSpecs = isAsds
-    ? F9_ASDS_OCEAN_SPECS
-    : is75km
-      ? F9_REENTRY_75KM_SPECS
-      : ASCENT_RTLS_SPECS;
+  const isFullLaunch = runId === "demo_f9_full_launch_rtls";
+  const baseSpecs = isFullLaunch
+    ? FULL_LAUNCH_RTLS_SPECS
+    : isAsds
+      ? F9_ASDS_OCEAN_SPECS
+      : is75km
+        ? F9_REENTRY_75KM_SPECS
+        : ASCENT_RTLS_SPECS;
 
   const count = Math.min(baseSpecs.length, Math.max(phases.length, baseSpecs.length));
   const items = Array.from({ length: count }).map((_, idx) => {
