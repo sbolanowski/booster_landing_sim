@@ -12,4 +12,7 @@ services/web/node_modules
 services/web/.next
 services/web/out
 artifacts/generated
+artifacts/episodes
 docs
+tests
+scripts

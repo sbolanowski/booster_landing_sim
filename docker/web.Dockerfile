@@ -1,8 +1,10 @@
-# Multi-stage, multi-arch Next.js standalone cockpit image
+# syntax=docker/dockerfile:1.7
+# Multi-stage, multi-arch Next.js standalone cockpit image with BuildKit npm & SWC caches
 FROM node:22-slim AS deps
 WORKDIR /app
 COPY services/web/package.json services/web/package-lock.json ./
-RUN npm ci
+RUN --mount=type=cache,target=/root/.npm \
+    npm ci --prefer-offline --no-audit --no-fund
 
 FROM node:22-slim AS builder
 WORKDIR /app
@@ -14,7 +16,8 @@ ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL} \
 
 COPY --from=deps /app/node_modules ./node_modules
 COPY services/web ./
-RUN npm run build
+RUN --mount=type=cache,target=/app/.next/cache \
+    npm run build
 
 FROM node:22-slim AS runner
 WORKDIR /app
@@ -23,9 +26,7 @@ ENV NODE_ENV=production \
     HOSTNAME=0.0.0.0 \
     PORT=3000
 
-RUN apt-get update && apt-get install -y --no-install-recommends curl && \
-    rm -rf /var/lib/apt/lists/* && \
-    useradd --create-home --uid 1001 nextjs
+RUN useradd --create-home --uid 1001 nextjs
 
 COPY --from=builder --chown=nextjs:nextjs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nextjs /app/.next/static ./.next/static
@@ -34,7 +35,7 @@ USER nextjs
 
 EXPOSE 3000
 
-HEALTHCHECK --interval=10s --timeout=4s --start-period=10s --retries=5 \
-    CMD curl -fsS http://127.0.0.1:3000/ || exit 1
+HEALTHCHECK --interval=5s --timeout=3s --start-period=8s --retries=6 \
+    CMD node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 
 CMD ["node", "server.js"]
