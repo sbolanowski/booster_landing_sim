@@ -396,29 +396,111 @@ export function BoosterViewport3D({
     };
     controls.addEventListener("start", onUserControlStart);
 
-    // Deep-space starfield shell (48,000 km radius)
-    const starCount = 2200;
+    // Deep-space randomized starfield (3,600 stars on 48,000 km celestial sphere)
+    // Each star has unique random position, brightness/magnitude, size, color tint,
+    // and gentle independent twinkling scintillation driven by `uTime`.
+    const starCount = 3600;
     const starPositions = new Float32Array(starCount * 3);
+    const starColors = new Float32Array(starCount * 3);
+    const starSizes = new Float32Array(starCount);
+    const starIntensities = new Float32Array(starCount);
+    const starTwinkleSpeeds = new Float32Array(starCount);
+    const starTwinklePhases = new Float32Array(starCount);
+    const starTwinkleAmps = new Float32Array(starCount);
+
+    const starPalette = [
+      new THREE.Color("#dbeafe"), // Blue-white O/B star
+      new THREE.Color("#f8fafc"), // Crisp white A/F star
+      new THREE.Color("#e2e8f0"), // Soft neutral white
+      new THREE.Color("#fef3c7"), // Warm pale gold G/K star
+      new THREE.Color("#bfdbfe"), // Cool sapphire tint
+    ];
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
     for (let i = 0; i < starCount; i++) {
-      // Deterministic golden-angle Fibonacci distribution
-      const u = (i + 0.5) / starCount;
-      const phi = Math.acos(1 - 2 * u);
-      const theta = Math.PI * (1 + Math.sqrt(5)) * i;
+      // Uniformly random point on unit celestial sphere (true isotropic randomness)
+      const cosPhi = Math.random() * 2 - 1;
+      const sinPhi = Math.sqrt(Math.max(0, 1 - cosPhi * cosPhi));
+      const theta = Math.random() * Math.PI * 2;
       const rStar = 48_000_000;
-      starPositions[i * 3] = rStar * Math.sin(phi) * Math.cos(theta);
-      starPositions[i * 3 + 1] = rStar * Math.cos(phi);
-      starPositions[i * 3 + 2] = rStar * Math.sin(phi) * Math.sin(theta);
+      starPositions[i * 3] = rStar * sinPhi * Math.cos(theta);
+      starPositions[i * 3 + 1] = rStar * cosPhi;
+      starPositions[i * 3 + 2] = rStar * sinPhi * Math.sin(theta);
+
+      // Power-law magnitude distribution: many dim pinpoint stars, select bright stars
+      const magRoll = Math.random();
+      const brightness = 0.18 + Math.pow(magRoll, 2.0) * 0.82;
+      starIntensities[i] = brightness;
+      starSizes[i] = (1.35 + Math.pow(magRoll, 2.2) * 3.45) * dpr;
+
+      // Distinct subtle twinkle rate, phase, and modulation depth per star
+      starTwinkleSpeeds[i] = 0.65 + Math.random() * 2.55;
+      starTwinklePhases[i] = Math.random() * Math.PI * 2;
+      starTwinkleAmps[i] = 0.14 + Math.random() * 0.34;
+
+      const tint = starPalette[Math.floor(Math.random() * starPalette.length)];
+      starColors[i * 3] = tint.r;
+      starColors[i * 3 + 1] = tint.g;
+      starColors[i * 3 + 2] = tint.b;
     }
+
     const starGeom = new THREE.BufferGeometry();
     starGeom.setAttribute("position", new THREE.BufferAttribute(starPositions, 3));
-    const starMat = new THREE.PointsMaterial({
-      color: "#cbd5e1",
-      size: 2.0,
-      sizeAttenuation: false,
+    starGeom.setAttribute("aColor", new THREE.BufferAttribute(starColors, 3));
+    starGeom.setAttribute("aSize", new THREE.BufferAttribute(starSizes, 1));
+    starGeom.setAttribute("aIntensity", new THREE.BufferAttribute(starIntensities, 1));
+    starGeom.setAttribute("aTwinkleSpeed", new THREE.BufferAttribute(starTwinkleSpeeds, 1));
+    starGeom.setAttribute("aTwinklePhase", new THREE.BufferAttribute(starTwinklePhases, 1));
+    starGeom.setAttribute("aTwinkleAmp", new THREE.BufferAttribute(starTwinkleAmps, 1));
+
+    const starUniforms = {
+      uTime: { value: 0.0 },
+    };
+    const starMat = new THREE.ShaderMaterial({
+      uniforms: starUniforms,
+      vertexShader: `
+        #include <common>
+        #include <logdepthbuf_pars_vertex>
+        attribute vec3 aColor;
+        attribute float aSize;
+        attribute float aIntensity;
+        attribute float aTwinkleSpeed;
+        attribute float aTwinklePhase;
+        attribute float aTwinkleAmp;
+        uniform float uTime;
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          vColor = aColor;
+          float wave = 0.5 + 0.5 * sin(uTime * aTwinkleSpeed + aTwinklePhase);
+          float shimmer = 1.0 - aTwinkleAmp + aTwinkleAmp * wave;
+          vAlpha = clamp(aIntensity * shimmer, 0.06, 1.0);
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          gl_PointSize = aSize * (0.88 + 0.22 * wave);
+          #include <logdepthbuf_vertex>
+        }
+      `,
+      fragmentShader: `
+        #include <logdepthbuf_pars_fragment>
+        varying vec3 vColor;
+        varying float vAlpha;
+        void main() {
+          #include <logdepthbuf_fragment>
+          vec2 uv = gl_PointCoord - vec2(0.5);
+          float dist = length(uv);
+          if (dist > 0.5) discard;
+          float core = smoothstep(0.5, 0.08, dist);
+          float glow = pow(core, 1.65);
+          gl_FragColor = vec4(vColor, vAlpha * glow);
+        }
+      `,
       transparent: true,
-      opacity: 0.72,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
     });
-    scene.add(new THREE.Points(starGeom, starMat));
+    const starPoints = new THREE.Points(starGeom, starMat);
+    starPoints.frustumCulled = false;
+    scene.add(starPoints);
 
     // Launch-range + orbital sunlight
     scene.add(new THREE.HemisphereLight("#b8d4fe", "#0a1326", 1.15));
@@ -1165,6 +1247,9 @@ export function BoosterViewport3D({
       }
       attr.needsUpdate = true;
       trailGeometry.setDrawRange(0, count);
+
+      // Drive gentle per-star scintillation twinkling
+      starUniforms.uTime.value = performance.now() * 0.001;
 
       // Smoothly bloom the orbital Fresnel atmospheric limb as camera ascends > 40 km
       const camAltAboveEarth = Math.max(
