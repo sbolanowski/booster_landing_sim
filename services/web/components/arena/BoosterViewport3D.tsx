@@ -3,6 +3,9 @@
 import { useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { Line2 } from "three/examples/jsm/lines/Line2.js";
+import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
+import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
 
 import { DigitalTwinCamPip } from "@/components/cameras/DigitalTwinCamPip";
 import {
@@ -1009,39 +1012,46 @@ export function BoosterViewport3D({
     scene.add(orbitalBeacon);
 
     // -------------------------------------------------------------------------
-    // 1. Full Flown Trajectory Curve (Glowing Neon Blue #1F51FF)
-    // 2. Live Predicted Suborbital / Orbital Trajectory Arc (Cyan-White #38bdf8)
+    // 1. Full Flown Trajectory Curve (Thick WebGL Line2 Ribbon in Neon Blue #1F51FF)
+    // 2. Live Predicted Suborbital / Orbital Trajectory Arc (Thick Cyan #7dd3fc)
     //    + Apogee (`AP`) Beacon + Predicted Earth Touchdown Ring
     // -------------------------------------------------------------------------
-    const trailGeometry = new THREE.BufferGeometry();
-    const trailPositions = new Float32Array(TRAIL_MAX_POINTS * 3);
-    trailGeometry.setAttribute("position", new THREE.BufferAttribute(trailPositions, 3));
-    trailGeometry.setDrawRange(0, 0);
-    const trailLine = new THREE.Line(
-      trailGeometry,
-      new THREE.LineBasicMaterial({
-        color: THEME_COLORS.neonBlue,
-        transparent: true,
-        opacity: 0.96,
-      })
-    );
+    const initW = Math.max(1, container.clientWidth);
+    const initH = Math.max(1, container.clientHeight);
+
+    const trailGeometry = new LineGeometry();
+    trailGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
+    const trailMaterial = new LineMaterial({
+      color: new THREE.Color(THEME_COLORS.neonBlue).getHex(),
+      linewidth: 3.4,
+      worldUnits: false,
+      transparent: true,
+      opacity: 0.96,
+      resolution: new THREE.Vector2(initW, initH),
+    });
+    const trailLine = new Line2(trailGeometry, trailMaterial);
     trailLine.frustumCulled = false;
     trailLine.renderOrder = 10;
+    trailLine.visible = false;
     scene.add(trailLine);
+    const trailFlatCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
 
-    const predArcGeometry = new THREE.BufferGeometry();
-    const predArcPositions = new Float32Array((PREDICTED_ARC_MAX_POINTS + 2) * 3);
-    predArcGeometry.setAttribute("position", new THREE.BufferAttribute(predArcPositions, 3));
-    predArcGeometry.setDrawRange(0, 0);
-    const predArcMaterial = new THREE.LineBasicMaterial({
-      color: "#7dd3fc",
+    const predArcGeometry = new LineGeometry();
+    predArcGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
+    const predArcMaterial = new LineMaterial({
+      color: 0x7dd3fc,
+      linewidth: 2.2,
+      worldUnits: false,
       transparent: true,
       opacity: 0.88,
+      resolution: new THREE.Vector2(initW, initH),
     });
-    const predArcLine = new THREE.Line(predArcGeometry, predArcMaterial);
+    const predArcLine = new Line2(predArcGeometry, predArcMaterial);
     predArcLine.frustumCulled = false;
     predArcLine.renderOrder = 11;
+    predArcLine.visible = false;
     scene.add(predArcLine);
+    const predArcFlatCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
 
     const apogeeMarkerGeom = new THREE.SphereGeometry(1, 16, 12);
     const apogeeMarkerMat = new THREE.MeshBasicMaterial({ color: "#facc15" });
@@ -1102,6 +1112,8 @@ export function BoosterViewport3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      trailMaterial.resolution.set(w, h);
+      predArcMaterial.resolution.set(w, h);
     });
     resizeObserver.observe(container);
 
@@ -1120,6 +1132,9 @@ export function BoosterViewport3D({
     const followDelta = new THREE.Vector3();
     let lastPredSeq = -1;
     let lastRunId = "";
+    let lastTrailCount = -1;
+    let lastTrailRunId = "";
+    let lastTrailSimTime = -1;
 
     const animate = () => {
       animId = window.requestAnimationFrame(animate);
@@ -1244,16 +1259,20 @@ export function BoosterViewport3D({
               latest.velocity.vz,
               PREDICTED_ARC_MAX_POINTS
             );
-            const pAttr = predArcGeometry.getAttribute("position") as THREE.BufferAttribute;
             const pCount = Math.min(pred.pointsEnu.length, PREDICTED_ARC_MAX_POINTS + 2);
-            for (let i = 0; i < pCount; i++) {
-              const [ex, ey, ez] = pred.pointsEnu[i];
-              const tv = enuToThree(ex, ey, ez);
-              pAttr.setXYZ(i, tv.x, tv.y, tv.z);
+            if (pCount >= 2) {
+              for (let i = 0; i < pCount; i++) {
+                const [ex, ey, ez] = pred.pointsEnu[i];
+                const [vx, vy, vz] = enuToThreeCoords(ex, ey, ez);
+                predArcFlatCoords[i * 3] = vx;
+                predArcFlatCoords[i * 3 + 1] = vy;
+                predArcFlatCoords[i * 3 + 2] = vz;
+              }
+              predArcGeometry.setPositions(predArcFlatCoords.subarray(0, pCount * 3));
+              predArcLine.visible = true;
+            } else {
+              predArcLine.visible = false;
             }
-            pAttr.needsUpdate = true;
-            predArcGeometry.setDrawRange(0, pCount);
-            predArcLine.visible = true;
 
             const apThree = enuToThree(...pred.apogeeEnu);
             apogeeMarker.position.copy(apThree);
@@ -1332,17 +1351,52 @@ export function BoosterViewport3D({
         }
       }
 
-      // Render persistent entire-flight flown trajectory curve
-      const persistedPts = persistentTrailRef.current.points;
+      // Render persistent entire-flight flown trajectory curve using thick Line2 ribbon
+      const trailAcc = persistentTrailRef.current;
+      const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
-      const attr = trailGeometry.getAttribute("position") as THREE.BufferAttribute;
-      for (let i = 0; i < count; i++) {
-        const [px, py, pz] = persistedPts[i];
-        const v = enuToThree(px, py, pz);
-        attr.setXYZ(i, v.x, v.y, v.z);
+      if (count === 0) {
+        trailLine.visible = false;
+        lastTrailCount = 0;
+      } else if (
+        count !== lastTrailCount ||
+        trailAcc.runId !== lastTrailRunId ||
+        trailAcc.lastSimTime !== lastTrailSimTime
+      ) {
+        lastTrailCount = count;
+        lastTrailRunId = trailAcc.runId;
+        lastTrailSimTime = trailAcc.lastSimTime;
+
+        for (let i = 0; i < count; i++) {
+          const [px, py, pz] = persistedPts[i];
+          const [vx, vy, vz] = enuToThreeCoords(px, py, pz);
+          trailFlatCoords[i * 3] = vx;
+          trailFlatCoords[i * 3 + 1] = vy;
+          trailFlatCoords[i * 3 + 2] = vz;
+        }
+        let totalPts = count;
+        if (smoothInitialized) {
+          trailFlatCoords[count * 3] = smoothPos.x;
+          trailFlatCoords[count * 3 + 1] = smoothPos.y;
+          trailFlatCoords[count * 3 + 2] = smoothPos.z;
+          totalPts = count + 1;
+        }
+        if (totalPts >= 2) {
+          trailGeometry.setPositions(trailFlatCoords.subarray(0, totalPts * 3));
+          trailLine.visible = true;
+        } else {
+          trailLine.visible = false;
+        }
+      } else if (trailLine.visible && smoothInitialized && trailGeometry.instanceCount > 0) {
+        // Update live tip segment smoothly at 60/120 FPS with zero allocations
+        const instEnd = trailGeometry.getAttribute("instanceEnd") as
+          | THREE.InterleavedBufferAttribute
+          | undefined;
+        if (instEnd) {
+          instEnd.setXYZ(trailGeometry.instanceCount - 1, smoothPos.x, smoothPos.y, smoothPos.z);
+          instEnd.data.needsUpdate = true;
+        }
       }
-      attr.needsUpdate = true;
-      trailGeometry.setDrawRange(0, count);
 
       // Drive gentle per-star scintillation twinkling
       starUniforms.uTime.value = performance.now() * 0.001;
@@ -1392,6 +1446,7 @@ export function BoosterViewport3D({
       localTex.dispose();
       padTex.dispose();
       trailGeometry.dispose();
+      trailMaterial.dispose();
       predArcGeometry.dispose();
       predArcMaterial.dispose();
       apogeeMarkerGeom.dispose();
