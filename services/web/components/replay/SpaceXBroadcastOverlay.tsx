@@ -263,35 +263,36 @@ export function SpaceXBroadcastOverlay({
   }, [timelineNodes, currentSimTimeS, progress]);
 
   // Straight horizontal mission timeline geometry (`viewBox="0 0 560 112"`)
+  // Positioned cleanly below the top broadcast border so NO label ever protrudes outside.
   const lineStartX = 16;
   const lineEndX = 544;
   const lineSpanX = lineEndX - lineStartX;
-  const lineY = 44;
+  const lineY = 50;
   const headX = lineStartX + lineProgressT * lineSpanX;
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 select-none">
       <div
-        className="relative flex w-full items-end justify-between gap-2 px-3 pb-2.5 pt-6"
+        className="relative flex w-full items-end justify-between gap-2 px-3 pb-2 pt-4"
         style={{
           background:
-            "linear-gradient(to top, rgba(2, 6, 16, 0.94) 0%, rgba(3, 8, 22, 0.80) 60%, rgba(2, 6, 16, 0.0) 100%)",
+            "linear-gradient(to top, rgba(2, 6, 16, 0.94) 0%, rgba(3, 8, 22, 0.80) 68%, rgba(2, 6, 16, 0.0) 100%)",
         }}
       >
-        {/* Clean SpaceX Straight Broadcast Wing Silhouette */}
+        {/* Clean SpaceX Straight Broadcast Wing Silhouette (all phase labels sit inside border) */}
         <svg
           viewBox="0 0 1200 126"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full"
         >
           <path
-            d="M 0,18 L 222,18 L 266,44 L 934,44 L 978,18 L 1200,18 L 1200,126 L 0,126 Z"
-            fill="rgba(4, 10, 24, 0.56)"
+            d="M 0,6 L 226,6 L 260,15 L 940,15 L 974,6 L 1200,6 L 1200,126 L 0,126 Z"
+            fill="rgba(4, 10, 24, 0.62)"
           />
           <path
-            d="M 0,18 L 222,18 L 266,44 L 934,44 L 978,18 L 1200,18"
+            d="M 0,6 L 226,6 L 260,15 L 940,15 L 974,6 L 1200,6"
             fill="none"
-            stroke="rgba(59, 130, 246, 0.36)"
+            stroke="rgba(59, 130, 246, 0.42)"
             strokeWidth="1.2"
           />
         </svg>
@@ -362,15 +363,15 @@ export function SpaceXBroadcastOverlay({
               const nx = lineStartX + node.tNorm * lineSpanX;
               const isActive = idx === activePhaseIdx;
               const isPast = idx < activePhaseIdx;
-              // Stagger into two clean upper tiers above the horizontal line so labels never collide
+              // Stagger into two clean upper tiers well inside the broadcast border
               const upperTier = idx % 2 === 1;
-              const labelY = upperTier ? 14 : 30;
+              const labelY = upperTier ? 22 : 37;
               return (
                 <g key={node.index}>
                   {upperTier && (
                     <line
                       x1={nx}
-                      y1={18}
+                      y1={26}
                       x2={nx}
                       y2={lineY - 5}
                       stroke={isActive ? "rgba(147,197,253,0.75)" : "rgba(148,163,184,0.28)"}
@@ -414,7 +415,7 @@ export function SpaceXBroadcastOverlay({
             {/* Giant SpaceX Mission Elapsed Time Clock (T+ HH:MM:SS) */}
             <text
               x="280"
-              y="84"
+              y="88"
               textAnchor="middle"
               fontFamily="monospace"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -422,13 +423,13 @@ export function SpaceXBroadcastOverlay({
               <tspan fill="rgba(226, 232, 240, 0.78)" fontSize="15" fontWeight="700">
                 T+{" "}
               </tspan>
-              <tspan fill="#ffffff" fontSize="26" fontWeight="800" letterSpacing="1.5">
+              <tspan fill="#ffffff" fontSize="25" fontWeight="800" letterSpacing="1.5">
                 {formatMissionClock(currentSimTimeS)}
               </tspan>
             </text>
             <text
               x="280"
-              y="102"
+              y="105"
               textAnchor="middle"
               fill="rgba(147, 197, 253, 0.9)"
               fontSize="8.8"
