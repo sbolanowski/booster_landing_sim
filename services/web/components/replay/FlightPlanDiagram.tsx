@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { createPortal } from "react-dom";
 
 import { THEME_COLORS } from "@/lib/constants";
 
@@ -1010,36 +1011,39 @@ export function FlightPlanDiagram({
         })}
       </div>
 
-      {/* Fullscreen Mission Control Diagram Modal when expanded */}
-      {expandedModal && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
-          onClick={() => setExpandedModal(false)}
-        >
+      {/* Fullscreen Mission Control Diagram Modal rendered via portal above all transformed panels */}
+      {expandedModal &&
+        typeof document !== "undefined" &&
+        createPortal(
           <div
-            className="relative w-full max-w-4xl rounded-xl border border-neon/60 bg-[#02040a] p-4 shadow-[0_0_40px_rgba(31,81,255,0.35)]"
-            onClick={(e) => e.stopPropagation()}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-6 backdrop-blur-sm"
+            onClick={() => setExpandedModal(false)}
           >
-            <div className="mb-2 flex items-center justify-between">
-              <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                {isFullLaunch
-                  ? "Falcon 9 Full Orbital Launch & RTLS — LC-39A to LZ-1 (Click any phase to seek)"
-                  : isAsds
-                    ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
-                    : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
-              </span>
-              <button
-                type="button"
-                onClick={() => setExpandedModal(false)}
-                className="rounded border border-sapphire/60 bg-cockpit-panel px-2.5 py-1 font-mono text-xs font-bold text-white hover:border-neon hover:bg-sapphire/40"
-              >
-                ✕ Close
-              </button>
+            <div
+              className="relative w-full max-w-4xl rounded-xl border border-neon/60 bg-[#02040a] p-4 shadow-[0_0_40px_rgba(31,81,255,0.35)]"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="mb-2 flex items-center justify-between">
+                <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
+                  {isFullLaunch
+                    ? "Falcon 9 Full Orbital Launch & RTLS — LC-39A to LZ-1 (Click any phase to seek)"
+                    : isAsds
+                      ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
+                      : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setExpandedModal(false)}
+                  className="rounded border border-sapphire/60 bg-cockpit-panel px-2.5 py-1 font-mono text-xs font-bold text-white hover:border-neon hover:bg-sapphire/40"
+                >
+                  ✕ Close
+                </button>
+              </div>
+              {renderTrajectorySvg(true)}
             </div>
-            {renderTrajectorySvg(true)}
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
