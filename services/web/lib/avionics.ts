@@ -223,11 +223,14 @@ export interface BallisticArcPrediction {
 const ISA_RHO_SL = 1.225;
 const ISA_SCALE_HEIGHT_M = 8500;
 const BALLISTIC_DRAG_COEFF_OVER_MASS = 0.00022;
+const BALLISTIC_SURFACE_Z_M = 0.36;
 
 /**
- * Predict the booster's instantaneous ballistic / suborbital trajectory curve under
- * 3D inverse-square spherical Earth gravity (centered at `(0, 0, -EARTH_RADIUS_M)`)
- * and exponential ISA atmospheric drag.
+ * Predict the booster's instantaneous ballistic / suborbital trajectory curve in the
+ * simulator's altitude-conformed ENU coordinate frame (`z = 0` = local ground/ocean
+ * datum everywhere, matching MuJoCo gravity along `-Z` and `enuToThreeCurvedCoords`).
+ * Uses inverse-square altitude gravity and exponential ISA atmospheric drag, stopping
+ * cleanly at exact local surface contact (`z = 0.36 m`) with linear impact interpolation.
  */
 export function predictBallisticArcEnu(
   xM: number,
@@ -238,64 +241,74 @@ export function predictBallisticArcEnu(
   vzMps: number,
   maxSteps = 200
 ): BallisticArcPrediction {
-  let rx = xM;
-  let ry = yM;
-  let rz = zM + EARTH_RADIUS_M;
+  let x = xM;
+  let y = yM;
+  let z = zM;
   let vx = vxMps;
   let vy = vyMps;
   let vz = vzMps;
 
-  const pointsEnu: Array<[number, number, number]> = [[xM, yM, zM]];
-  const startAltM = Math.hypot(rx, ry, rz) - EARTH_RADIUS_M;
-  let apogeeAltM = startAltM;
-  let apogeeEnu: [number, number, number] = [xM, yM, zM];
+  const pointsEnu: Array<[number, number, number]> = [[x, y, z]];
+  let apogeeAltM = z;
+  let apogeeEnu: [number, number, number] = [x, y, z];
   let impactEnu: [number, number, number] | null = null;
 
+  if (z <= BALLISTIC_SURFACE_Z_M && vz <= 0) {
+    impactEnu = [x, y, BALLISTIC_SURFACE_Z_M];
+    return { pointsEnu, apogeeEnu, apogeeAltM, impactEnu };
+  }
+
   for (let step = 0; step < maxSteps; step++) {
-    const r = Math.hypot(rx, ry, rz);
-    const alt = r - EARTH_RADIUS_M;
     const speed = Math.hypot(vx, vy, vz);
+    const alt = Math.max(0, z);
 
-    if (alt > apogeeAltM) {
-      apogeeAltM = alt;
-      apogeeEnu = [rx, ry, rz - EARTH_RADIUS_M];
-    }
+    // Tight adaptive timestep for smooth orbital & terminal-landing curves
+    const dt = Math.max(0.12, Math.min(4.8, 0.14 + alt * 0.0005 + speed * 0.0015));
 
-    if (step > 0 && alt <= 0.3) {
-      const surfaceScale = EARTH_RADIUS_M / Math.max(1, r);
-      const ix = rx * surfaceScale;
-      const iy = ry * surfaceScale;
-      const iz = rz * surfaceScale - EARTH_RADIUS_M;
-      impactEnu = [ix, iy, iz];
-      pointsEnu.push(impactEnu);
-      break;
-    }
-
-    // Tighter adaptive timestep for smoother orbital & atmospheric curves
-    const dt = Math.max(0.18, Math.min(5.5, 0.20 + Math.max(0, alt) * 0.00055 + speed * 0.0018));
-
-    const gMag = STANDARD_GRAVITY_MPS2 * (EARTH_RADIUS_M / r) * (EARTH_RADIUS_M / r);
-    let ax = -gMag * (rx / r);
-    let ay = -gMag * (ry / r);
-    let az = -gMag * (rz / r);
+    const rRatio = EARTH_RADIUS_M / (EARTH_RADIUS_M + alt);
+    const gMag = STANDARD_GRAVITY_MPS2 * rRatio * rRatio;
+    let ax = 0;
+    let ay = 0;
+    let az = -gMag;
 
     if (alt < 90000 && speed > 0.1) {
-      const rho = ISA_RHO_SL * Math.exp(-Math.max(0, alt) / ISA_SCALE_HEIGHT_M);
+      const rho = ISA_RHO_SL * Math.exp(-alt / ISA_SCALE_HEIGHT_M);
       const dragFactor = 0.5 * rho * speed * BALLISTIC_DRAG_COEFF_OVER_MASS;
       ax -= dragFactor * vx;
       ay -= dragFactor * vy;
       az -= dragFactor * vz;
     }
 
-    // Symplectic Euler integration preserves orbital energy accurately
-    vx += ax * dt;
-    vy += ay * dt;
-    vz += az * dt;
-    rx += vx * dt;
-    ry += vy * dt;
-    rz += vz * dt;
+    // Symplectic Euler integration in local-vertical ENU
+    const vxNext = vx + ax * dt;
+    const vyNext = vy + ay * dt;
+    const vzNext = vz + az * dt;
+    const xNext = x + vxNext * dt;
+    const yNext = y + vyNext * dt;
+    const zNext = z + vzNext * dt;
 
-    pointsEnu.push([rx, ry, rz - EARTH_RADIUS_M]);
+    if (zNext > apogeeAltM) {
+      apogeeAltM = zNext;
+      apogeeEnu = [xNext, yNext, zNext];
+    }
+
+    if (zNext <= BALLISTIC_SURFACE_Z_M && vzNext <= 0) {
+      const denom = Math.max(1e-6, z - zNext);
+      const frac = Math.max(0, Math.min(1, (z - BALLISTIC_SURFACE_Z_M) / denom));
+      const ix = x + (xNext - x) * frac;
+      const iy = y + (yNext - y) * frac;
+      impactEnu = [ix, iy, BALLISTIC_SURFACE_Z_M];
+      pointsEnu.push(impactEnu);
+      break;
+    }
+
+    vx = vxNext;
+    vy = vyNext;
+    vz = vzNext;
+    x = xNext;
+    y = yNext;
+    z = zNext;
+    pointsEnu.push([x, y, z]);
   }
 
   return {

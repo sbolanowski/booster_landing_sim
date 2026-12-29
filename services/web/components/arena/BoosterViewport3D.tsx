@@ -1707,11 +1707,16 @@ export function BoosterViewport3D({
                 const lx = vx - ox;
                 const ly = vy - oy;
                 const lz = vz - oz;
-                if (
-                  i === 0 ||
-                  i === pCount - 1 ||
-                  Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0
-                ) {
+                const stepDist = Math.hypot(lx - prevX, ly - prevY, lz - prevZ);
+                if (i === pCount - 1 && written >= 2 && stepDist < 2.0) {
+                  // Merge tiny final fraction into exact impact vertex to prevent Catmull-Rom overshoot
+                  predArcRawCoords[(written - 1) * 3] = lx;
+                  predArcRawCoords[(written - 1) * 3 + 1] = ly;
+                  predArcRawCoords[(written - 1) * 3 + 2] = lz;
+                  prevX = lx;
+                  prevY = ly;
+                  prevZ = lz;
+                } else if (i === 0 || i === pCount - 1 || stepDist >= 1.0) {
                   predArcRawCoords[written * 3] = lx;
                   predArcRawCoords[written * 3 + 1] = ly;
                   predArcRawCoords[written * 3 + 2] = lz;
@@ -1789,13 +1794,10 @@ export function BoosterViewport3D({
               predHasImpact = false;
             }
 
-            // Compare spherical altitude (fixes curvature offset at 124 km downrange!) and strictly
-            // hide the yellow apogee marker during descent (`vz <= 3.5 m/s`) so it never lags/doubles
-            const startSphAlt =
-              Math.hypot(latest.pose.x, latest.pose.y, latest.pose.z + EARTH_RADIUS_M) -
-              EARTH_RADIUS_M;
+            // Compare local ENU altitude (consistent at LZ-1 and 120 km offshore ASDS-01) and
+            // strictly hide the yellow apogee marker during descent (`vz <= 3.5 m/s`)
             const hasRealFutureApogee =
-              latest.velocity.vz > 3.5 && pred.apogeeAltM > startSphAlt + 12.0;
+              latest.velocity.vz > 3.5 && pred.apogeeAltM > latest.pose.z + 12.0;
 
             if (hasRealFutureApogee) {
               const apThree = enuToThree(...pred.apogeeEnu);

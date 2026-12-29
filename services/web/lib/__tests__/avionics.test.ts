@@ -96,13 +96,28 @@ describe("aerospace avionics coordinate and heading math", () => {
     expect(moved.lonDeg).toBeGreaterThan(-80.534);
   });
 
-  it("predicts suborbital ballistic apogee and spherical Earth impact curve", () => {
+  it("predicts suborbital ballistic apogee and local ground/ocean impact curve", () => {
     const arc = predictBallisticArcEnu(0, 0, 100, 60, 0, 120, 180);
     expect(arc.pointsEnu.length).toBeGreaterThan(15);
     expect(arc.apogeeAltM).toBeGreaterThan(650);
     expect(arc.apogeeAltM).toBeLessThan(840);
     expect(arc.impactEnu).not.toBeNull();
     expect(arc.impactEnu![0]).toBeGreaterThan(800);
+    expect(arc.impactEnu![2]).toBeCloseTo(0.36, 4);
+  });
+
+  it("terminates monotonically at sea level 120 km offshore without bouncing or drifting west", () => {
+    const arc = predictBallisticArcEnu(120_000, 0, 1160, 12, 0, -140, 200);
+    expect(arc.impactEnu).not.toBeNull();
+    expect(arc.impactEnu![2]).toBeCloseTo(0.36, 4);
+    // Horizontal drift must follow positive vx (+East), never reverse westward due to tangent-plane curvature
+    expect(arc.impactEnu![0]).toBeGreaterThan(120_000);
+    expect(arc.impactEnu![0]).toBeLessThan(120_250);
+    // Every vertex must descend strictly monotonically without any subsurface bounce
+    for (let i = 1; i < arc.pointsEnu.length; i++) {
+      expect(arc.pointsEnu[i][2]).toBeLessThanOrEqual(arc.pointsEnu[i - 1][2]);
+      expect(arc.pointsEnu[i][2]).toBeGreaterThanOrEqual(0.359);
+    }
   });
 });
 
