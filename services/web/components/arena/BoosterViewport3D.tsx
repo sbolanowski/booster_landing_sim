@@ -1871,22 +1871,27 @@ export function BoosterViewport3D({
           });
         }
 
-        const pIdx = latest.aerothermal.plasma_index;
-        const heatGlow = Math.max(
-          0,
-          Math.min(1, (latest.aerothermal.heat_flux_kwpm2 - 18.0) / 85.0)
-        );
-        const pEff = Math.max(pIdx, heatGlow * 0.85);
+        // Reentry plasma sheath & thermal sparks ONLY occur during tail-first atmospheric
+        // descent (never during nose-first ascent / Max-Q climb with Stage 2 attached!).
+        const boosterUpAxis = s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+        const axialVelMps = currVelThree.dot(boosterUpAxis);
+        const isReenteringTailFirst =
+          !latest.upper_stage?.attached && latest.velocity.vz < -20.0 && axialVelMps < -20.0;
+
+        const pIdx = isReenteringTailFirst ? latest.aerothermal.plasma_index : 0.0;
+        const effectiveHeatFlux = isReenteringTailFirst ? latest.aerothermal.heat_flux_kwpm2 : 0.0;
+        const heatGlow = Math.max(0, Math.min(1, (effectiveHeatFlux - 18.0) / 85.0));
+        const pEff = isReenteringTailFirst ? Math.max(pIdx, heatGlow * 0.85) : 0.0;
         plasmaMat.opacity = pEff > 0.01 ? Math.min(0.88, Math.pow(pEff, 0.78) * 0.90) : 0.0;
         plasmaLight.intensity = pEff > 0.01 ? pEff * 22.0 : 0.0;
 
-        // Progressive fuselage thermal soot: use telemetry soot_index if present, else infer
-        // realistic thermal darkening after Entry Burn in legacy replay files!
-        let sootLevel = latest.aerothermal.soot_index ?? 0;
-        if (sootLevel <= 0.001) {
+        // Progressive fuselage thermal soot: clean white during ascent; darkens during reentry!
+        let sootLevel = latest.upper_stage?.attached ? 0.0 : (latest.aerothermal.soot_index ?? 0);
+        if (!latest.upper_stage?.attached && sootLevel <= 0.001) {
           const hist = trailRef.current;
           let heatAccum = 0;
           for (let h = 0; h < hist.length; h += 4) {
+            if (hist[h].velocity.vz >= -20.0 || hist[h].upper_stage?.attached) continue;
             const hf = hist[h].aerothermal.heat_flux_kwpm2;
             const mh = hist[h].aerothermal.mach;
             const th = hist[h].propulsion.throttle;
@@ -1909,7 +1914,7 @@ export function BoosterViewport3D({
           throttle: burn.activeCount > 0 ? throttle : 0,
           thrustKn,
           plasmaIndex: pIdx,
-          heatFluxKwpm2: latest.aerothermal.heat_flux_kwpm2,
+          heatFluxKwpm2: effectiveHeatFlux,
           sootIndex: sootLevel,
           prandtlGlauertIndex: latest.aerothermal.prandtl_glauert_index ?? 0,
           rcsThrusters: latest.surfaces.rcs_thrusters ?? [],

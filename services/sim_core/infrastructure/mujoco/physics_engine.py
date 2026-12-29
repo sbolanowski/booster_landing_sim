@@ -629,18 +629,23 @@ class MuJoCoPhysicsEngine:
             drag_w = (0.0, 0.0, 0.0)
             aoa_retro_deg = 0.0
 
+        # Octaweb stagnation heating, reentry plasma & SRP carbon soot ONLY occur during
+        # tail-first atmospheric descent (engines pointing into oncoming hypersonic airflow).
+        is_tail_first_reentry = vel.z < -25.0 and aoa_retro_deg < 80.0
+
         # Sutton-Graves stagnation convective heat flux (W/m^2 -> kW/m^2) with SRP attenuation
         srp_factor = (
             atp_cfg.srp_entry_burn_heat_attenuation
-            if (self._throttle > 0.2 and mach > 2.0)
+            if (is_tail_first_reentry and self._throttle > 0.2 and mach > 2.0)
             else 1.0
         )
-        q_dot_wpm2 = (
+        raw_q_dot_wpm2 = (
             atp_cfg.sutton_graves_k
             * math.sqrt(rho / atp_cfg.effective_blunt_radius_m)
             * (speed**3)
             * srp_factor
         )
+        q_dot_wpm2 = raw_q_dot_wpm2 if is_tail_first_reentry else raw_q_dot_wpm2 * 0.05
         q_dot_kwpm2 = q_dot_wpm2 * 1e-3
 
         # Lumped octaweb TPS thermal balance with Stefan-Boltzmann radiative cooling
@@ -656,7 +661,7 @@ class MuJoCoPhysicsEngine:
         )
 
         # Progressive carbon soot accumulation on lower fuselage from Entry Burn & reentry heating
-        if dt > 0.0:
+        if dt > 0.0 and is_tail_first_reentry:
             heat_soot_rate = max(0.0, (q_dot_kwpm2 - 15.0) / 420.0) * 0.045
             srp_soot_rate = (
                 0.042 * self._throttle if (self._throttle > 0.15 and mach > 1.15) else 0.0
@@ -670,8 +675,8 @@ class MuJoCoPhysicsEngine:
         if pg_index < 0.025:
             pg_index = 0.0
 
-        # Normalized ionized plasma sheath index & RF/GPS blackout threshold
-        if q_dot_kwpm2 <= atp_cfg.plasma_onset_heat_flux_kwpm2:
+        # Normalized ionized plasma sheath index & RF/GPS blackout threshold (reentry only!)
+        if not is_tail_first_reentry or q_dot_kwpm2 <= atp_cfg.plasma_onset_heat_flux_kwpm2:
             plasma_idx = 0.0
         else:
             span = atp_cfg.plasma_full_sheath_heat_flux_kwpm2 - atp_cfg.plasma_onset_heat_flux_kwpm2
