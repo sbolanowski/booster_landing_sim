@@ -421,29 +421,46 @@ export function BoosterViewport3D({
   showInterstageRef.current = showInterstageCam;
   showBellyRef.current = showBellyCam;
 
-  // Persistent episode trajectory accumulator (retains full flight path from liftoff)
+  // Persistent episode trajectory accumulator (strictly monotonic, deduplicated >= 1.5 m)
   const persistentTrailRef = useRef<{
     runId: string;
     lastSimTime: number;
-    points: Array<[number, number, number]>;
+    points: Array<[number, number, number, number]>;
   }>({ runId: "", lastSimTime: -1, points: [] });
 
   useEffect(() => {
     cameraModeRef.current = cameraMode;
   }, [cameraMode]);
 
+  const buildSpacedPoints = (
+    frames: TelemetryFrame[]
+  ): Array<[number, number, number, number]> => {
+    const out: Array<[number, number, number, number]> = [];
+    const slice = frames.slice(-TRAIL_MAX_POINTS);
+    for (let i = 0; i < slice.length; i++) {
+      const f = slice[i];
+      const prev = out[out.length - 1];
+      if (
+        !prev ||
+        Math.hypot(f.pose.x - prev[0], f.pose.y - prev[1], f.pose.z - prev[2]) >= 1.5
+      ) {
+        out.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
+      }
+    }
+    return out;
+  };
+
   useEffect(() => {
     telemetryRef.current = telemetry;
     if (!telemetry) return;
 
     const acc = persistentTrailRef.current;
-    const jumpedOrReset =
+    const isRunChangedOrScrubBack =
       telemetry.run_id !== acc.runId ||
-      telemetry.sim_time_s < acc.lastSimTime - 0.5 ||
-      telemetry.sim_time_s > acc.lastSimTime + 1.5 ||
+      telemetry.sim_time_s < acc.lastSimTime - 0.15 ||
       (telemetry.sim_time_s < 0.15 && acc.points.length > 5);
 
-    if (jumpedOrReset) {
+    if (isRunChangedOrScrubBack) {
       acc.runId = telemetry.run_id;
       acc.lastSimTime = telemetry.sim_time_s;
       const incomingTrail = trailRef.current;
@@ -451,11 +468,9 @@ export function BoosterViewport3D({
         incomingTrail.length > 1 &&
         incomingTrail[incomingTrail.length - 1]?.run_id === telemetry.run_id
       ) {
-        acc.points = incomingTrail
-          .slice(-TRAIL_MAX_POINTS)
-          .map((f) => [f.pose.x, f.pose.y, f.pose.z] as [number, number, number]);
+        acc.points = buildSpacedPoints(incomingTrail);
       } else {
-        acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]];
+        acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]];
       }
       return;
     }
@@ -470,8 +485,8 @@ export function BoosterViewport3D({
           telemetry.pose.z - last[2]
         )
       : Infinity;
-    if (dist >= 1.2 && pts.length < TRAIL_MAX_POINTS) {
-      pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]);
+    if (dist >= 1.5 && pts.length < TRAIL_MAX_POINTS) {
+      pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]);
     }
   }, [telemetry]);
 
@@ -480,19 +495,34 @@ export function BoosterViewport3D({
     if (trail.length === 0) return;
     const lastFrame = trail[trail.length - 1];
     const acc = persistentTrailRef.current;
-    // Sync replay scrub jumps cleanly when ReplayView updates trailSlice
+    // Only full-rebuild on run switch, backward scrub, or cold start; forward playback
+    // appends strictly spaced points so fast 4x/8x playback never causes trail jumps/flicker!
     if (
       lastFrame.run_id !== acc.runId ||
-      Math.abs(lastFrame.sim_time_s - acc.lastSimTime) > 0.6 ||
+      lastFrame.sim_time_s < acc.lastSimTime - 0.15 ||
       acc.points.length <= 1
     ) {
       persistentTrailRef.current = {
         runId: lastFrame.run_id,
         lastSimTime: lastFrame.sim_time_s,
-        points: trail
-          .slice(-TRAIL_MAX_POINTS)
-          .map((f) => [f.pose.x, f.pose.y, f.pose.z] as [number, number, number]),
+        points: buildSpacedPoints(trail),
       };
+    } else if (lastFrame.sim_time_s > acc.lastSimTime) {
+      const pts = acc.points;
+      for (let i = 0; i < trail.length; i++) {
+        const f = trail[i];
+        if (f.sim_time_s <= acc.lastSimTime) continue;
+        const last = pts[pts.length - 1];
+        if (
+          !last ||
+          Math.hypot(f.pose.x - last[0], f.pose.y - last[1], f.pose.z - last[2]) >= 1.5
+        ) {
+          if (pts.length < TRAIL_MAX_POINTS) {
+            pts.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
+          }
+        }
+      }
+      acc.lastSimTime = lastFrame.sim_time_s;
     }
   }, [trail]);
 
@@ -1354,6 +1384,7 @@ export function BoosterViewport3D({
       worldUnits: false,
       transparent: true,
       opacity: 0.96,
+      depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
     const trailLine = new Line2(trailGeometry, trailMaterial);
@@ -1361,6 +1392,19 @@ export function BoosterViewport3D({
     trailLine.renderOrder = 10;
     trailLine.visible = false;
     scene.add(trailLine);
+
+    // Zero-allocation 60 FPS live tip connector bridging the last frozen history vertex
+    // smoothly up to the exact 1.8 m booster clearance capsule (eliminates high-speed flicker!)
+    const TRAIL_TIP_PTS = 6;
+    const trailTipCoords = new Float32Array(TRAIL_TIP_PTS * 3);
+    const trailTipGeometry = new LineGeometry();
+    trailTipGeometry.setPositions(trailTipCoords);
+    const trailTipLine = new Line2(trailTipGeometry, trailMaterial);
+    trailTipLine.frustumCulled = false;
+    trailTipLine.renderOrder = 10;
+    trailTipLine.visible = false;
+    scene.add(trailTipLine);
+
     const trailRawCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
     const trailSmoothMaxPts = 9000;
     const trailSmoothCoords = new Float32Array(trailSmoothMaxPts * 3);
@@ -1373,6 +1417,7 @@ export function BoosterViewport3D({
       worldUnits: false,
       transparent: true,
       opacity: 0.88,
+      depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
     const predArcLine = new Line2(predArcGeometry, predArcMaterial);
@@ -1446,6 +1491,8 @@ export function BoosterViewport3D({
     let trailAnchorInit = false;
     let trailAnchorRunId = "";
     const trailOrigin = new THREE.Vector3();
+    const trailLastHistLocal = new THREE.Vector3();
+    let trailHasHistEnd = false;
     let activeTrailGeom = trailGeometry;
     let activePredGeom = predArcGeometry;
 
@@ -2059,135 +2106,225 @@ export function BoosterViewport3D({
         }
       }
 
-      // Render persistent entire-flight flown trajectory curve using a STABLE anchor origin
-      // (frozen to the active landing target so past vertices NEVER tremble/shimmer on tick!)
-      // while trimming cleanly at the 1.8 m oriented booster clearance capsule.
+      // Render persistent entire-flight flown trajectory curve using a two-layer flicker-free
+      // architecture:
+      //   1. `trailLine`: immutable frozen history strictly BEHIND `smoothPos` (zero hairpin
+      //      reversals, zero zero-length NaN segments, rebuilt ONLY when a new point commits).
+      //   2. `trailTipLine`: zero-allocation 60 FPS connector bridging the last frozen history
+      //      vertex smoothly to the exact 1.8 m booster clearance capsule boundary!
       const trailAcc = persistentTrailRef.current;
       const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
       if (!showOrbitRef.current || count < 2) {
         trailLine.visible = false;
+        trailTipLine.visible = false;
+        trailHasHistEnd = false;
         if (count < 2) lastTrailCount = count;
-      } else if (
-        !trailLine.visible ||
-        count !== lastTrailCount ||
-        trailAcc.runId !== lastTrailRunId ||
-        trailAcc.lastSimTime !== lastTrailSimTime
-      ) {
-        lastTrailCount = count;
-        lastTrailRunId = trailAcc.runId;
-        lastTrailSimTime = trailAcc.lastSimTime;
-
+      } else {
         // Anchor trailOrigin ONCE per run at the active landing pad (LZ-1 or ASDS-01) so
         // historical points remain bit-for-bit stationary in world space with sub-mm precision!
         if (!trailAnchorInit || trailAnchorRunId !== trailAcc.runId) {
-          const isAsdsTrail = trailAcc.runId === ASDS_OCISLY_RUN_ID;
+          const isAsdsTrail =
+            trailAcc.runId === ASDS_OCISLY_RUN_ID ||
+            telemetryRef.current?.ocean_deck?.target_pad === "ASDS-01";
           const ax = isAsdsTrail ? ASDS_OCISLY_X_M : 0;
           const az = isAsdsTrail ? -ASDS_OCISLY_Y_M : 0;
           trailOrigin.set(ax, earthSurfaceYAt(ax, az, 0), az);
           trailLine.position.copy(trailOrigin);
+          trailTipLine.position.copy(trailOrigin);
           trailAnchorInit = true;
           trailAnchorRunId = trailAcc.runId;
+          lastTrailCount = -1;
+          lastTrailRunId = "";
+          trailHasHistEnd = false;
         }
 
-        // Write immutable persisted points directly (already >= 1.2 m spaced -> deterministic!)
-        const histEnd = smoothInitialized ? Math.max(1, count - 1) : count;
-        let written = 0;
-        for (let i = 0; i < histEnd; i++) {
-          const [px, py, pz] = persistedPts[i];
-          const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
-          trailRawCoords[written * 3] = vx - trailOrigin.x;
-          trailRawCoords[written * 3 + 1] = vy - trailOrigin.y;
-          trailRawCoords[written * 3 + 2] = vz - trailOrigin.z;
-          written++;
-        }
-        // Final raw point aims cleanly toward booster center before trimming at 1.8 m hull gap
+        const boosterLocalX = smoothPos.x - trailOrigin.x;
+        const boosterLocalY = smoothPos.y - trailOrigin.y;
+        const boosterLocalZ = smoothPos.z - trailOrigin.z;
+        const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+        const tCapSMin = baseY - nozzleLen + radius;
+        const tCapSMax = topY - radius;
+        const tCapClearR = radius + 1.8;
+        const trailDistCap = (lx: number, ly: number, lz: number): number => {
+          const dx = lx - boosterLocalX;
+          const dy = ly - boosterLocalY;
+          const dz = lz - boosterLocalZ;
+          const proj = dx * trailAxis.x + dy * trailAxis.y + dz * trailAxis.z;
+          const s = Math.max(tCapSMin, Math.min(tCapSMax, proj));
+          return Math.hypot(dx - trailAxis.x * s, dy - trailAxis.y * s, dz - trailAxis.z * s);
+        };
+
+        // Determine the last historical point strictly BEHIND the booster & outside its capsule
+        // so high-speed 4x/8x playback NEVER folds backward onto smoothPos!
+        const velMag = currVelThree.length();
+        const velDirX = velMag > 0.5 ? currVelThree.x / velMag : 0;
+        const velDirY = velMag > 0.5 ? currVelThree.y / velMag : 0;
+        const velDirZ = velMag > 0.5 ? currVelThree.z / velMag : 0;
+
+        let committedCount = count;
         if (smoothInitialized) {
-          trailRawCoords[written * 3] = smoothPos.x - trailOrigin.x;
-          trailRawCoords[written * 3 + 1] = smoothPos.y - trailOrigin.y;
-          trailRawCoords[written * 3 + 2] = smoothPos.z - trailOrigin.z;
-          written++;
-        }
-
-        if (written >= 2) {
-          // Use subdivisions=2 so stride stays strictly 1 across all 3,200 points (zero jumping!)
-          const smoothCount = writeCatmullRomCurve(
-            trailRawCoords,
-            written,
-            trailSmoothCoords,
-            trailSmoothMaxPts,
-            2
-          );
-          // Trim trailing end cleanly at 1.8 m outside the booster's oriented capsule
-          const boosterLocalX = smoothPos.x - trailOrigin.x;
-          const boosterLocalY = smoothPos.y - trailOrigin.y;
-          const boosterLocalZ = smoothPos.z - trailOrigin.z;
-          const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-          const tCapSMin = baseY - nozzleLen + radius;
-          const tCapSMax = topY - radius;
-          const tCapClearR = radius + 1.8;
-          const trailDistCap = (lx: number, ly: number, lz: number): number => {
-            const dx = lx - boosterLocalX;
-            const dy = ly - boosterLocalY;
-            const dz = lz - boosterLocalZ;
-            const proj = dx * trailAxis.x + dy * trailAxis.y + dz * trailAxis.z;
-            const s = Math.max(tCapSMin, Math.min(tCapSMax, proj));
-            return Math.hypot(dx - trailAxis.x * s, dy - trailAxis.y * s, dz - trailAxis.z * s);
-          };
-
-          let lastOut = -1;
-          for (let i = smoothCount - 1; i >= 0; i--) {
-            if (
-              trailDistCap(
-                trailSmoothCoords[i * 3],
-                trailSmoothCoords[i * 3 + 1],
-                trailSmoothCoords[i * 3 + 2]
-              ) >= tCapClearR
-            ) {
-              lastOut = i;
+          while (committedCount > 0) {
+            const [px, py, pz] = persistedPts[committedCount - 1];
+            const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+            const lx = vx - trailOrigin.x;
+            const ly = vy - trailOrigin.y;
+            const lz = vz - trailOrigin.z;
+            const aheadDot =
+              velMag > 0.5
+                ? (lx - boosterLocalX) * velDirX +
+                  (ly - boosterLocalY) * velDirY +
+                  (lz - boosterLocalZ) * velDirZ
+                : -1.0;
+            const capDist = trailDistCap(lx, ly, lz);
+            if (aheadDot > -0.5 || capDist < tCapClearR + 0.6) {
+              committedCount--;
+            } else {
               break;
             }
           }
+        }
 
-          if (lastOut >= 1) {
-            let trimmedCount = lastOut + 1;
-            if (lastOut < smoothCount - 1) {
-              const ax = trailSmoothCoords[lastOut * 3];
-              const ay = trailSmoothCoords[lastOut * 3 + 1];
-              const az = trailSmoothCoords[lastOut * 3 + 2];
-              const bx = trailSmoothCoords[(lastOut + 1) * 3];
-              const by = trailSmoothCoords[(lastOut + 1) * 3 + 1];
-              const bz = trailSmoothCoords[(lastOut + 1) * 3 + 2];
-              let lo = 0.0;
-              let hi = 1.0;
-              for (let iter = 0; iter < 6; iter++) {
-                const mid = 0.5 * (lo + hi);
+        // Rebuild immutable historical `trailLine` ONLY when committed history length changes
+        if (
+          committedCount !== lastTrailCount ||
+          trailAcc.runId !== lastTrailRunId ||
+          (!trailLine.visible && committedCount >= 2)
+        ) {
+          lastTrailCount = committedCount;
+          lastTrailRunId = trailAcc.runId;
+          lastTrailSimTime = trailAcc.lastSimTime;
+
+          if (committedCount >= 2) {
+            let written = 0;
+            let prevX = 0;
+            let prevY = 0;
+            let prevZ = 0;
+            for (let i = 0; i < committedCount; i++) {
+              const [px, py, pz] = persistedPts[i];
+              const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+              const lx = vx - trailOrigin.x;
+              const ly = vy - trailOrigin.y;
+              const lz = vz - trailOrigin.z;
+              if (written === 0 || Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 1.0) {
+                trailRawCoords[written * 3] = lx;
+                trailRawCoords[written * 3 + 1] = ly;
+                trailRawCoords[written * 3 + 2] = lz;
+                prevX = lx;
+                prevY = ly;
+                prevZ = lz;
+                written++;
+              }
+            }
+
+            if (written >= 2) {
+              const smoothCount = writeCatmullRomCurve(
+                trailRawCoords,
+                written,
+                trailSmoothCoords,
+                trailSmoothMaxPts,
+                2
+              );
+              // Final vertex deduplication guarantees ZERO degenerate 0-length Line2 segments!
+              let dedupCount = 0;
+              let dpx = 0;
+              let dpy = 0;
+              let dpz = 0;
+              for (let i = 0; i < smoothCount; i++) {
+                const sx = trailSmoothCoords[i * 3];
+                const sy = trailSmoothCoords[i * 3 + 1];
+                const sz = trailSmoothCoords[i * 3 + 2];
                 if (
-                  trailDistCap(ax + (bx - ax) * mid, ay + (by - ay) * mid, az + (bz - az) * mid) >=
-                  tCapClearR
+                  dedupCount === 0 ||
+                  Math.hypot(sx - dpx, sy - dpy, sz - dpz) >= 0.45
                 ) {
-                  lo = mid;
-                } else {
-                  hi = mid;
+                  trailSmoothCoords[dedupCount * 3] = sx;
+                  trailSmoothCoords[dedupCount * 3 + 1] = sy;
+                  trailSmoothCoords[dedupCount * 3 + 2] = sz;
+                  dpx = sx;
+                  dpy = sy;
+                  dpz = sz;
+                  dedupCount++;
                 }
               }
-              const tHit = 0.5 * (lo + hi);
-              trailSmoothCoords[trimmedCount * 3] = ax + (bx - ax) * tHit;
-              trailSmoothCoords[trimmedCount * 3 + 1] = ay + (by - ay) * tHit;
-              trailSmoothCoords[trimmedCount * 3 + 2] = az + (bz - az) * tHit;
-              trimmedCount++;
+
+              if (dedupCount >= 2) {
+                const nextTrailGeom = new LineGeometry();
+                nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, dedupCount * 3));
+                trailLine.geometry = nextTrailGeom;
+                activeTrailGeom.dispose();
+                activeTrailGeom = nextTrailGeom;
+                trailLine.visible = true;
+                trailLastHistLocal.set(
+                  trailSmoothCoords[(dedupCount - 1) * 3],
+                  trailSmoothCoords[(dedupCount - 1) * 3 + 1],
+                  trailSmoothCoords[(dedupCount - 1) * 3 + 2]
+                );
+                trailHasHistEnd = true;
+              } else {
+                trailLine.visible = false;
+                trailHasHistEnd = false;
+              }
+            } else {
+              trailLine.visible = false;
+              trailHasHistEnd = false;
             }
-            const nextTrailGeom = new LineGeometry();
-            nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, trimmedCount * 3));
-            trailLine.geometry = nextTrailGeom;
-            activeTrailGeom.dispose();
-            activeTrailGeom = nextTrailGeom;
-            trailLine.visible = true;
           } else {
             trailLine.visible = false;
+            trailHasHistEnd = false;
+            if (committedCount === 1) {
+              const [px, py, pz] = persistedPts[0];
+              const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+              trailLastHistLocal.set(vx - trailOrigin.x, vy - trailOrigin.y, vz - trailOrigin.z);
+              trailHasHistEnd = true;
+            }
+          }
+        }
+
+        // Update 60 FPS zero-allocation smooth tip connector from last frozen history vertex
+        // right up to the exact 1.8 m booster clearance capsule boundary!
+        if (smoothInitialized && trailHasHistEnd) {
+          const ax = trailLastHistLocal.x;
+          const ay = trailLastHistLocal.y;
+          const az = trailLastHistLocal.z;
+          const bx = boosterLocalX;
+          const by = boosterLocalY;
+          const bz = boosterLocalZ;
+          const totalGap = Math.hypot(bx - ax, by - ay, bz - az);
+
+          if (totalGap >= 0.4 && trailDistCap(ax, ay, az) >= tCapClearR) {
+            let lo = 0.0;
+            let hi = 1.0;
+            for (let iter = 0; iter < 7; iter++) {
+              const mid = 0.5 * (lo + hi);
+              if (trailDistCap(ax + (bx - ax) * mid, ay + (by - ay) * mid, az + (bz - az) * mid) >= tCapClearR) {
+                lo = mid;
+              } else {
+                hi = mid;
+              }
+            }
+            const tHit = 0.5 * (lo + hi);
+            const ex = ax + (bx - ax) * tHit;
+            const ey = ay + (by - ay) * tHit;
+            const ez = az + (bz - az) * tHit;
+            const tipLen = Math.hypot(ex - ax, ey - ay, ez - az);
+            if (tipLen >= 0.25) {
+              for (let k = 0; k < TRAIL_TIP_PTS; k++) {
+                const u = k / (TRAIL_TIP_PTS - 1);
+                trailTipCoords[k * 3] = ax + (ex - ax) * u;
+                trailTipCoords[k * 3 + 1] = ay + (ey - ay) * u;
+                trailTipCoords[k * 3 + 2] = az + (ez - az) * u;
+              }
+              trailTipGeometry.setPositions(trailTipCoords);
+              trailTipLine.visible = true;
+            } else {
+              trailTipLine.visible = false;
+            }
+          } else {
+            trailTipLine.visible = false;
           }
         } else {
-          trailLine.visible = false;
+          trailTipLine.visible = false;
         }
       }
 
@@ -2239,12 +2376,14 @@ export function BoosterViewport3D({
         const cRect = container.getBoundingClientRect();
         const prevBeacon = orbitalBeacon.visible;
         const prevTrail = trailLine.visible;
+        const prevTrailTip = trailTipLine.visible;
         const prevPred = predArcLine.visible;
         const prevImpact = impactRing.visible;
         const prevApogee = apogeeMarker.visible;
 
         orbitalBeacon.visible = false;
         trailLine.visible = false;
+        trailTipLine.visible = false;
         predArcLine.visible = false;
         impactRing.visible = false;
         apogeeMarker.visible = false;
@@ -2306,6 +2445,7 @@ export function BoosterViewport3D({
         renderer.setViewport(0, 0, fullW, fullH);
         orbitalBeacon.visible = prevBeacon;
         trailLine.visible = prevTrail;
+        trailTipLine.visible = prevTrailTip;
         predArcLine.visible = prevPred;
         impactRing.visible = prevImpact;
         apogeeMarker.visible = prevApogee;
@@ -2351,6 +2491,7 @@ export function BoosterViewport3D({
       localTex.dispose();
       padTex.dispose();
       activeTrailGeom.dispose();
+      trailTipGeometry.dispose();
       trailMaterial.dispose();
       activePredGeom.dispose();
       predArcMaterial.dispose();
