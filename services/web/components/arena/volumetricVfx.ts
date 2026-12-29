@@ -16,6 +16,7 @@ export interface VolumetricVfxTelemetry {
   boosterWorldPos: THREE.Vector3;
   groundSurfaceY: number;
   boosterQuat: THREE.Quaternion;
+  worldVelThree: THREE.Vector3;
   angVelBody: readonly [number, number, number];
 }
 
@@ -151,13 +152,19 @@ function createPrandtlGlauertConeMaterial(): {
       void main() {
         #include <logdepthbuf_fragment>
         if (uIntensity <= 0.01) discard;
-        // Soft cloud condensation skirt thickest near shock lip and feathering smoothly at edges
-        float axialFade = sin(clamp(vUv.y, 0.0, 1.0) * 3.1415926);
-        float wisp = 0.78 + 0.22 * sin(vUv.x * 25.1327 + uTime * 7.0) * cos(vUv.y * 12.0 - uTime * 9.0);
+        // vUv.y = 1.0 at leading shock front (hugs fuselage), 0.0 at wide trailing vapor skirt
+        float leadingShock = smoothstep(1.0, 0.80, vUv.y);
+        float trailingFade = smoothstep(0.0, 0.72, vUv.y);
+        float shockBand = leadingShock * trailingFade;
+        // Wisps stream strictly backward along airflow (from vUv.y = 1 -> 0)
+        float wisp1 = 0.76 + 0.24 * sin(vUv.x * 25.1327 + uTime * 6.0) * cos(vUv.y * 10.0 + uTime * 11.0);
+        float wisp2 = 0.85 + 0.15 * sin(vUv.x * 43.982 - uTime * 4.5 + vUv.y * 7.0);
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float edgeSoft = pow(1.0 - ndv, 0.65) * 0.72 + 0.28;
-        float alpha = clamp(axialFade * wisp * edgeSoft * uIntensity * 0.72, 0.0, 0.78);
-        vec3 vaporCol = mix(vec3(0.76, 0.88, 1.0), vec3(0.97, 0.99, 1.0), axialFade);
+        float edgeSoft = pow(1.0 - ndv, 0.55) * 0.65 + 0.35;
+        // Dense bright white condensation lip right behind the shock, feathering smoothly aft
+        float lipBoost = 1.0 + 0.45 * smoothstep(0.45, 0.84, vUv.y) * leadingShock;
+        float alpha = clamp(shockBand * wisp1 * wisp2 * edgeSoft * lipBoost * uIntensity * 0.68, 0.0, 0.76);
+        vec3 vaporCol = mix(vec3(0.78, 0.89, 1.0), vec3(0.98, 0.99, 1.0), smoothstep(0.2, 0.85, vUv.y));
         gl_FragColor = vec4(vaporCol, alpha);
       }
     `,
@@ -370,14 +377,16 @@ export function buildBoosterVolumetricVfx(params: {
     rcsPlumes.push({ pivot, coreMat, mistMat });
   }
 
-  // 3. Prandtl-Glauert Mach 1.0 Transonic Vapor Condensation Cone
+  // 3. Prandtl-Glauert Mach 1.0 Transonic Vapor Condensation Collar (open frustum hugging hull!)
+  //    Local +Y = leading shock edge (radius ~1.04*R), Local -Y = wide trailing skirt (3.85*R).
+  //    Dynamically rotates 180 deg into true 3D motion direction (nose-first ascent vs engines-first reentry).
   const pgShader = createPrandtlGlauertConeMaterial();
   trackMat(pgShader.material);
   const pgConeMesh = new THREE.Mesh(
-    trackGeom(new THREE.ConeGeometry(radius * 3.8, 12.5, 40, 1, true)),
+    trackGeom(new THREE.CylinderGeometry(radius * 1.04, radius * 3.85, 11.5, 48, 1, true)),
     pgShader.material
   );
-  pgConeMesh.position.y = interBotY - 2.0;
+  pgConeMesh.position.y = interBotY - 3.0;
   pgConeMesh.renderOrder = 15;
   pgConeMesh.frustumCulled = false;
   pgConeMesh.visible = false;
@@ -480,6 +489,10 @@ export function buildBoosterVolumetricVfx(params: {
   const tmpUp = new THREE.Vector3();
   const tmpRight = new THREE.Vector3();
   const tmpFwd = new THREE.Vector3();
+  const tmpInvQuat = new THREE.Quaternion();
+  const tmpLocalVel = new THREE.Vector3();
+  const UP_Y = new THREE.Vector3(0, 1, 0);
+  const X_AXIS = new THREE.Vector3(1, 0, 0);
 
   return {
     localGroup,
@@ -529,7 +542,9 @@ export function buildBoosterVolumetricVfx(params: {
         }
       }
 
-      // C) Prandtl-Glauert Mach 1.0 Vapor Cone
+      // C) Prandtl-Glauert Mach 1.0 Vapor Cone — aligned strictly along true 3D motion vector!
+      //    Ascent (nose-first, localVel.y > 0): shock collar at upper tank flaring downward.
+      //    Reentry (engines-first, localVel.y < 0): flips 180 deg, collar at lower octaweb flaring upward!
       let pgVal = input.prandtlGlauertIndex;
       if (pgVal <= 0.01 && input.aglM < 18_000 && input.mach > 0.88 && input.mach < 1.14) {
         const dm = (input.mach - 1.0) / 0.055;
@@ -537,7 +552,25 @@ export function buildBoosterVolumetricVfx(params: {
       }
       pgShader.uniforms.uIntensity.value = pgVal;
       pgShader.uniforms.uTime.value = timeAccum;
-      pgConeMesh.visible = pgVal > 0.02;
+      if (pgVal > 0.02) {
+        const vSpd = input.worldVelThree.length();
+        if (vSpd > 10.0) {
+          tmpInvQuat.copy(input.boosterQuat).invert();
+          tmpLocalVel.copy(input.worldVelThree).applyQuaternion(tmpInvQuat).normalize();
+          if (tmpLocalVel.y < -0.999) {
+            pgConeMesh.quaternion.setFromAxisAngle(X_AXIS, Math.PI);
+          } else {
+            pgConeMesh.quaternion.setFromUnitVectors(UP_Y, tmpLocalVel);
+          }
+          // Slide collar cleanly to the leading aerodynamic shoulder (octaweb in reentry, upper tank in ascent)
+          const leadFrac = 0.5 * (tmpLocalVel.y + 1.0);
+          pgConeMesh.position.y =
+            octaTopY + 5.5 + leadFrac * (interBotY - 3.0 - (octaTopY + 5.5));
+        }
+        pgConeMesh.visible = true;
+      } else {
+        pgConeMesh.visible = false;
+      }
 
       // D) Enveloping Reentry Plasma Bow Shock + Glowing Spark Stream
       plasmaShader.uniforms.uPlasma.value = input.plasmaIndex;

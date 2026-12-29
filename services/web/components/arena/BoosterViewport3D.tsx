@@ -1710,6 +1710,7 @@ export function BoosterViewport3D({
           boosterWorldPos: smoothPos,
           groundSurfaceY: localGroundY,
           boosterQuat: smoothQuat,
+          worldVelThree: currVelThree,
           angVelBody: [latest.velocity.wx, latest.velocity.wy, latest.velocity.wz],
         });
 
