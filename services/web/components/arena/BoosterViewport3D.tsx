@@ -387,6 +387,7 @@ export function BoosterViewport3D({
   const interstageSlotRef = useRef<HTMLDivElement | null>(null);
   const bellySlotRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
+  const [showOrbit, setShowOrbit] = useState(true);
   const [showInterstageCam, setShowInterstageCam] = useState(false);
   const [showBellyCam, setShowBellyCam] = useState(false);
   const [showTelemetryOverlay, setShowTelemetryOverlay] = useState(false);
@@ -395,10 +396,12 @@ export function BoosterViewport3D({
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const trailRef = useRef<TelemetryFrame[]>([]);
   const camerasRef = useRef<CameraBundle | null>(cameras);
+  const showOrbitRef = useRef<boolean>(true);
   const showInterstageRef = useRef<boolean>(false);
   const showBellyRef = useRef<boolean>(false);
 
   camerasRef.current = cameras;
+  showOrbitRef.current = showOrbit;
   showInterstageRef.current = showInterstageCam;
   showBellyRef.current = showBellyCam;
 
@@ -1662,8 +1665,51 @@ export function BoosterViewport3D({
         dropLineMaterial.color.set(dropColor);
         dropRingMaterial.color.set(dropColor);
 
+        // Oriented Booster Clearance Capsule (~1.8 m clean air gap outside the fuselage skin,
+        // interstage top, and Merlin nozzles) so Flown Path & Predicted Arc never overlap the hull.
+        const hullAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+        const capSMin = baseY - nozzleLen + radius;
+        const capSMax = topY - radius;
+        const capClearRadius = radius + 1.8;
+        const distToBoosterCapsule = (lx: number, ly: number, lz: number): number => {
+          const proj = lx * hullAxis.x + ly * hullAxis.y + lz * hullAxis.z;
+          const s = Math.max(capSMin, Math.min(capSMax, proj));
+          return Math.hypot(lx - hullAxis.x * s, ly - hullAxis.y * s, lz - hullAxis.z * s);
+        };
+        const findCapsuleBoundaryPoint = (
+          ax: number,
+          ay: number,
+          az: number,
+          bx: number,
+          by: number,
+          bz: number
+        ): [number, number, number] => {
+          let lo = 0.0;
+          let hi = 1.0;
+          const aOut = distToBoosterCapsule(ax, ay, az) >= capClearRadius;
+          for (let iter = 0; iter < 6; iter++) {
+            const mid = 0.5 * (lo + hi);
+            const mx = ax + (bx - ax) * mid;
+            const my = ay + (by - ay) * mid;
+            const mz = az + (bz - az) * mid;
+            const mOut = distToBoosterCapsule(mx, my, mz) >= capClearRadius;
+            if (mOut === aOut) {
+              lo = mid;
+            } else {
+              hi = mid;
+            }
+          }
+          const tHit = 0.5 * (lo + hi);
+          return [ax + (bx - ax) * tHit, ay + (by - ay) * tHit, az + (bz - az) * tHit];
+        };
+
         // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve (floating-origin anchored!)
-        if (latest.seq !== lastPredSeq) {
+        const orbitVisible = showOrbitRef.current;
+        if (!orbitVisible) {
+          predArcLine.visible = false;
+          apogeeMarker.visible = false;
+          impactRing.visible = false;
+        } else if (latest.seq !== lastPredSeq || !predArcLine.visible) {
           lastPredSeq = latest.seq;
           if (latest.pose.agl_m > 1.2 || speed > 1.5) {
             const pred = predictBallisticArcEnu(
@@ -1706,12 +1752,47 @@ export function BoosterViewport3D({
                   predArcSmoothMaxPts,
                   3
                 );
-                const nextPredGeom = new LineGeometry();
-                nextPredGeom.setPositions(predArcSmoothCoords.subarray(0, smoothCount * 3));
-                predArcLine.geometry = nextPredGeom;
-                activePredGeom.dispose();
-                activePredGeom = nextPredGeom;
-                predArcLine.visible = true;
+                // Trim leading vertices inside the 1.8 m booster clearance capsule
+                let firstOut = -1;
+                for (let i = 0; i < smoothCount; i++) {
+                  if (
+                    distToBoosterCapsule(
+                      predArcSmoothCoords[i * 3],
+                      predArcSmoothCoords[i * 3 + 1],
+                      predArcSmoothCoords[i * 3 + 2]
+                    ) >= capClearRadius
+                  ) {
+                    firstOut = i;
+                    break;
+                  }
+                }
+                if (firstOut >= 0 && smoothCount - firstOut >= 2) {
+                  let startIdx = firstOut;
+                  if (firstOut > 0) {
+                    const [bx, by, bz] = findCapsuleBoundaryPoint(
+                      predArcSmoothCoords[(firstOut - 1) * 3],
+                      predArcSmoothCoords[(firstOut - 1) * 3 + 1],
+                      predArcSmoothCoords[(firstOut - 1) * 3 + 2],
+                      predArcSmoothCoords[firstOut * 3],
+                      predArcSmoothCoords[firstOut * 3 + 1],
+                      predArcSmoothCoords[firstOut * 3 + 2]
+                    );
+                    startIdx = firstOut - 1;
+                    predArcSmoothCoords[startIdx * 3] = bx;
+                    predArcSmoothCoords[startIdx * 3 + 1] = by;
+                    predArcSmoothCoords[startIdx * 3 + 2] = bz;
+                  }
+                  const nextPredGeom = new LineGeometry();
+                  nextPredGeom.setPositions(
+                    predArcSmoothCoords.subarray(startIdx * 3, smoothCount * 3)
+                  );
+                  predArcLine.geometry = nextPredGeom;
+                  activePredGeom.dispose();
+                  activePredGeom = nextPredGeom;
+                  predArcLine.visible = true;
+                } else {
+                  predArcLine.visible = false;
+                }
               } else {
                 predArcLine.visible = false;
               }
@@ -1910,16 +1991,16 @@ export function BoosterViewport3D({
         }
       }
 
-      // Render persistent entire-flight flown trajectory curve using floating-origin Line2 ribbon:
-      // Connects persistedPts[0..count-2] strictly monotonically to smoothPos (ZERO backward fold
-      // and ZERO WebGL2 VAO desync or Float32 jitter at 124 km altitude/range!)
+      // Render persistent entire-flight flown trajectory curve using floating-origin Line2 ribbon,
+      // trimmed cleanly at the 1.8 m booster clearance capsule so it never pierces the fuselage!
       const trailAcc = persistentTrailRef.current;
       const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
-      if (count < 2) {
+      if (!showOrbitRef.current || count < 2) {
         trailLine.visible = false;
-        lastTrailCount = count;
+        if (count < 2) lastTrailCount = count;
       } else if (
+        !trailLine.visible ||
         count !== lastTrailCount ||
         trailAcc.runId !== lastTrailRunId ||
         trailAcc.lastSimTime !== lastTrailSimTime
@@ -1954,7 +2035,7 @@ export function BoosterViewport3D({
             written++;
           }
         }
-        // Final vertex sits cleanly at local (0, 0, 0) = exact smoothPos of the booster!
+        // Final raw point aims cleanly toward booster center before trimming at 1.8 m hull gap
         if (smoothInitialized) {
           trailRawCoords[written * 3] = 0;
           trailRawCoords[written * 3 + 1] = 0;
@@ -1970,28 +2051,70 @@ export function BoosterViewport3D({
             trailSmoothMaxPts,
             3
           );
-          const nextTrailGeom = new LineGeometry();
-          nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, smoothCount * 3));
-          trailLine.geometry = nextTrailGeom;
-          activeTrailGeom.dispose();
-          activeTrailGeom = nextTrailGeom;
-          trailLine.visible = true;
+          // Trim trailing end cleanly at 1.8 m outside the booster's oriented capsule
+          const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+          const tCapSMin = baseY - nozzleLen + radius;
+          const tCapSMax = topY - radius;
+          const tCapClearR = radius + 1.8;
+          const trailDistCap = (lx: number, ly: number, lz: number): number => {
+            const proj = lx * trailAxis.x + ly * trailAxis.y + lz * trailAxis.z;
+            const s = Math.max(tCapSMin, Math.min(tCapSMax, proj));
+            return Math.hypot(lx - trailAxis.x * s, ly - trailAxis.y * s, lz - trailAxis.z * s);
+          };
+
+          let lastOut = -1;
+          for (let i = smoothCount - 1; i >= 0; i--) {
+            if (
+              trailDistCap(
+                trailSmoothCoords[i * 3],
+                trailSmoothCoords[i * 3 + 1],
+                trailSmoothCoords[i * 3 + 2]
+              ) >= tCapClearR
+            ) {
+              lastOut = i;
+              break;
+            }
+          }
+
+          if (lastOut >= 1) {
+            let trimmedCount = lastOut + 1;
+            if (lastOut < smoothCount - 1) {
+              const ax = trailSmoothCoords[lastOut * 3];
+              const ay = trailSmoothCoords[lastOut * 3 + 1];
+              const az = trailSmoothCoords[lastOut * 3 + 2];
+              const bx = trailSmoothCoords[(lastOut + 1) * 3];
+              const by = trailSmoothCoords[(lastOut + 1) * 3 + 1];
+              const bz = trailSmoothCoords[(lastOut + 1) * 3 + 2];
+              let lo = 0.0;
+              let hi = 1.0;
+              for (let iter = 0; iter < 6; iter++) {
+                const mid = 0.5 * (lo + hi);
+                if (
+                  trailDistCap(ax + (bx - ax) * mid, ay + (by - ay) * mid, az + (bz - az) * mid) >=
+                  tCapClearR
+                ) {
+                  lo = mid;
+                } else {
+                  hi = mid;
+                }
+              }
+              const tHit = 0.5 * (lo + hi);
+              trailSmoothCoords[trimmedCount * 3] = ax + (bx - ax) * tHit;
+              trailSmoothCoords[trimmedCount * 3 + 1] = ay + (by - ay) * tHit;
+              trailSmoothCoords[trimmedCount * 3 + 2] = az + (bz - az) * tHit;
+              trimmedCount++;
+            }
+            const nextTrailGeom = new LineGeometry();
+            nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, trimmedCount * 3));
+            trailLine.geometry = nextTrailGeom;
+            activeTrailGeom.dispose();
+            activeTrailGeom = nextTrailGeom;
+            trailLine.visible = true;
+          } else {
+            trailLine.visible = false;
+          }
         } else {
           trailLine.visible = false;
-        }
-      } else if (trailLine.visible && smoothInitialized && activeTrailGeom.instanceCount > 0) {
-        // Smoothly stretch final local tip vertex toward smoothPos at 60/120 FPS (zero allocation)
-        const instEnd = activeTrailGeom.getAttribute("instanceEnd") as
-          | THREE.InterleavedBufferAttribute
-          | undefined;
-        if (instEnd) {
-          instEnd.setXYZ(
-            activeTrailGeom.instanceCount - 1,
-            smoothPos.x - trailOrigin.x,
-            smoothPos.y - trailOrigin.y,
-            smoothPos.z - trailOrigin.z
-          );
-          instEnd.data.needsUpdate = true;
         }
       }
 
@@ -2279,20 +2402,8 @@ export function BoosterViewport3D({
 
         {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
         {hideBottomLegend ? (
-          <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
-            </span>
-            <span className="flex items-center gap-1">
-              <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
-            </span>
-          </div>
-        ) : (
-          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
-            <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+          showOrbit && (
+            <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
               <span className="flex items-center gap-1">
                 <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
               </span>
@@ -2303,6 +2414,22 @@ export function BoosterViewport3D({
                 <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
               </span>
             </div>
+          )
+        ) : (
+          <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
+            {showOrbit && (
+              <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
+                <span className="flex items-center gap-1">
+                  <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+                </span>
+              </div>
+            )}
             <div className="rounded bg-black/80 px-2.5 py-1 font-mono text-[9.5px] font-bold tabular-nums text-slate-200 ring-1 ring-sapphire/60">
               <span className="text-neon-bright">
                 {config?.earth_map?.site_label ?? "Kennedy Space Center • LC-13 / LZ-1"}
@@ -2322,97 +2449,111 @@ export function BoosterViewport3D({
           </div>
         )}
 
-        {/* Top-Right 3 Overlay Controls: Interstage Cam, Belly Cam, and Left Telemetry Charts */}
-        {showCameraPipControls && (
-          <div className="pointer-events-none absolute right-3 top-2.5 z-30 flex flex-col items-end gap-2 select-none">
-            <div className="pointer-events-auto flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setShowTelemetryOverlay((v) => !v)}
-                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
-                  showTelemetryOverlay
-                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
-                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
-                }`}
-              >
-                Telemetry
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowInterstageCam((v) => !v)}
-                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
-                  showInterstageCam
-                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+        {/* Top-Right Overlay Controls: Orbit Path Toggle, Telemetry Charts, Interstage & Belly Cams */}
+        <div className="pointer-events-none absolute right-3 top-2.5 z-30 flex flex-col items-end gap-2 select-none">
+          <div className="pointer-events-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setShowOrbit((v) => !v)}
+              title="Show or hide 3D trajectory & predicted orbital arc"
+              className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                showOrbit
+                  ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                  : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+              }`}
+            >
+              Orbit
+            </button>
+            {showCameraPipControls && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setShowTelemetryOverlay((v) => !v)}
+                  className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                    showTelemetryOverlay
+                      ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                      : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                  }`}
+                >
+                  Telemetry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowInterstageCam((v) => !v)}
+                  className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                    showInterstageCam
+                      ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
                     : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
                 }`}
               >
                 Interstage Cam
               </button>
-              <button
-                type="button"
-                onClick={() => setShowBellyCam((v) => !v)}
-                className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
-                  showBellyCam
-                    ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
-                    : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
-                }`}
-              >
-                Belly Cam
-              </button>
-            </div>
-
-            {showInterstageCam && (
-              <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
-                <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
-                  <span>INTERSTAGE CAM</span>
-                  <span className="text-slate-400">
-                    {cameras
-                      ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}`
-                      : "ONBOARD 3D"}
-                  </span>
-                </div>
-                <div
-                  ref={interstageSlotRef}
-                  className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
+                <button
+                  type="button"
+                  onClick={() => setShowBellyCam((v) => !v)}
+                  className={`rounded border px-2 py-0.5 font-mono text-[9.5px] font-bold tracking-wider transition ${
+                    showBellyCam
+                      ? "border-neon bg-neon text-white shadow-[0_0_10px_rgba(31,81,255,0.45)]"
+                      : "border-sapphire/65 bg-black/80 text-neon-bright hover:bg-sapphire/25 hover:text-white"
+                  }`}
                 >
-                  {cameras && (
-                    <img
-                      src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
-                      alt="Interstage downlink feed"
-                      className="h-full w-full object-cover"
-                    />
-                  )}
-                </div>
-              </div>
-            )}
-
-            {showBellyCam && (
-              <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
-                <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
-                  <span>BELLY LZ-1 CAM</span>
-                  <span className="text-slate-400">
-                    {cameras
-                      ? `${(cameras.fiducials ?? []).length}/${expectedMarkerIds.length} LOCK`
-                      : "ONBOARD 3D"}
-                  </span>
-                </div>
-                <div
-                  ref={bellySlotRef}
-                  className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
-                >
-                  {cameras && (
-                    <PadVisionCameraView
-                      frame={cameras.belly}
-                      fiducials={cameras.fiducials}
-                      expectedMarkerIds={expectedMarkerIds}
-                      compact
-                    />
-                  )}
-                </div>
-              </div>
+                  Belly Cam
+                </button>
+              </>
             )}
           </div>
-        )}
+
+          {showCameraPipControls && showInterstageCam && (
+            <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
+                <span>INTERSTAGE CAM</span>
+                <span className="text-slate-400">
+                  {cameras
+                    ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}`
+                    : "ONBOARD 3D"}
+                </span>
+              </div>
+              <div
+                ref={interstageSlotRef}
+                className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
+              >
+                {cameras && (
+                  <img
+                    src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                    alt="Interstage downlink feed"
+                    className="h-full w-full object-cover"
+                  />
+                )}
+              </div>
+            </div>
+          )}
+
+          {showCameraPipControls && showBellyCam && (
+            <div className="flex h-[156px] w-[252px] flex-col overflow-hidden rounded-lg border border-sapphire/70 shadow-2xl">
+              <div className="flex shrink-0 items-center justify-between border-b border-sapphire/40 bg-cockpit-panel/90 px-2 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright backdrop-blur-sm">
+                <span>BELLY LZ-1 CAM</span>
+                <span className="text-slate-400">
+                  {cameras
+                    ? `${(cameras.fiducials ?? []).length}/${expectedMarkerIds.length} LOCK`
+                    : "ONBOARD 3D"}
+                </span>
+              </div>
+              <div
+                ref={bellySlotRef}
+                className={`min-h-0 flex-1 ${cameras ? "bg-black" : "bg-transparent"}`}
+              >
+                {cameras && (
+                  <PadVisionCameraView
+                    frame={cameras.belly}
+                    fiducials={cameras.fiducials}
+                    expectedMarkerIds={expectedMarkerIds}
+                    compact
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Translucent Left-Side Flight Telemetry Charts Drawer */}
         {showTelemetryOverlay && (
