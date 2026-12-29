@@ -11,7 +11,7 @@ export const ASDS_OCISLY_Y_M = 0;
 
 export interface AsdsDroneshipAssembly {
   group: THREE.Group;
-  /** Advance realistic rolling Atlantic Ocean wave normals each frame. */
+  /** Advance continuous world-space Atlantic Ocean swells each frame. */
   update: (dtS: number) => void;
   dispose: () => void;
 }
@@ -47,130 +47,130 @@ function tileableValueNoise(u: number, v: number, period: number): number {
   return nx0 + (nx1 - nx0) * sy;
 }
 
-/** Multi-octave tileable fBm + directional swell heightfield for realistic Atlantic Ocean waves. */
-function oceanWaveHeight(u: number, v: number): number {
-  const tau = Math.PI * 2;
-  // Directional Atlantic ocean swells + cross-chop harmonics (strictly periodic on [0, 1])
-  const swell1 = Math.sin((u * 2 + v * 1) * tau) * 0.28;
-  const swell2 = Math.sin((u * -1 + v * 3) * tau + 1.1) * 0.18;
-  const swell3 = Math.sin((u * 4 + v * 3) * tau + 2.4) * 0.11;
-  // Multi-octave organic tileable turbulence for natural wind chop & capillary ripples
-  const fbm =
-    tileableValueNoise(u, v, 6) * 0.34 +
-    tileableValueNoise(u, v, 12) * 0.22 +
-    tileableValueNoise(u, v, 24) * 0.14 +
-    tileableValueNoise(u, v, 48) * 0.08;
-  return swell1 + swell2 + swell3 + fbm;
-}
-
-/** Generate paired tileable Atlantic Ocean albedo & tangent-space normal maps. */
-function createRealisticOceanTextures(): {
-  colorTex: THREE.CanvasTexture;
-  normalTex: THREE.CanvasTexture;
-  alphaTex: THREE.CanvasTexture;
+/**
+ * Build a continuous world-space GLSL Atlantic Ocean material (zero tiling at any altitude!)
+ * with native Three.js logarithmic depth buffer support, multi-angle non-periodic swells,
+ * distance-attenuated ripples, and realistic deep-Atlantic Fresnel sky reflection.
+ */
+function createSeamlessAtlanticOceanMaterial(): {
+  material: THREE.ShaderMaterial;
+  uniforms: { uTime: { value: number }; uSunDir: { value: THREE.Vector3 } };
 } {
-  const size = 256;
-  const heights = new Float32Array(size * size);
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      heights[y * size + x] = oceanWaveHeight(u, v);
-    }
-  }
+  const uniforms = {
+    uTime: { value: 0.0 },
+    uSunDir: { value: new THREE.Vector3(0.42, 0.78, 0.46).normalize() },
+  };
 
-  // 1. Deep North Atlantic color texture (rich navy-indigo troughs, steel-blue wave crests)
-  const colorCanvas = document.createElement("canvas");
-  colorCanvas.width = size;
-  colorCanvas.height = size;
-  const cCtx = colorCanvas.getContext("2d");
-  if (cCtx) {
-    const img = cCtx.createImageData(size, size);
-    for (let i = 0; i < size * size; i++) {
-      const h = Math.max(0, Math.min(1, (heights[i] + 0.55) / 1.55));
-      const crest = Math.pow(h, 2.2);
-      const r = Math.round(6 + h * 11 + crest * 18);
-      const g = Math.round(18 + h * 26 + crest * 32);
-      const b = Math.round(38 + h * 44 + crest * 46);
-      img.data[i * 4] = Math.min(255, r);
-      img.data[i * 4 + 1] = Math.min(255, g);
-      img.data[i * 4 + 2] = Math.min(255, b);
-      img.data[i * 4 + 3] = 255;
-    }
-    cCtx.putImageData(img, 0, 0);
-  }
-  const colorTex = new THREE.CanvasTexture(colorCanvas);
-  colorTex.colorSpace = THREE.SRGBColorSpace;
-  colorTex.wrapS = THREE.RepeatWrapping;
-  colorTex.wrapT = THREE.RepeatWrapping;
-  colorTex.repeat.set(16, 16);
-  colorTex.anisotropy = 8;
-
-  // 2. Tangent-space RGB Normal Map computed via central differences on periodic wave heightfield
-  const normCanvas = document.createElement("canvas");
-  normCanvas.width = size;
-  normCanvas.height = size;
-  const nCtx = normCanvas.getContext("2d");
-  if (nCtx) {
-    const img = nCtx.createImageData(size, size);
-    const strength = 5.4;
-    for (let y = 0; y < size; y++) {
-      const ym = (y - 1 + size) % size;
-      const yp = (y + 1) % size;
-      for (let x = 0; x < size; x++) {
-        const xm = (x - 1 + size) % size;
-        const xp = (x + 1) % size;
-        const dx = (heights[y * size + xp] - heights[y * size + xm]) * strength;
-        const dy = (heights[yp * size + x] - heights[ym * size + x]) * strength;
-        const invLen = 1 / Math.hypot(dx, dy, 1);
-        const nx = -dx * invLen;
-        const ny = -dy * invLen;
-        const nz = invLen;
-        const idx = (y * size + x) * 4;
-        img.data[idx] = Math.round((nx * 0.5 + 0.5) * 255);
-        img.data[idx + 1] = Math.round((ny * 0.5 + 0.5) * 255);
-        img.data[idx + 2] = Math.round((nz * 0.5 + 0.5) * 255);
-        img.data[idx + 3] = 255;
+  const material = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: `
+      #include <common>
+      #include <logdepthbuf_pars_vertex>
+      varying vec2 vLocalXZ;
+      varying vec3 vWorldPos;
+      void main() {
+        vLocalXZ = position.xz;
+        vec4 wp = modelMatrix * vec4(position, 1.0);
+        vWorldPos = wp.xyz;
+        gl_Position = projectionMatrix * viewMatrix * wp;
+        #include <logdepthbuf_vertex>
       }
-    }
-    nCtx.putImageData(img, 0, 0);
-  }
-  const normalTex = new THREE.CanvasTexture(normCanvas);
-  normalTex.wrapS = THREE.RepeatWrapping;
-  normalTex.wrapT = THREE.RepeatWrapping;
-  normalTex.repeat.set(16, 16);
-  normalTex.anisotropy = 8;
+    `,
+    fragmentShader: `
+      #include <common>
+      #include <logdepthbuf_pars_fragment>
+      uniform float uTime;
+      uniform vec3 uSunDir;
+      varying vec2 vLocalXZ;
+      varying vec3 vWorldPos;
 
-  // 3. Smooth cosine radial alpha mask so ocean blends invisibly into the global Earth sphere
-  const alphaCanvas = document.createElement("canvas");
-  alphaCanvas.width = 256;
-  alphaCanvas.height = 256;
-  const aCtx = alphaCanvas.getContext("2d");
-  if (aCtx) {
-    const img = aCtx.createImageData(256, 256);
-    const half = 128;
-    for (let y = 0; y < 256; y++) {
-      for (let x = 0; x < 256; x++) {
-        const r = Math.hypot((x + 0.5 - half) / half, (y + 0.5 - half) / half);
-        let a = 1.0;
-        if (r >= 0.98) a = 0.0;
-        else if (r > 0.45) {
-          const t = (r - 0.45) / (0.98 - 0.45);
-          a = 0.5 * (1 + Math.cos(Math.PI * t));
+      // Smooth 2D gradient/value noise for non-periodic organic Atlantic swells
+      float hash21(vec2 p) {
+        p = fract(p * vec2(123.34, 456.21));
+        p += dot(p, p + 45.32);
+        return fract(p.x * p.y);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        vec2 u = f * f * (3.0 - 2.0 * f);
+        float a = hash21(i);
+        float b = hash21(i + vec2(1.0, 0.0));
+        float c = hash21(i + vec2(0.0, 1.0));
+        float d = hash21(i + vec2(1.0, 1.0));
+        return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+      }
+
+      // Continuous world-space ocean wave height (strictly irrational angles & frequencies -> ZERO tiling!)
+      float oceanHeight(vec2 p, float t, float detailAtten) {
+        float h = 0.0;
+        // Large deep-Atlantic swells (wavelength ~60 m – 160 m)
+        h += sin(dot(p, vec2(0.047, 0.029)) + t * 0.55) * 0.34;
+        h += sin(dot(p, vec2(-0.031, 0.062)) + t * 0.72 + 1.3) * 0.24;
+        h += sin(dot(p, vec2(0.079, -0.053)) + t * 0.88 + 2.7) * 0.14;
+        // Organic non-repeating wind-driven chop (fBm)
+        float n1 = vnoise(p * 0.018 + vec2(t * 0.06, -t * 0.04));
+        float n2 = vnoise(p * 0.046 + vec2(-t * 0.11, t * 0.08));
+        h += (n1 - 0.5) * 0.42 + (n2 - 0.5) * 0.22 * detailAtten;
+        // Fine ripples visible only close to the sea surface (eliminates high-alt sparkle noise!)
+        if (detailAtten > 0.08) {
+          float n3 = vnoise(p * 0.135 + vec2(t * 0.22, t * 0.15));
+          h += (n3 - 0.5) * 0.11 * detailAtten;
         }
-        const v = Math.round(a * 255);
-        const idx = (y * 256 + x) * 4;
-        img.data[idx] = v;
-        img.data[idx + 1] = v;
-        img.data[idx + 2] = v;
-        img.data[idx + 3] = 255;
+        return h;
       }
-    }
-    aCtx.putImageData(img, 0, 0);
-  }
-  const alphaTex = new THREE.CanvasTexture(alphaCanvas);
 
-  return { colorTex, normalTex, alphaTex };
+      void main() {
+        #include <logdepthbuf_fragment>
+
+        float radialDist = length(vLocalXZ);
+        // Wide smooth cosine feather blending seamlessly into dark Atlantic satellite backdrop
+        float edgeAlpha = 1.0 - smoothstep(1400.0, 4600.0, radialDist);
+        if (edgeAlpha <= 0.002) discard;
+
+        vec3 toCam = cameraPosition - vWorldPos;
+        float camDist = length(toCam);
+        vec3 viewDir = toCam / max(1.0, camDist);
+
+        // Smoothly attenuate high-frequency wave slope with distance so ocean stays silky from 650 m+
+        float detailAtten = 1.0 - smoothstep(140.0, 1200.0, camDist);
+        float slopeScale = mix(0.20, 0.48, detailAtten);
+        float eps = mix(4.0, 0.85, detailAtten);
+
+        float hC = oceanHeight(vLocalXZ, uTime, detailAtten);
+        float hX = oceanHeight(vLocalXZ + vec2(eps, 0.0), uTime, detailAtten);
+        float hZ = oceanHeight(vLocalXZ + vec2(0.0, eps), uTime, detailAtten);
+
+        vec3 N = normalize(vec3(-(hX - hC) / eps * slopeScale * 8.0, 1.0, -(hZ - hC) / eps * slopeScale * 8.0));
+
+        // Realistic Schlick Fresnel: deep Atlantic abyssal navy looking down, subtle sapphire sky sheen at grazing angles
+        float ndv = clamp(dot(N, viewDir), 0.0, 1.0);
+        float fresnel = pow(1.0 - ndv, 4.2);
+
+        vec3 deepOcean = vec3(0.014, 0.036, 0.072);
+        vec3 swellTint = vec3(0.028, 0.068, 0.128);
+        vec3 skyReflect = vec3(0.075, 0.155, 0.295);
+
+        float crestMask = smoothstep(-0.35, 0.45, hC);
+        vec3 waterCol = mix(deepOcean, swellTint, crestMask * 0.65);
+        waterCol = mix(waterCol, skyReflect, fresnel * 0.58);
+
+        // Soft, realistic broad directional sunlight sheen (ZERO harsh metallic speckles!)
+        vec3 halfVec = normalize(uSunDir + viewDir);
+        float ndh = clamp(dot(N, halfVec), 0.0, 1.0);
+        float broadSheen = pow(ndh, 24.0) * 0.14 * (0.4 + 0.6 * detailAtten);
+        float crispGlint = pow(ndh, 96.0) * 0.16 * detailAtten;
+        waterCol += vec3(0.62, 0.78, 0.96) * (broadSheen + crispGlint);
+
+        gl_FragColor = vec4(waterCol, edgeAlpha * 0.96);
+      }
+    `,
+    transparent: true,
+    depthWrite: false,
+  });
+
+  return { material, uniforms };
 }
 
 /** Generate organic noise-modulated hull waterline surf & corner thruster wash (zero hard rings). */
@@ -423,7 +423,7 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   const waterY = -1.75;
 
   const deckTex = createRecoveryDeckTexture();
-  const oceanTextures = createRealisticOceanTextures();
+  const oceanShader = createSeamlessAtlanticOceanMaterial();
   const foamTex = createOrganicHullFoamTexture();
 
   const hullMat = trackMat(
@@ -549,21 +549,10 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     group.add(radome);
   }
 
-  // 4. Realistic Normal-Mapped Atlantic Ocean Surface Disk (native logarithmic depth + sunlit waves)
-  const oceanGeom = trackGeom(new THREE.CircleGeometry(1800, 96));
+  // 4. Seamless World-Space GLSL Atlantic Ocean Surface Disk (zero tiling, log-depth native!)
+  const oceanGeom = trackGeom(new THREE.CircleGeometry(4700, 96));
   oceanGeom.rotateX(-Math.PI / 2);
-  const oceanMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      map: oceanTextures.colorTex,
-      normalMap: oceanTextures.normalTex,
-      normalScale: new THREE.Vector2(1.25, 1.25),
-      alphaMap: oceanTextures.alphaTex,
-      roughness: 0.24,
-      metalness: 0.20,
-      transparent: true,
-      depthWrite: false,
-    })
-  );
+  const oceanMat = trackMat(oceanShader.material);
   const oceanMesh = new THREE.Mesh(oceanGeom, oceanMat);
   oceanMesh.position.set(0, waterY, 0);
   oceanMesh.renderOrder = 5;
@@ -576,7 +565,7 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
     new THREE.MeshBasicMaterial({
       map: foamTex,
       transparent: true,
-      opacity: 0.85,
+      opacity: 0.72,
       depthWrite: false,
     })
   );
@@ -588,17 +577,10 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   return {
     group,
     update: (dtS: number) => {
-      // Gentle multi-axis Atlantic wave drift across normal & albedo maps
-      oceanTextures.normalTex.offset.x = (oceanTextures.normalTex.offset.x + dtS * 0.014) % 1;
-      oceanTextures.normalTex.offset.y = (oceanTextures.normalTex.offset.y + dtS * 0.008) % 1;
-      oceanTextures.colorTex.offset.x = (oceanTextures.colorTex.offset.x + dtS * 0.009) % 1;
-      oceanTextures.colorTex.offset.y = (oceanTextures.colorTex.offset.y + dtS * 0.005) % 1;
+      oceanShader.uniforms.uTime.value += dtS;
     },
     dispose: () => {
       deckTex.dispose();
-      oceanTextures.colorTex.dispose();
-      oceanTextures.normalTex.dispose();
-      oceanTextures.alphaTex.dispose();
       foamTex.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
