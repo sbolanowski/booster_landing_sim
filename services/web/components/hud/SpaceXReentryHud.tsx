@@ -184,8 +184,8 @@ export function SpaceXReentryHud({
         }}
       />
 
-      {/* Top-Center Docked Heading Compass Tape (hugs top edge cleanly with zero dead air) */}
-      <div className="pointer-events-none absolute left-1/2 top-2 z-10 w-[340px] -translate-x-1/2">
+      {/* Top-Center Docked Heading Compass Tape (hugs top edge cleanly with 80% HUD opacity) */}
+      <div className="pointer-events-none absolute left-1/2 top-2 z-10 w-[340px] -translate-x-1/2 opacity-80">
         <svg viewBox="0 0 340 66" className="h-[66px] w-full">
           <defs>
             <clipPath id="compass-clip-top">
@@ -272,10 +272,10 @@ export function SpaceXReentryHud({
         </svg>
       </div>
 
-      {/* Central Aerospace Vector HUD SVG (Elevation Ladder + Velocity & Altitude Tapes) */}
+      {/* Central Aerospace Vector HUD SVG (Full +90° to -90° Pitch Ladder + Velocity & Altitude Tapes @ 80% opacity) */}
       <svg
         viewBox="0 0 800 500"
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none absolute inset-0 h-full w-full opacity-80"
         preserveAspectRatio="xMidYMid meet"
       >
         <defs>
@@ -290,7 +290,7 @@ export function SpaceXReentryHud({
           </clipPath>
         </defs>
 
-        {/* Central Vertical Rocket Elevation Ladder (+90° Zenith when upright on LZ-1) */}
+        {/* Central Full-Range Rocket Elevation Ladder (+90° Zenith -> 0° Horizon -> -90° Nadir) */}
         <g clipPath="url(#pitch-ladder-clip)">
           <g
             transform={`translate(400, 232) rotate(${-rollDeg.toFixed(2)}) translate(0, ${(
@@ -308,14 +308,15 @@ export function SpaceXReentryHud({
               +90°
             </text>
 
-            {[80, 70, 60, 50, 40, 30].map((deg) => {
+            {/* Positive Elevation Rungs (+80° down to +10°): solid Neon Blue bars, ticks toward 0° */}
+            {[80, 70, 60, 50, 40, 30, 20, 10].map((deg) => {
               const y = (90 - deg) * HUD_CONSTANTS.pitchPxPerDeg;
               return (
                 <g key={deg}>
                   <line x1="-82" y1={y} x2="-34" y2={y} stroke={hudColor} strokeWidth="1.3" />
-                  <line x1="-82" y1={y} x2="-82" y2={y - 7} stroke={hudColor} strokeWidth="1.3" />
+                  <line x1="-82" y1={y} x2="-82" y2={y + 7} stroke={hudColor} strokeWidth="1.3" />
                   <line x1="34" y1={y} x2="82" y2={y} stroke={hudColor} strokeWidth="1.3" />
-                  <line x1="82" y1={y} x2="82" y2={y - 7} stroke={hudColor} strokeWidth="1.3" />
+                  <line x1="82" y1={y} x2="82" y2={y + 7} stroke={hudColor} strokeWidth="1.3" />
                   <text x="-92" y={y + 4} textAnchor="end" fill="#e2e8f0" fontSize="10">
                     +{deg}
                   </text>
@@ -325,6 +326,136 @@ export function SpaceXReentryHud({
                 </g>
               );
             })}
+
+            {/* 0° Artificial Horizon Separator Line dividing Positive (+) and Negative (-) Elevations */}
+            {(() => {
+              const horizonY = 90 * HUD_CONSTANTS.pitchPxPerDeg;
+              return (
+                <g>
+                  <line
+                    x1="-156"
+                    y1={horizonY}
+                    x2="156"
+                    y2={horizonY}
+                    stroke="#93c5fd"
+                    strokeWidth="2.0"
+                  />
+                  <line
+                    x1="-156"
+                    y1={horizonY - 5}
+                    x2="-156"
+                    y2={horizonY + 5}
+                    stroke="#93c5fd"
+                    strokeWidth="1.6"
+                  />
+                  <line
+                    x1="156"
+                    y1={horizonY - 5}
+                    x2="156"
+                    y2={horizonY + 5}
+                    stroke="#93c5fd"
+                    strokeWidth="1.6"
+                  />
+                  <text
+                    x="-164"
+                    y={horizonY + 4}
+                    textAnchor="end"
+                    fill="#ffffff"
+                    fontSize="10.5"
+                    fontWeight="800"
+                  >
+                    0°
+                  </text>
+                  <text
+                    x="164"
+                    y={horizonY + 4}
+                    textAnchor="start"
+                    fill="#ffffff"
+                    fontSize="10.5"
+                    fontWeight="800"
+                  >
+                    0°
+                  </text>
+                </g>
+              );
+            })()}
+
+            {/* Negative Elevation Rungs (-10° down to -80°): dashed amber bars, ticks toward 0° */}
+            {[-10, -20, -30, -40, -50, -60, -70, -80].map((deg) => {
+              const y = (90 - deg) * HUD_CONSTANTS.pitchPxPerDeg;
+              return (
+                <g key={deg}>
+                  <line
+                    x1="-82"
+                    y1={y}
+                    x2="-34"
+                    y2={y}
+                    stroke="#fb923c"
+                    strokeWidth="1.3"
+                    strokeDasharray="6 4"
+                  />
+                  <line x1="-82" y1={y} x2="-82" y2={y - 7} stroke="#fb923c" strokeWidth="1.3" />
+                  <line
+                    x1="34"
+                    y1={y}
+                    x2="82"
+                    y2={y}
+                    stroke="#fb923c"
+                    strokeWidth="1.3"
+                    strokeDasharray="6 4"
+                  />
+                  <line x1="82" y1={y} x2="82" y2={y - 7} stroke="#fb923c" strokeWidth="1.3" />
+                  <text x="-92" y={y + 4} textAnchor="end" fill="#fed7aa" fontSize="10">
+                    {deg}
+                  </text>
+                  <text x="92" y={y + 4} textAnchor="start" fill="#fed7aa" fontSize="10">
+                    {deg}
+                  </text>
+                </g>
+              );
+            })}
+
+            {/* -90° Nadir Reference Ring */}
+            {(() => {
+              const nadirY = 180 * HUD_CONSTANTS.pitchPxPerDeg;
+              return (
+                <g>
+                  <circle
+                    cx="0"
+                    cy={nadirY}
+                    r="26"
+                    fill="none"
+                    stroke="rgba(251, 146, 60, 0.55)"
+                    strokeWidth="1.3"
+                    strokeDasharray="5 4"
+                  />
+                  <line
+                    x1="-112"
+                    y1={nadirY}
+                    x2="-38"
+                    y2={nadirY}
+                    stroke="#fb923c"
+                    strokeWidth="1.8"
+                    strokeDasharray="6 4"
+                  />
+                  <line
+                    x1="38"
+                    y1={nadirY}
+                    x2="112"
+                    y2={nadirY}
+                    stroke="#fb923c"
+                    strokeWidth="1.8"
+                    strokeDasharray="6 4"
+                  />
+                  <text x="-120" y={nadirY + 4} textAnchor="end" fill="#fdba74" fontSize="10" fontWeight="700">
+                    -90°
+                  </text>
+                  <text x="120" y={nadirY + 4} textAnchor="start" fill="#fdba74" fontSize="10" fontWeight="700">
+                    -90°
+                  </text>
+                </g>
+              );
+            })()}
           </g>
         </g>
 
