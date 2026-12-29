@@ -60,6 +60,12 @@ class InternalLegsRequest(BaseModel):
     deployed: bool
 
 
+class InternalOverrideRequest(BaseModel):
+    """Request payload to enable (True) or disable (False) 20-deg attitude limit override."""
+
+    enabled: bool
+
+
 def _resolve_artifacts_dir() -> Path:
     """Resolve the writable artifacts directory from environment or repository root."""
     env_dir = os.environ.get(DEFAULT_ARTIFACTS_DIR_ENV)
@@ -152,6 +158,12 @@ def create_sim_core_app() -> FastAPI:
         """Command the 4 shock-absorbing landing legs to deploy or stow."""
         state = runtime_holder["runtime"].set_legs_deployed(payload.deployed)
         return {"deployed_requested": payload.deployed, "legs_state": state.value}
+
+    @app.post("/internal/override")
+    def set_attitude_override(payload: InternalOverrideRequest) -> dict[str, object]:
+        """Enable unlimited 360-deg flight control override or restore 20-deg SAS tilt limit."""
+        resulting = runtime_holder["runtime"].set_attitude_override(payload.enabled)
+        return {"attitude_override": resulting}
 
     @app.post("/internal/reset")
     def reset_simulation(payload: InternalResetRequest) -> dict[str, object]:

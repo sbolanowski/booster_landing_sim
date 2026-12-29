@@ -63,11 +63,16 @@ class FakeBoosterPhysics:
         self._prop_kg = 4800.0
         self._throttle = 0.0
         self._legs_deployed = True
+        self._attitude_override = False
         return self.read_booster_state()
 
     def set_legs_deployed(self, deployed: bool) -> None:
         """Toggle fake leg deployment state."""
         self._legs_deployed = deployed
+
+    def set_attitude_override(self, enabled: bool) -> None:
+        """Toggle fake attitude override flag."""
+        self._attitude_override = enabled
 
     def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
         """Integrate deterministic booster kinematics for fast unit testing."""
@@ -287,9 +292,13 @@ def test_simulation_runtime_arm_climb_leg_toggle_and_soft_landing() -> None:
         snap = runtime.step_once_sync(now_monotonic_s=1.1 + i * 0.05)
     assert snap.booster.agl_m > 4.0
 
-    # Stow and re-deploy legs in flight
+    # Stow and re-deploy legs in flight, and toggle attitude override (20-deg bypass)
     assert runtime.set_legs_deployed(False) is LegDeploymentState.STOWED
     assert runtime.set_legs_deployed(True) is LegDeploymentState.LOCKED
+    assert runtime.set_attitude_override(True) is True
+    assert runtime.step_once_sync(now_monotonic_s=1.9).safety.attitude_override is True
+    assert runtime.set_attitude_override(False) is False
+    assert runtime.step_once_sync(now_monotonic_s=1.95).safety.attitude_override is False
 
     # Controlled soft descent back onto LZ-1 (`|vz| = 1.2 m/s <= 2.2 m/s`)
     for i in range(90):

@@ -157,6 +157,7 @@ class RangeSafetyStatus:
     deadman_expired: bool
     propellant_depleted: bool
     propulsion_armed: bool = False
+    attitude_override: bool = False
 
 
 @dataclass(frozen=True)

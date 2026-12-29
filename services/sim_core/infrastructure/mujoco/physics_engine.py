@@ -158,6 +158,7 @@ class MuJoCoPhysicsEngine:
         self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
         self._legs_target_deployed = config.mission.initial_legs_deployed
         self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
+        self._attitude_override = False
         self._tps_temp_k = config.atmosphere.aerothermal_plasma.tps_initial_temp_k
         self._latest_aero = AeroThermalTelemetry(tps_temp_k=self._tps_temp_k)
         self._latest_propulsion = self._build_propulsion_telemetry_unlocked(
@@ -178,6 +179,7 @@ class MuJoCoPhysicsEngine:
             self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
             self._legs_target_deployed = self._config.mission.initial_legs_deployed
             self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
+            self._attitude_override = False
             self._tps_temp_k = self._config.atmosphere.aerothermal_plasma.tps_initial_temp_k
 
             mujoco.mj_resetData(self._model, self._data)
@@ -203,6 +205,11 @@ class MuJoCoPhysicsEngine:
         """Command the 4 shock-absorbing landing legs to deploy or stow."""
         with self._state_lock:
             self._legs_target_deployed = deployed
+
+    def set_attitude_override(self, enabled: bool) -> None:
+        """Enable unlimited 360-deg body-rate override or restore 20-deg SAS tilt limit."""
+        with self._state_lock:
+            self._attitude_override = enabled
 
     def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
         """Advance 6-DoF booster physics, aerothermodynamics, TVC, fins, legs, and mass."""
@@ -514,8 +521,28 @@ class MuJoCoPhysicsEngine:
         # Attitude torque allocation -> 2-axis TVC gimbal (when burning) + Grid Fins / RCS
         ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
         izz_now = float(self._model.body_inertia[self._booster_body_id, 2])
-        alpha_roll = tb.attitude_kp_rp * (desired_roll - roll) - tb.attitude_kd_rp * ang_b.x
-        alpha_pitch = tb.attitude_kp_rp * (desired_pitch - pitch) - tb.attitude_kd_rp * ang_b.y
+        if self._attitude_override:
+            # Unlimited 360-deg Acro/Gravity-Turn mode: direct body angular rate control
+            # with smooth SAS rate-damping hold when WASD keys are released (zero gimbal lock)
+            if legs_on_pad and not engine_active:
+                target_wx_b = 0.0
+                target_wy_b = 0.0
+            else:
+                max_override_rate_radps = 0.90
+                pitch_frac = max(
+                    -1.0, min(1.0, command.vx_mps / max(1.0, tb.max_horizontal_vel_mps))
+                )
+                roll_frac = max(
+                    -1.0, min(1.0, -command.vy_mps / max(1.0, tb.max_horizontal_vel_mps))
+                )
+                target_wx_b = roll_frac * max_override_rate_radps
+                target_wy_b = pitch_frac * max_override_rate_radps
+            override_rate_kp = 4.6
+            alpha_roll = override_rate_kp * (target_wx_b - ang_b.x)
+            alpha_pitch = override_rate_kp * (target_wy_b - ang_b.y)
+        else:
+            alpha_roll = tb.attitude_kp_rp * (desired_roll - roll) - tb.attitude_kd_rp * ang_b.x
+            alpha_pitch = tb.attitude_kp_rp * (desired_pitch - pitch) - tb.attitude_kd_rp * ang_b.y
         alpha_yaw = tb.yaw_rate_kp * (command.yaw_rate_radps - ang_b.z)
 
         tau_roll_b = ixx_now * alpha_roll - surf_cfg.passive_angular_damping_nms_prad * ang_b.x

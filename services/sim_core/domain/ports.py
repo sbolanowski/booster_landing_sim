@@ -35,6 +35,10 @@ class PhysicsEnginePort(Protocol):
         """Command the 4 landing-leg actuators toward `LOCKED` (True) or `STOWED` (False)."""
         ...
 
+    def set_attitude_override(self, enabled: bool) -> None:
+        """Enable (True) unlimited 360-deg rate override or restore (False) 20-deg SAS limit."""
+        ...
+
     def read_booster_state(self) -> BoosterState:
         """Return the current kinematic `BoosterState` without stepping physics."""
         ...

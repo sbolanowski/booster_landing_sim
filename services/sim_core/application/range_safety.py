@@ -38,6 +38,7 @@ class RangeSafetyController:
         fts_active: bool,
         propulsion_armed: bool = True,
         propellant_depleted: bool = False,
+        attitude_override: bool = False,
     ) -> tuple[BoosterCommand, RangeSafetyStatus, FlightMode]:
         """Compute safe booster command, range-safety flags, and active flight mode."""
         if fts_active:
@@ -49,6 +50,7 @@ class RangeSafetyController:
                     deadman_expired=False,
                     propellant_depleted=propellant_depleted,
                     propulsion_armed=False,
+                    attitude_override=False,
                 ),
                 FlightMode.FTS_ABORT,
             )
@@ -62,6 +64,7 @@ class RangeSafetyController:
                     deadman_expired=False,
                     propellant_depleted=propellant_depleted,
                     propulsion_armed=False,
+                    attitude_override=attitude_override,
                 ),
                 FlightMode.DISARMED,
             )
@@ -125,6 +128,7 @@ class RangeSafetyController:
             deadman_expired=deadman_expired,
             propellant_depleted=propellant_depleted,
             propulsion_armed=True,
+            attitude_override=attitude_override,
         )
         return (safe_cmd, status, mode)
 

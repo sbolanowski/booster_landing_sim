@@ -91,6 +91,7 @@ class SimulationRuntime:
         self._last_cmd_monotonic: float = 0.0
         self._fts_active: bool = False
         self._propulsion_armed: bool = False
+        self._attitude_override: bool = False
         self._pending_reset: tuple[int, bool] | None = None
         self._pending_recording_toggle: bool | None = None
 
@@ -150,6 +151,7 @@ class SimulationRuntime:
             fts_active=self._fts_active,
             propulsion_armed=self._propulsion_armed,
             propellant_depleted=propulsion.propellant_mass_kg <= 0.0,
+            attitude_override=self._attitude_override,
         )
         bus_sample = self._avionics_bus.evaluate(
             propulsion_armed=safety.propulsion_armed,
@@ -229,7 +231,9 @@ class SimulationRuntime:
             was_active = self._fts_active
             self._fts_active = True
             self._propulsion_armed = False
+            self._attitude_override = False
             self._requested_cmd = BoosterCommand.zero()
+        self._physics.set_attitude_override(False)
         if not was_active:
             self._recorder.record_event(
                 AuditEvent(
@@ -294,6 +298,36 @@ class SimulationRuntime:
         )
         return self._physics.read_control_surfaces().legs_state
 
+    def set_attitude_override(self, enabled: bool) -> bool:
+        """Enable (True) unlimited 360-deg attitude override or restore (False) 20-deg SAS limit."""
+        with self._control_lock:
+            if enabled and self._fts_active:
+                self._attitude_override = False
+                self._physics.set_attitude_override(False)
+                return False
+            changed = self._attitude_override != enabled
+            self._attitude_override = enabled
+        self._physics.set_attitude_override(enabled)
+        if changed:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=self._physics.read_booster_state().sim_time_s,
+                    wall_time_ms=_wall_time_ms(),
+                    event_type=(
+                        EventType.ATTITUDE_OVERRIDE_ENABLED
+                        if enabled
+                        else EventType.ATTITUDE_OVERRIDE_DISABLED
+                    ),
+                    message=(
+                        "Flight control OVERRIDE engaged (20-deg tilt limit bypassed)."
+                        if enabled
+                        else "Flight control OVERRIDE disengaged (20-deg SAS tilt limit active)."
+                    ),
+                    payload={"attitude_override": enabled},
+                )
+            )
+        return enabled
+
     def request_reset(self, seed: int | None = None, record_episode: bool = False) -> str:
         """Schedule a deterministic simulation reset on the physics thread."""
         with self._control_lock:
@@ -303,6 +337,7 @@ class SimulationRuntime:
             self._run_id = next_run_id
             self._fts_active = False
             self._propulsion_armed = False
+            self._attitude_override = False
             self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = 0.0
             self._pending_reset = (next_seed, record_episode)
@@ -323,6 +358,7 @@ class SimulationRuntime:
             last_cmd_mono = self._last_cmd_monotonic
             fts = self._fts_active
             armed = self._propulsion_armed
+            override = self._attitude_override
             run_id = self._run_id
 
         prev_state = self._physics.read_booster_state()
@@ -337,6 +373,7 @@ class SimulationRuntime:
             fts_active=fts,
             propulsion_armed=armed,
             propellant_depleted=depleted,
+            attitude_override=override,
         )
 
         propulsion_off = safety.fts_active or not safety.propulsion_armed or depleted
@@ -442,6 +479,7 @@ class SimulationRuntime:
                 last_cmd_mono = self._last_cmd_monotonic
                 fts = self._fts_active
                 armed = self._propulsion_armed
+                override = self._attitude_override
                 run_id = self._run_id
 
             behind_s = now_mono - next_step_wall
@@ -465,6 +503,7 @@ class SimulationRuntime:
                     fts_active=fts,
                     propulsion_armed=armed,
                     propellant_depleted=depleted,
+                    attitude_override=override,
                 )
                 propulsion_off = (
                     safety_out.fts_active or not safety_out.propulsion_armed or depleted

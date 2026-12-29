@@ -188,6 +188,7 @@ export interface RangeSafetyFlags {
   deadman_expired: boolean;
   propellant_depleted: boolean;
   propulsion_armed: boolean;
+  attitude_override: boolean;
 }
 
 export interface AvionicsBusData {
@@ -480,6 +481,7 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       deadman_expired: false,
       propellant_depleted: propPct <= 0,
       propulsion_armed: row.propulsion_armed ?? true,
+      attitude_override: false,
     },
     last_landing: null,
     performance: {

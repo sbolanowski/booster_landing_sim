@@ -59,6 +59,12 @@ class LegsRequest(BaseModel):
     deployed: bool = Field(description="True to deploy and lock legs, False to stow upward.")
 
 
+class OverrideRequest(BaseModel):
+    """Request payload to enable unlimited 360-deg attitude override or restore 20-deg limit."""
+
+    enabled: bool = Field(description="True to bypass 20-deg tilt limit, False for SAS limit.")
+
+
 class PoseSchema(BaseModel):
     """6-DoF World ENU booster pose including height above LZ-1 (`agl_m`) and quaternion."""
 
@@ -150,6 +156,7 @@ class RangeSafetySchema(BaseModel):
     deadman_expired: bool
     propellant_depleted: bool
     propulsion_armed: bool
+    attitude_override: bool = False
 
 
 class AvionicsBusSchema(BaseModel):

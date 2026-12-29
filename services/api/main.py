@@ -27,6 +27,7 @@ from api.schemas import (
     EpisodeSummarySchema,
     HealthResponse,
     LegsRequest,
+    OverrideRequest,
     RecordingRequest,
     ResetRequest,
 )
@@ -269,6 +270,11 @@ def create_api_app(
     async def set_legs(request: LegsRequest) -> dict[str, object]:
         """Command the 4 shock-absorbing landing legs to deploy or stow."""
         return await _proxy_post("/internal/legs", request.model_dump())
+
+    @app.post("/api/v1/simulation/override")
+    async def set_override(request: OverrideRequest) -> dict[str, object]:
+        """Enable or disable flight-control attitude override (bypasses 20-deg tilt limit)."""
+        return await _proxy_post("/internal/override", request.model_dump())
 
     @app.post("/api/v1/simulation/reset")
     async def reset_simulation(request: ResetRequest) -> dict[str, object]:

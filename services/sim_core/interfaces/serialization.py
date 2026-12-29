@@ -224,6 +224,7 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "deadman_expired": snapshot.safety.deadman_expired,
             "propellant_depleted": snapshot.safety.propellant_depleted,
             "propulsion_armed": snapshot.safety.propulsion_armed,
+            "attitude_override": snapshot.safety.attitude_override,
         },
         "last_landing": (
             {
