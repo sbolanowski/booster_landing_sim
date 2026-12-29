@@ -31,6 +31,10 @@ uv.lock
 mlruns/
 mlartifacts/
 
+# Local-only documentation & utility scripts (excluded from public GitHub)
+docs/
+scripts/
+
 # Generated runtime artifacts (keep demo flight-plan replays & directory marker)
 artifacts/generated/
 artifacts/episodes/*

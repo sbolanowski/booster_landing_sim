@@ -14,7 +14,7 @@
 
 > [!IMPORTANT]
 > **Project Status — Phase 0 Complete (Falcon 9 Booster Testbench, Dual-Cam SpaceX Cockpit & Replay)**
-> `booster_landing_sim` (**BoosterLanding-Sim**) runs a full 6-DOF Falcon 9 Block 5 first-stage booster inside headless MuJoCo + OSMesa over circular concrete Landing Zone **`LZ-1`** with 2-axis gimbaled Merlin TVC, 4 actuated grid fins, 4 deployable landing legs, dual onboard cameras (`interstage_cam` + `belly_cam`), multi-scale 8-marker `LZ-1` vision, FastAPI WebSocket gateway (`:8200`), Next.js + Three.js Neon/Sapphire Blue cockpit (`:3200`), and zero-MuJoCo Parquet/JSONL replay. Complete technical specifications, 8 ADRs, and the 6-phase / 36-task engineering roadmap live under [`docs/`](./docs/README.md).
+> `booster_landing_sim` (**BoosterLanding-Sim**) runs a full 6-DOF Falcon 9 Block 5 first-stage booster inside headless MuJoCo + OSMesa over georeferenced Kennedy Space Center / Landing Zone **`LZ-1`** with 2-axis gimbaled Merlin TVC, 4 actuated grid fins, 4 deployable landing legs, dual onboard cameras (`interstage_cam` + `belly_cam`), multi-scale 8-marker `LZ-1` vision, FastAPI WebSocket gateway (`:8200`), Next.js + Three.js Neon/Sapphire Blue planet-scale cockpit (`:3200`), and zero-MuJoCo Parquet/JSONL replay.
 
 An OS-agnostic, reproducible **6-DOF autonomous orbital rocket booster atmospheric reentry, plasma aerothermodynamics, multi-scale computer-vision pad recognition, convex trajectory optimization (`G-FOLD`), and Reinforcement Learning (`PPO` / `SAC` / `Residual RL`)** simulation platform inspired by the **SpaceX Falcon 9 Block 5 first-stage booster**.
 
@@ -65,35 +65,22 @@ flowchart TB
 
 ---
 
-## Engineering Documentation & Milestones
+## Showcase Demos (`media/`)
 
-All architectural guides, mathematical physics specifications, ADRs, and atomic task breakdowns live in [`docs/`](./docs/README.md):
+Recorded directly from the live MuJoCo + FastAPI + Next.js/Three.js stack (`1440×860`, H.264):
 
-- **[Expanded Technical Specification](./docs/technical-specification.md)**
-- **Context & Conventions:** [Project Context](./docs/context/project-context.md) · [Aerospace Glossary & Coordinate Frames](./docs/context/glossary.md)
-- **Architecture & Contracts:** [Clean Architecture & Reuse Matrix](./docs/architecture/clean-architecture.md) · [Observability, WebSocket Contracts & Parquet Replay](./docs/architecture/observability-and-contracts.md)
-- **Architecture Decision Records ([ADR Index](./docs/adr/README.md)):**
-  - [ADR-0001](./docs/adr/0001-clean-architecture-and-ports.md): Clean Architecture Layering & Aerospace Protocol Ports
-  - [ADR-0002](./docs/adr/0002-cross-platform-docker-and-osmesa.md): Multi-Arch Docker (`arm64`/`amd64`), Ports `8200`/`3200` & Headless OSMesa
-  - [ADR-0003](./docs/adr/0003-configuration-driven-zero-magic-numbers.md): Configuration-Driven Aerospace Constants & Zero Magic Numbers
-  - [ADR-0004](./docs/adr/0004-decoupled-sim-core-and-api-gateway.md): Decoupled `200 Hz` `sim_core` Runtime & Zero-MuJoCo `api` Gateway
-  - [ADR-0005](./docs/adr/0005-episode-replay-format-parquet-jsonl.md): Flight Data Recorder Bundle (`Parquet` + `JSONL` + `Summary JSON`)
-  - [ADR-0006](./docs/adr/0006-multi-regime-aerothermodynamics-and-plasma-blackout.md): ISA/Mach Aerodynamics, Sutton–Graves Heating & Plasma RF/GPS Blackout
-  - [ADR-0007](./docs/adr/0007-variable-mass-tvc-gridfins-and-hoverslam-in-mujoco.md): Variable-Mass Depletion, Deep-Throttle Hoverslam & Articulated TVC/Fins/Legs
-  - [ADR-0008](./docs/adr/0008-multiscale-pad-vision-and-convex-vs-curriculum-rl.md): Multi-Scale Visual Pad Recognition & Convex G-FOLD vs. Curriculum/Residual RL
-- **Milestone Plans ([36 Tasks Overview](./docs/milestones/roadmap.md)):**
-  - [x] **[Phase 0 — Foundation, Booster Testbench, Dual-Cam SpaceX Cockpit & Replay](./docs/milestones/phase-0-foundation.md)** *(6/6 tasks complete)*
-  - [ ] **[Phase 1 — Multi-Regime Atmosphere, Compressible Drag, Aerothermal Heating & Plasma Sheath](./docs/milestones/phase-1-aerothermodynamics-plasma.md)** *(6 tasks)*
-  - [ ] **[Phase 2 — Aerospace GNC, Convex Trajectory Optimization (G-FOLD) & Hoverslam Autopilot](./docs/milestones/phase-2-gnc-convex-hoverslam.md)** *(6 tasks)*
-  - [ ] **[Phase 3 — Error-State EKF, Plasma RF/GPS Blackout & Multi-Scale Visual Pad Recognition](./docs/milestones/phase-3-vision-ekf-blackout.md)** *(6 tasks)*
-  - [ ] **[Phase 4 — Curriculum Reinforcement Learning, Residual RL, MLflow & `/training` Studio](./docs/milestones/phase-4-curriculum-rl-mlops-studio.md)** *(6 tasks)*
-  - [ ] **[Phase 5 — Autonomous Drone Ship (ASDS) 6-DOF Sea Waves, Monte Carlo Dispersion & CI](./docs/milestones/phase-5-asds-barge-sim2real.md)** *(6 tasks)*
+| Screen | Scenario | Demo Video |
+| :--- | :--- | :--- |
+| **1 — Reentry HUD** | Live autonomous landing onto `LZ-1` from `1 km` AGL & `500 m` horizontal offset (Belly Cam, 3D NavBall, Merlin throttle) | [`media/01_reentry_hud_1km_landing.mp4`](./media/01_reentry_hud_1km_landing.mp4) |
+| **2 — 3D Booster Twin** | Planet-scale Three.js Digital Twin live `1 km` / `500 m` Hoverslam landing over Kennedy Space Center | [`media/02_3d_booster_twin_1km_landing.mp4`](./media/02_3d_booster_twin_1km_landing.mp4) |
+| **3 — Sensors & Cams** | Dual onboard cameras (`Interstage` + `Belly` with `6/6` ArUco `LZ-1` lock), sensor matrix & live telemetry | [`media/03_sensors_and_cams_1km_landing.mp4`](./media/03_sensors_and_cams_1km_landing.mp4) |
+| **4 — Replay & Audit** | Full `75 km · 8,000 km/h` Falcon 9 RTLS profile (`OVR` 180° flip, Boostback, Entry Burn & `LZ-1` landing) at `2x` in adaptive `Follow` mode | [`media/04_replay_75km_f9_rtls_demo.mp4`](./media/04_replay_75km_f9_rtls_demo.mp4) |
 
 ---
 
-## Port Isolation & Developer Commands
+## Quick Start & Developer Commands
 
-Defaults are isolated on **`API_PORT=8200`** and **`WEB_PORT=3200`** so `booster_landing_sim` can run concurrently alongside `orchard_uav_sim` (`8100`/`3100`):
+Default ports are **`API_PORT=8200`** and **`WEB_PORT=3200`**:
 
 ```bash
 cp .env.example .env

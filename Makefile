@@ -1,4 +1,4 @@
-.PHONY: help lint typecheck test test-unit test-web up-phase0 up-replay down logs smoke
+.PHONY: help lint typecheck test test-unit test-web up-phase0 up-replay down logs
 
 help:
 	@echo "booster_landing_sim targets:"
@@ -38,6 +38,3 @@ down:
 
 logs:
 	docker compose --profile phase0 logs -f
-
-smoke:
-	uv run python scripts/smoke_test_phase0.py
