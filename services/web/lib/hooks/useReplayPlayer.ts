@@ -1,9 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { fetchReplayDetail, fetchReplayList } from "@/lib/apiClient";
-import { REPLAY_TICK_BASE_HZ, TELEMETRY_HISTORY_MAX_POINTS } from "@/lib/constants";
+import { TELEMETRY_HISTORY_MAX_POINTS } from "@/lib/constants";
 import {
   replayRowToTelemetryFrame,
   type AuditEvent,
@@ -49,7 +49,7 @@ function sortEpisodesForMissionSelector(list: EpisodeSummary[]): EpisodeSummary[
   });
 }
 
-/** Manages recorded episode listing, Parquet telemetry loading, and deterministic playback. */
+/** Manages recorded episode listing, Parquet telemetry loading, and exact real-time playback. */
 export function useReplayPlayer(active: boolean): ReplayPlayerState {
   const [episodes, setEpisodes] = useState<EpisodeSummary[]>([]);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
@@ -58,6 +58,10 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
   const [isPlaying, setIsPlaying] = useState(false);
   const [speedMultiplier, setSpeedMultiplier] = useState(1);
   const [loading, setLoading] = useState(false);
+
+  const playheadSimTimeRef = useRef<number>(0);
+  const currentIndexRef = useRef<number>(0);
+  currentIndexRef.current = currentIndex;
 
   const refreshEpisodes = useCallback(async () => {
     try {
@@ -86,6 +90,7 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
         if (!mounted) return;
         setDetail(res);
         setCurrentIndex(0);
+        playheadSimTimeRef.current = res.telemetry[0]?.sim_time_s ?? 0;
       })
       .catch(() => undefined)
       .finally(() => {
@@ -101,23 +106,54 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
     return detail.telemetry.map((row) => replayRowToTelemetryFrame(detail.summary.run_id, row));
   }, [detail]);
 
+  // Exact wall-clock synchronized playback: 1x advances 1.000 s of sim_time_s per 1.000 s wall time,
+  // independent of whether the Parquet episode was recorded at 10 Hz, 20 Hz, or variable dt.
   useEffect(() => {
-    if (!isPlaying || frames.length === 0) return;
-    // Use adaptive stride for high-speed 4x/8x playback so setInterval stays crisp at ~30-60 Hz
-    const targetHz = REPLAY_TICK_BASE_HZ * speedMultiplier;
-    const step = targetHz > 50 ? Math.max(1, Math.round(targetHz / 40)) : 1;
-    const intervalMs = Math.max(16, Math.round((1000 * step) / targetHz));
-    const timer = window.setInterval(() => {
-      setCurrentIndex((idx) => {
-        if (idx + step >= frames.length) {
-          setIsPlaying(false);
-          return frames.length - 1;
-        }
-        return idx + step;
-      });
-    }, intervalMs);
-    return () => window.clearInterval(timer);
-  }, [isPlaying, speedMultiplier, frames.length]);
+    if (!isPlaying || frames.length < 2) return;
+
+    const startIdx = Math.min(frames.length - 1, Math.max(0, currentIndexRef.current));
+    // If already at the end when pressing Play, restart cleanly from T+0
+    if (startIdx >= frames.length - 1) {
+      currentIndexRef.current = 0;
+      playheadSimTimeRef.current = frames[0].sim_time_s;
+      setCurrentIndex(0);
+    } else {
+      playheadSimTimeRef.current = frames[startIdx].sim_time_s;
+    }
+
+    let lastWallMs = performance.now();
+    let rafId = 0;
+
+    const tick = (nowMs: number) => {
+      const wallDtS = Math.min(0.15, Math.max(0, (nowMs - lastWallMs) / 1000));
+      lastWallMs = nowMs;
+
+      playheadSimTimeRef.current += wallDtS * speedMultiplier;
+      const targetSimT = playheadSimTimeRef.current;
+
+      let idx = currentIndexRef.current;
+      while (idx + 1 < frames.length && frames[idx + 1].sim_time_s <= targetSimT) {
+        idx++;
+      }
+
+      if (idx !== currentIndexRef.current) {
+        currentIndexRef.current = idx;
+        setCurrentIndex(idx);
+      }
+
+      if (idx >= frames.length - 1) {
+        setIsPlaying(false);
+        return;
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+    };
+  }, [isPlaying, speedMultiplier, frames]);
 
   const currentFrame = frames[currentIndex] ?? null;
 
@@ -139,6 +175,8 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
         }
         bestIdx = i;
       }
+      currentIndexRef.current = bestIdx;
+      playheadSimTimeRef.current = frames[bestIdx].sim_time_s;
       setCurrentIndex(bestIdx);
     },
     [frames]
@@ -146,8 +184,10 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
 
   const restart = useCallback(() => {
     setIsPlaying(false);
+    currentIndexRef.current = 0;
+    playheadSimTimeRef.current = frames[0]?.sim_time_s ?? 0;
     setCurrentIndex(0);
-  }, []);
+  }, [frames]);
 
   return {
     episodes,
@@ -167,7 +207,10 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
     restart,
     seek: (idx: number) => {
       setIsPlaying(false);
-      setCurrentIndex(idx);
+      const clamped = Math.max(0, Math.min(Math.max(0, frames.length - 1), idx));
+      currentIndexRef.current = clamped;
+      playheadSimTimeRef.current = frames[clamped]?.sim_time_s ?? 0;
+      setCurrentIndex(clamped);
     },
     seekToTime,
     setSpeedMultiplier,
