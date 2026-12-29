@@ -1228,16 +1228,26 @@ export function BoosterViewport3D({
 
     // Onboard 3D Perspective Cameras attached directly to the Falcon 9 booster so Replay mode
     // (zero-MuJoCo) renders real live 60 FPS Interstage Downlink & Belly LZ-1 feeds via scissor!
-    const interstagePipCam = new THREE.PerspectiveCamera(62, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
-    interstagePipCam.position.set(radius + 1.15, interBotY + 1.8, 0.12);
-    interstagePipCam.up.set(0, 0, -1);
-    interstagePipCam.lookAt(0, baseY - 22, 0);
+    // Mounted at 45° azimuth cleanly BETWEEN the 4 grid fins (0°/90°/180°/270°) and 4 landing legs.
+    const camDiag = Math.SQRT1_2;
+    const interstagePipCam = new THREE.PerspectiveCamera(68, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
+    interstagePipCam.position.set(
+      (radius + 1.45) * camDiag,
+      interBotY + 2.4,
+      (radius + 1.45) * camDiag
+    );
+    interstagePipCam.up.set(camDiag, 0, camDiag);
+    interstagePipCam.lookAt(0, baseY - 28, 0);
     boosterGroup.add(interstagePipCam);
 
-    const bellyPipCam = new THREE.PerspectiveCamera(68, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
-    bellyPipCam.position.set(0, baseY - 1.65, 0);
-    bellyPipCam.up.set(0, 0, -1);
-    bellyPipCam.lookAt(0, baseY - 120, 0);
+    const bellyPipCam = new THREE.PerspectiveCamera(70, 16 / 9, 0.35, VIEWPORT_DEFAULTS.farPlaneM);
+    bellyPipCam.position.set(
+      (radius + 0.72) * camDiag,
+      baseY + 0.45,
+      (radius + 0.72) * camDiag
+    );
+    bellyPipCam.up.set(camDiag, 0, camDiag);
+    bellyPipCam.lookAt(0, baseY - 240, 0);
     boosterGroup.add(bellyPipCam);
     const pipWorldPos = new THREE.Vector3();
     const skyLocalUpTmp = new THREE.Vector3();
@@ -2047,7 +2057,33 @@ export function BoosterViewport3D({
           renderPipSlot(interstageSlotRef.current, interstagePipCam);
         }
         if (showBellyRef.current) {
+          // Temporarily hide exhaust plume cones & plasma sheath during Belly LZ-1 pass
+          // so the downward optical vision feed is never blinded by engine glare during burns.
+          const prevOuter = outerPlume.visible;
+          const prevCore = corePlume.visible;
+          const prevVac = vacGlowPlume.visible;
+          const prevPlasma = plasmaSheath.visible;
+          const prevSideVis = outerEnginePlumes.map((p) => [p.outer.visible, p.core.visible] as const);
+
+          outerPlume.visible = false;
+          corePlume.visible = false;
+          vacGlowPlume.visible = false;
+          plasmaSheath.visible = false;
+          for (let i = 0; i < outerEnginePlumes.length; i++) {
+            outerEnginePlumes[i].outer.visible = false;
+            outerEnginePlumes[i].core.visible = false;
+          }
+
           renderPipSlot(bellySlotRef.current, bellyPipCam);
+
+          outerPlume.visible = prevOuter;
+          corePlume.visible = prevCore;
+          vacGlowPlume.visible = prevVac;
+          plasmaSheath.visible = prevPlasma;
+          for (let i = 0; i < outerEnginePlumes.length; i++) {
+            outerEnginePlumes[i].outer.visible = prevSideVis[i][0];
+            outerEnginePlumes[i].core.visible = prevSideVis[i][1];
+          }
         }
 
         renderer.setScissorTest(false);
