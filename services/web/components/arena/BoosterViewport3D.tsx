@@ -1231,7 +1231,7 @@ export function BoosterViewport3D({
     boosterGroup.add(tvcPivot);
 
     const plasmaMat = new THREE.MeshBasicMaterial({
-      color: "#f97316",
+      color: "#ff2a1a",
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
@@ -1240,13 +1240,13 @@ export function BoosterViewport3D({
     });
     const plasmaSheath = new THREE.Mesh(
       new THREE.SphereGeometry(
-        radius * 2.15,
+        radius * 2.35,
         28,
         20,
         0,
         Math.PI * 2,
-        Math.PI * 0.45,
-        Math.PI * 0.55
+        Math.PI * 0.42,
+        Math.PI * 0.58
       ),
       plasmaMat
     );
@@ -1254,6 +1254,11 @@ export function BoosterViewport3D({
     plasmaSheath.renderOrder = 14;
     plasmaSheath.frustumCulled = false;
     boosterGroup.add(plasmaSheath);
+
+    // Dynamic fiery-red reentry point light illuminating the lower hull & legs during peak plasma
+    const plasmaLight = new THREE.PointLight("#ff2614", 0.0, 75.0, 1.4);
+    plasmaLight.position.set(0, baseY - 2.0, 0);
+    boosterGroup.add(plasmaLight);
 
     // Volumetric 3D VFX: cold-gas N2 RCS jets, Mach 1.0 Prandtl-Glauert cone,
     // enveloping plasma + sparks, pad dust/steam/ocean spray, and progressive carbon soot
@@ -1739,7 +1744,13 @@ export function BoosterViewport3D({
         }
 
         const pIdx = latest.aerothermal.plasma_index;
-        plasmaMat.opacity = pIdx > 0.01 ? Math.min(0.62, pIdx * 0.68) : 0.0;
+        const heatGlow = Math.max(
+          0,
+          Math.min(1, (latest.aerothermal.heat_flux_kwpm2 - 18.0) / 85.0)
+        );
+        const pEff = Math.max(pIdx, heatGlow * 0.85);
+        plasmaMat.opacity = pEff > 0.01 ? Math.min(0.88, Math.pow(pEff, 0.78) * 0.90) : 0.0;
+        plasmaLight.intensity = pEff > 0.01 ? pEff * 22.0 : 0.0;
 
         // Progressive fuselage thermal soot: use telemetry soot_index if present, else infer
         // realistic thermal darkening after Entry Burn in legacy replay files!

@@ -214,15 +214,20 @@ function createPlasmaBowShockMaterial(): {
       void main() {
         #include <logdepthbuf_fragment>
         if (uPlasma <= 0.01) discard;
+        float pBoost = pow(clamp(uPlasma, 0.0, 1.0), 0.72);
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float fresnel = pow(1.0 - ndv, 1.65);
-        float flicker = 0.84 + 0.16 * sin(vUv.x * 18.85 + uTime * 22.0) * sin(vUv.y * 14.0 - uTime * 19.0);
-        // Intense white-orange stagnation core near base (vUv.y near 0), purple-magenta ionized wake upward
+        float fresnel = pow(1.0 - ndv, 1.35);
+        float flicker = 0.86 + 0.14 * sin(vUv.x * 18.85 + uTime * 24.0) * sin(vUv.y * 14.0 - uTime * 21.0);
+        // Fiery white-vermilion stagnation core -> bright incandescent crimson-red wake envelope
         float wakeGrad = clamp(vUv.y, 0.0, 1.0);
-        vec3 coreCol = vec3(1.0, 0.62, 0.18);
-        vec3 ionCol = vec3(0.95, 0.25, 0.68);
-        vec3 col = mix(coreCol, ionCol, smoothstep(0.18, 0.85, wakeGrad));
-        float alpha = clamp((0.28 + 0.72 * fresnel) * (1.0 - wakeGrad * 0.65) * flicker * uPlasma * 0.85, 0.0, 0.88);
+        vec3 coreCol = vec3(1.0, 0.44, 0.18);
+        vec3 redCol = vec3(1.0, 0.12, 0.07);
+        vec3 ionCol = vec3(0.98, 0.06, 0.18);
+        vec3 col = mix(coreCol, redCol, smoothstep(0.05, 0.40, wakeGrad));
+        col = mix(col, ionCol, smoothstep(0.45, 0.92, wakeGrad));
+        // Over-bright additive radiance for vivid fiery reentry glow
+        col *= 1.38;
+        float alpha = clamp((0.42 + 0.68 * fresnel) * (1.0 - wakeGrad * 0.52) * flicker * pBoost * 0.96, 0.0, 0.96);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -392,14 +397,14 @@ export function buildBoosterVolumetricVfx(params: {
   pgConeMesh.visible = false;
   localGroup.add(pgConeMesh);
 
-  // 4. Enveloping Reentry Plasma Bow-Shock Glow Shell
+  // 4. Enveloping Bright Crimson-Red Reentry Plasma Bow-Shock Glow Shell
   const plasmaShader = createPlasmaBowShockMaterial();
   trackMat(plasmaShader.material);
   const plasmaBowMesh = new THREE.Mesh(
-    trackGeom(new THREE.CylinderGeometry(radius * 2.5, radius * 1.65, 19.0, 32, 1, true)),
+    trackGeom(new THREE.CylinderGeometry(radius * 2.8, radius * 1.72, 24.5, 36, 1, true)),
     plasmaShader.material
   );
-  plasmaBowMesh.position.y = baseY + 8.5;
+  plasmaBowMesh.position.y = baseY + 10.5;
   plasmaBowMesh.renderOrder = 14;
   plasmaBowMesh.frustumCulled = false;
   plasmaBowMesh.visible = false;
@@ -465,11 +470,11 @@ export function buildBoosterVolumetricVfx(params: {
   sparkGeom.setAttribute("color", new THREE.BufferAttribute(sparkColors, 3));
   const sparkMat = trackMat(
     new THREE.PointsMaterial({
-      size: 3.4,
+      size: 4.6,
       map: puffTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.88,
+      opacity: 0.96,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
       sizeAttenuation: true,
@@ -572,10 +577,13 @@ export function buildBoosterVolumetricVfx(params: {
         pgConeMesh.visible = false;
       }
 
-      // D) Enveloping Reentry Plasma Bow Shock + Glowing Spark Stream
-      plasmaShader.uniforms.uPlasma.value = input.plasmaIndex;
+      // D) Enveloping Bright Red Reentry Plasma Bow Shock + Glowing Spark Stream
+      //    Combine normalized plasmaIndex with convective heat flux (>18 kW/m2) for vivid red glow
+      const heatGlow = Math.max(0, Math.min(1, (input.heatFluxKwpm2 - 18.0) / 85.0));
+      const pEff = Math.max(input.plasmaIndex, heatGlow * 0.85);
+      plasmaShader.uniforms.uPlasma.value = pEff;
       plasmaShader.uniforms.uTime.value = timeAccum;
-      plasmaBowMesh.visible = input.plasmaIndex > 0.015;
+      plasmaBowMesh.visible = pEff > 0.015;
 
       // E) World-Space Radial Ground Dust / Launch Steam / Ocean Spray Cloud
       const groundProximity = Math.max(0, 1.0 - input.aglM / 55.0);
@@ -654,10 +662,10 @@ export function buildBoosterVolumetricVfx(params: {
         (dustGeom.attributes.color as THREE.BufferAttribute).needsUpdate = true;
       }
 
-      // F) World-Space Reentry Plasma Sparks Stream
-      if (input.plasmaIndex > 0.04) {
-        sparkSpawnAccum += input.plasmaIndex * 110.0 * dt;
-        const spCount = Math.min(10, Math.floor(sparkSpawnAccum));
+      // F) World-Space Fiery Red Reentry Plasma Sparks Stream
+      if (pEff > 0.04) {
+        sparkSpawnAccum += pEff * 165.0 * dt;
+        const spCount = Math.min(12, Math.floor(sparkSpawnAccum));
         sparkSpawnAccum -= spCount;
         tmpUp.set(0, 1, 0).applyQuaternion(input.boosterQuat).normalize();
         tmpRight.set(1, 0, 0).applyQuaternion(input.boosterQuat).normalize();
@@ -667,13 +675,13 @@ export function buildBoosterVolumetricVfx(params: {
           const slot = sparkSlots[sparkCursor];
           sparkCursor = (sparkCursor + 1) % SPARK_COUNT;
           const ang = Math.random() * Math.PI * 2;
-          const rOff = radius * (1.05 + Math.random() * 0.75);
+          const rOff = radius * (1.05 + Math.random() * 0.85);
           const ca = Math.cos(ang) * rOff;
           const sa = Math.sin(ang) * rOff;
-          const wakeSpeed = 35.0 + Math.random() * 55.0;
+          const wakeSpeed = 38.0 + Math.random() * 58.0;
           slot.active = true;
           slot.age = 0;
-          slot.life = 0.25 + Math.random() * 0.45;
+          slot.life = 0.28 + Math.random() * 0.48;
           slot.x =
             input.boosterWorldPos.x +
             tmpUp.x * (baseY + 2.0) +
@@ -694,8 +702,8 @@ export function buildBoosterVolumetricVfx(params: {
           slot.vz = tmpUp.z * wakeSpeed + (Math.random() - 0.5) * 14.0;
           const hot = Math.random();
           slot.r = 1.0;
-          slot.g = 0.42 + hot * 0.48;
-          slot.b = 0.12 + hot * 0.45;
+          slot.g = 0.16 + hot * 0.36;
+          slot.b = 0.05 + hot * 0.12;
         }
       }
 
