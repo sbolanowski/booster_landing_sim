@@ -211,6 +211,60 @@ class MuJoCoPhysicsEngine:
         with self._state_lock:
             self._attitude_override = enabled
 
+    def set_initial_flight_state(
+        self,
+        position_xyz: tuple[float, float, float],
+        velocity_xyz: tuple[float, float, float],
+        pitch_rad: float = 0.0,
+        legs_deployed: bool = False,
+        propellant_kg: float | None = None,
+    ) -> BoosterState:
+        """Place booster cleanly into an airborne initial condition (e.g. 75 km stage sep)."""
+        with self._state_lock:
+            if propellant_kg is not None:
+                self._initial_propellant_kg = max(1.0, propellant_kg)
+                self._propellant_kg = max(0.0, propellant_kg)
+            self._legs_target_deployed = legs_deployed
+            self._legs_progress = 1.0 if legs_deployed else 0.0
+            self._filtered_thrust_n = 0.0
+            self._throttle = 0.0
+            self._tvc_pitch_rad = 0.0
+            self._tvc_yaw_rad = 0.0
+            self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
+
+            self._data.qpos[0] = position_xyz[0]
+            self._data.qpos[1] = position_xyz[1]
+            self._data.qpos[2] = position_xyz[2]
+            # Exact unit quaternion for intrinsic pitch around +Y_W (0=up, +pi/2=East, -pi/2=West)
+            half_p = 0.5 * pitch_rad
+            self._data.qpos[3] = math.cos(half_p)
+            self._data.qpos[4] = 0.0
+            self._data.qpos[5] = math.sin(half_p)
+            self._data.qpos[6] = 0.0
+
+            self._data.qvel[0] = velocity_xyz[0]
+            self._data.qvel[1] = velocity_xyz[1]
+            self._data.qvel[2] = velocity_xyz[2]
+            self._data.qvel[3] = 0.0
+            self._data.qvel[4] = 0.0
+            self._data.qvel[5] = 0.0
+            self._data.xfrc_applied[:] = 0.0
+
+            self._sync_mass_properties_unlocked()
+            leg_angle = self._current_leg_hinge_angle_rad()
+            for q_adr, act_id in zip(self._leg_joint_qpos_adrs, self._leg_act_ids, strict=True):
+                self._data.qpos[q_adr] = leg_angle
+                self._data.ctrl[act_id] = leg_angle
+
+            self._update_plume_visual_unlocked(0.0)
+            mujoco.mj_forward(self._model, self._data)
+            state = self._read_booster_state_unlocked()
+            self._latest_aero = self._evaluate_aerothermal_unlocked(state, 0.0)
+            self._latest_propulsion = self._build_propulsion_telemetry_unlocked(
+                isp_s=self._config.booster.propulsion.isp_vac_s
+            )
+            return state
+
     def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
         """Advance 6-DoF booster physics, aerothermodynamics, TVC, fins, legs, and mass."""
         with self._state_lock:

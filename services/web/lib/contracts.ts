@@ -355,6 +355,7 @@ export interface ReplayRow {
   cmd_yaw_rate: number;
   fts_active: boolean;
   propulsion_armed?: boolean;
+  attitude_override?: boolean;
   corridor_clamped: boolean;
   fiducial_count: number;
   fiducial_ids_json: string;
@@ -481,7 +482,7 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       deadman_expired: false,
       propellant_depleted: propPct <= 0,
       propulsion_armed: row.propulsion_armed ?? true,
-      attitude_override: false,
+      attitude_override: row.attitude_override ?? false,
     },
     last_landing: null,
     performance: {

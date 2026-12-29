@@ -111,6 +111,7 @@ def _snapshot_to_row(snapshot: TelemetrySnapshot) -> dict[str, object]:
         "cmd_yaw_rate": cmd.yaw_rate_radps,
         "fts_active": snapshot.safety.fts_active,
         "propulsion_armed": snapshot.safety.propulsion_armed,
+        "attitude_override": snapshot.safety.attitude_override,
         "corridor_clamped": snapshot.safety.corridor_clamped,
         "fiducial_count": len(snapshot.fiducial_detections),
         "fiducial_ids_json": json.dumps([det.marker_id for det in snapshot.fiducial_detections]),
