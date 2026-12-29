@@ -1551,6 +1551,24 @@ export function BoosterViewport3D({
     let lastPacketRecvMs = performance.now();
     let lastFrameMs = performance.now();
 
+    // Synchronized 60 FPS Stage-1-relative interpolation for Stage 2 + Fairing + Payload
+    // (eliminates high-speed 2,200 m/s 10 Hz snapping/ghosting completely!)
+    let s2InterpInit = false;
+    const s2FromRel = new THREE.Vector3();
+    const s2ToRel = new THREE.Vector3();
+    const s2SmoothRel = new THREE.Vector3();
+    const s2FromQuat = new THREE.Quaternion();
+    const s2ToQuat = new THREE.Quaternion();
+    const s2SmoothQuat = new THREE.Quaternion();
+    const s2RawPosTmp = new THREE.Vector3();
+    const s2RawQuatTmp = new THREE.Quaternion();
+    let s2FromMvac = 0;
+    let s2ToMvac = 0;
+    let s2SmoothMvac = 0;
+    let s2FromFairing = 0;
+    let s2ToFairing = 0;
+    let s2SmoothFairing = 0;
+
     // Smoothly damped 60/120 FPS Apogee target & exact Predicted-Arc tip lock for Impact Ring
     const apogeeTargetPos = new THREE.Vector3();
     let apogeeSmoothInit = false;
@@ -1637,6 +1655,34 @@ export function BoosterViewport3D({
             followInitialized = false;
             apogeeSmoothInit = false;
             lastPredSeq = -1;
+
+            // Snap Stage 2 relative interpolation state cleanly on seek/reset
+            const uReset = latest.upper_stage;
+            if (uReset?.present && !uReset.attached) {
+              const [ux, uy, uz] = enuToThreeCurvedCoords(uReset.x, uReset.y, uReset.z);
+              s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
+              s2FromRel.copy(s2RawPosTmp);
+              s2ToRel.copy(s2RawPosTmp);
+              s2SmoothRel.copy(s2RawPosTmp);
+              const [uqx, uqy, uqz, uqw] = enuQuaternionToThree(
+                uReset.qw,
+                uReset.qx,
+                uReset.qy,
+                uReset.qz
+              );
+              s2FromQuat.set(uqx, uqy, uqz, uqw).normalize();
+              s2ToQuat.copy(s2FromQuat);
+              s2SmoothQuat.copy(s2FromQuat);
+              s2FromMvac = uReset.mvac_throttle;
+              s2ToMvac = uReset.mvac_throttle;
+              s2SmoothMvac = uReset.mvac_throttle;
+              s2FromFairing = uReset.fairing_sep_progress;
+              s2ToFairing = uReset.fairing_sep_progress;
+              s2SmoothFairing = uReset.fairing_sep_progress;
+              s2InterpInit = true;
+            } else {
+              s2InterpInit = false;
+            }
           } else {
             // C^1-continuous Cubic Hermite spline using real physical velocity tangents!
             // Produces true curved trajectories through turns, Boostback, and Hoverslam flare.
@@ -1656,7 +1702,42 @@ export function BoosterViewport3D({
             fromQuat.copy(smoothQuat);
             toQuat.set(tx, ty, tz, tw).normalize();
             interpStartMs = nowMs;
-            interpDurationMs = Math.max(20, Math.min(130, wallGapMs));
+            interpDurationMs = Math.max(20, Math.min(240, wallGapMs));
+
+            // Synchronize Stage 2 separation offset to the EXACT same 60 FPS window `t`!
+            const uNext = latest.upper_stage;
+            if (uNext?.present && !uNext.attached) {
+              const [ux, uy, uz] = enuToThreeCurvedCoords(uNext.x, uNext.y, uNext.z);
+              s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
+              const [uqx, uqy, uqz, uqw] = enuQuaternionToThree(
+                uNext.qw,
+                uNext.qx,
+                uNext.qy,
+                uNext.qz
+              );
+              s2RawQuatTmp.set(uqx, uqy, uqz, uqw).normalize();
+
+              if (!s2InterpInit) {
+                // Exact transition frame `attached -> detached`: start cleanly at Stage 1 interstage!
+                s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+                s2FromRel.copy(s1UpWorld).multiplyScalar(topY);
+                s2FromQuat.copy(smoothQuat);
+                s2FromMvac = 0;
+                s2FromFairing = 0;
+                s2InterpInit = true;
+              } else {
+                s2FromRel.copy(s2SmoothRel);
+                s2FromQuat.copy(s2SmoothQuat);
+                s2FromMvac = s2SmoothMvac;
+                s2FromFairing = s2SmoothFairing;
+              }
+              s2ToRel.copy(s2RawPosTmp);
+              s2ToQuat.copy(s2RawQuatTmp);
+              s2ToMvac = uNext.mvac_throttle;
+              s2ToFairing = uNext.fairing_sep_progress;
+            } else {
+              s2InterpInit = false;
+            }
           }
         }
 
@@ -2419,10 +2500,23 @@ export function BoosterViewport3D({
       if (uStage?.present && smoothInitialized) {
         upperStageAssembly.group.visible = true;
         s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+        const s2T = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
         if (uStage.attached) {
           // Strictly locked 1-to-1 atop Stage 1 interstage during Liftoff & Ascent
-          s2PosTmp.copy(smoothPos).addScaledVector(s1UpWorld, topY);
+          s2SmoothRel.copy(s1UpWorld).multiplyScalar(topY);
+          s2PosTmp.copy(smoothPos).add(s2SmoothRel);
+          s2SmoothQuat.copy(smoothQuat);
           s2QuatTmp.copy(smoothQuat);
+          s2SmoothMvac = 0;
+          s2SmoothFairing = 0;
+        } else if (s2InterpInit) {
+          // Silky 60 FPS Stage-1-relative interpolation (zero 10 Hz snap/ghosting at 8,000 km/h!)
+          s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, s2T);
+          s2PosTmp.copy(smoothPos).add(s2SmoothRel);
+          s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, s2T);
+          s2QuatTmp.copy(s2SmoothQuat);
+          s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * s2T;
+          s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * s2T;
         } else {
           const [sx, sy, sz] = enuToThreeCurvedCoords(uStage.x, uStage.y, uStage.z);
           s2PosTmp.set(sx, sy, sz);
@@ -2433,12 +2527,14 @@ export function BoosterViewport3D({
             uStage.qz
           );
           s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
+          s2SmoothMvac = uStage.mvac_throttle;
+          s2SmoothFairing = uStage.fairing_sep_progress;
         }
         upperStageAssembly.group.position.copy(s2PosTmp);
         upperStageAssembly.group.quaternion.copy(s2QuatTmp);
         upperStageAssembly.update({
-          mvacThrottle: uStage.mvac_throttle,
-          fairingSepProgress: uStage.fairing_sep_progress,
+          mvacThrottle: s2SmoothMvac,
+          fairingSepProgress: s2SmoothFairing,
           timeS: telemetryRef.current?.sim_time_s ?? performance.now() * 0.001,
         });
 
