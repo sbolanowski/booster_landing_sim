@@ -198,6 +198,7 @@ class SimulationRuntime:
             fiducial_detections=self._latest_fiducials,
             last_landing=self._landing_monitor.last_landing,
             performance=self._perf_monitor.snapshot(time.monotonic()),
+            ocean_deck=self._physics.read_ocean_deck(),
         )
         with self._mailbox_lock:
             self._latest_telemetry = snapshot
@@ -397,6 +398,58 @@ class SimulationRuntime:
         self._physics.set_sas_mode(normalized)
         return normalized
 
+    def set_engine_config(
+        self, engine_config: int, engine_out_index: int | None = None
+    ) -> dict[str, int | None]:
+        """Configure live Merlin engine cluster (1 / 3 / 9) and optional Engine-Out fault."""
+        cfg = engine_config if engine_config in (1, 3, 9) else 1
+        out_idx = engine_out_index if (engine_out_index is not None and 0 <= engine_out_index <= 8) else None
+        self._physics.set_engine_config(cfg, out_idx)
+        if out_idx is not None:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=self._physics.read_booster_state().sim_time_s,
+                    wall_time_ms=_wall_time_ms(),
+                    event_type=EventType.ENGINE_OUT_FAULT,
+                    message=f"Merlin engine-out fault injected on engine #{out_idx} ({cfg}-eng mode).",
+                    payload={"engine_config": cfg, "engine_out_index": out_idx},
+                )
+            )
+        prop = self._physics.read_propulsion()
+        return {
+            "engine_config": prop.engine_config,
+            "active_engines": prop.active_engines,
+            "engine_out_index": prop.engine_out_index,
+        }
+
+    def set_environment(
+        self,
+        wind_east_mps: float,
+        wind_north_mps: float,
+        wind_shear_scale: float = 1.0,
+        turbulence_intensity: float = 0.35,
+        sea_state: float = 2.4,
+        target_pad: str = "LZ-1",
+    ) -> dict[str, object]:
+        """Configure 3D wind shear, Dryden turbulence, Atlantic sea state, and target pad."""
+        self._physics.set_environment(
+            wind_east_mps=wind_east_mps,
+            wind_north_mps=wind_north_mps,
+            wind_shear_scale=wind_shear_scale,
+            turbulence_intensity=turbulence_intensity,
+            sea_state=sea_state,
+            target_pad=target_pad,
+        )
+        od = self._physics.read_ocean_deck()
+        return {
+            "wind_east_mps": wind_east_mps,
+            "wind_north_mps": wind_north_mps,
+            "wind_shear_scale": wind_shear_scale,
+            "turbulence_intensity": turbulence_intensity,
+            "sea_state": od.sea_state,
+            "target_pad": od.target_pad,
+        }
+
     def request_reset(self, seed: int | None = None, record_episode: bool = False) -> str:
         """Schedule a deterministic simulation reset on the physics thread."""
         with self._control_lock:
@@ -528,6 +581,7 @@ class SimulationRuntime:
             fiducial_detections=self._latest_fiducials,
             last_landing=self._landing_monitor.last_landing,
             performance=self._perf_monitor.snapshot(now_mono),
+            ocean_deck=self._physics.read_ocean_deck(),
         )
 
         self._record_edge_events(snapshot)
@@ -677,6 +731,7 @@ class SimulationRuntime:
                     fiducial_detections=fiducials_snapshot,
                     last_landing=self._landing_monitor.last_landing,
                     performance=self._perf_monitor.snapshot(now_mono),
+                    ocean_deck=self._physics.read_ocean_deck(),
                 )
                 self._record_edge_events(snapshot)
                 self._recorder.record_sample(snapshot)
@@ -689,14 +744,27 @@ class SimulationRuntime:
                 time.sleep(sleep_s)
 
     def _run_camera_loop(self) -> None:
-        """Dedicated offscreen OSMesa camera + OpenCV multi-scale pad vision thread."""
-        camera_period = 1.0 / self._config.simulation.timing.camera_rate_hz
+        """Dedicated offscreen OSMesa camera + OpenCV vision loop with adaptive JPEG quality."""
+        base_period = 1.0 / self._config.simulation.timing.camera_rate_hz
+        target_q = self._config.simulation.transport.jpeg_quality
         while not self._stop_event.is_set():
             tick_start = time.monotonic()
             sim_time_s = self._physics.read_booster_state().sim_time_s
             self._capture_cameras_internal(sim_time_s)
             elapsed = time.monotonic() - tick_start
-            sleep_s = camera_period - elapsed
+
+            # Adaptive JPEG quality controller: dial down quality smoothly if OSMesa saturates
+            # CPU budget (>80% of camera frame period) and recover when headroom returns.
+            set_q = getattr(self._vision, "set_adaptive_jpeg_quality", None)
+            if callable(set_q):
+                if elapsed > base_period * 0.85:
+                    target_q = max(50, target_q - 4)
+                elif elapsed < base_period * 0.45:
+                    target_q = min(self._config.simulation.transport.jpeg_quality, target_q + 2)
+                set_q(target_q)
+                self._perf_monitor.set_stream_diagnostics(jpeg_quality=target_q)
+
+            sleep_s = base_period - elapsed
             if sleep_s > 0.0:
                 self._stop_event.wait(timeout=sleep_s)
 

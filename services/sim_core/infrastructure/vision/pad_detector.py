@@ -20,6 +20,7 @@ class OpenCvPadDetector:
     def __init__(self, fiducials_config: PadFiducialsConfig, jpeg_quality: int) -> None:
         """Initialize the OpenCV multi-scale ArUco detector and JPEG encoder."""
         self._config = fiducials_config
+        self._base_jpeg_quality = jpeg_quality
         self._jpeg_quality = jpeg_quality
         self._macro_ids = frozenset(fiducials_config.macro_marker_ids)
         self._micro_ids = frozenset(fiducials_config.micro_marker_ids)
@@ -28,6 +29,16 @@ class OpenCvPadDetector:
         dictionary = resolve_aruco_dictionary(fiducials_config.dictionary_name)
         parameters = cv2.aruco.DetectorParameters()
         self._detector = cv2.aruco.ArucoDetector(dictionary, parameters)
+
+    @property
+    def jpeg_quality(self) -> int:
+        """Return current adaptive JPEG compression quality (45-92)."""
+        return self._jpeg_quality
+
+    def set_adaptive_jpeg_quality(self, quality: int) -> int:
+        """Adapt JPEG compression quality dynamically based on OSMesa render latency."""
+        self._jpeg_quality = max(45, min(92, int(quality)))
+        return self._jpeg_quality
 
     def encode_jpeg(self, rgb_bytes: bytes, width_px: int, height_px: int) -> bytes:
         """Encode raw RGB24 bytes into a JPEG payload."""

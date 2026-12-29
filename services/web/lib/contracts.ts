@@ -138,6 +138,10 @@ export interface PropulsionData {
   isp_s: number;
   tvc_pitch_deg: number;
   tvc_yaw_deg: number;
+  engine_config?: number;
+  active_engines?: number;
+  engine_out_index?: number | null;
+  slosh_offset_m?: [number, number] | number[];
 }
 
 export interface AeroThermalData {
@@ -151,6 +155,10 @@ export interface AeroThermalData {
   plasma_index: number;
   plasma_blackout: boolean;
   g_load_axial: number;
+  wind_enu_mps?: [number, number, number] | number[];
+  wind_gust_mps?: number;
+  soot_index?: number;
+  prandtl_glauert_index?: number;
 }
 
 export interface ControlSurfacesData {
@@ -160,6 +168,18 @@ export interface ControlSurfacesData {
   legs_state: "STOWED" | "DEPLOYING" | "LOCKED" | string;
   legs_deploy_progress: number;
   leg_contacts: boolean[];
+  rcs_thrusters?: number[];
+  leg_crush_pct?: number[];
+  crush_core_tripped?: boolean;
+}
+
+export interface OceanDeckData {
+  target_pad: "LZ-1" | "ASDS-01" | string;
+  sea_state: number;
+  heave_m: number;
+  roll_rad: number;
+  pitch_rad: number;
+  deck_z_m: number;
 }
 
 export interface ImuData {
@@ -234,6 +254,8 @@ export interface PerformanceData {
   sim_rtf: number;
   physics_hz: number;
   camera_fps: number;
+  jpeg_quality?: number;
+  telemetry_encoding?: string;
 }
 
 export interface TelemetryFrame {
@@ -256,6 +278,7 @@ export interface TelemetryFrame {
   safety: RangeSafetyFlags;
   last_landing: LandingQualityData | null;
   performance: PerformanceData;
+  ocean_deck?: OceanDeckData;
   fiducials: PadFiducialSummary[];
 }
 
@@ -338,6 +361,11 @@ export interface ReplayRow {
   isp_s?: number;
   tvc_pitch_deg?: number;
   tvc_yaw_deg?: number;
+  engine_config?: number;
+  active_engines?: number;
+  engine_out_index?: number;
+  slosh_x_m?: number;
+  slosh_y_m?: number;
   mach?: number;
   dynamic_pressure_kpa?: number;
   air_density_kgpm3?: number;
@@ -348,12 +376,27 @@ export interface ReplayRow {
   plasma_index?: number;
   plasma_blackout?: boolean;
   g_load_axial?: number;
+  wind_e_mps?: number;
+  wind_n_mps?: number;
+  wind_u_mps?: number;
+  wind_gust_mps?: number;
+  soot_index?: number;
+  prandtl_glauert_index?: number;
   grid_fins_json?: string;
   grid_fins_state?: string;
   grid_fins_deploy_progress?: number;
   legs_state?: string;
   legs_deploy_progress?: number;
   leg_contacts_json?: string;
+  rcs_json?: string;
+  leg_crush_json?: string;
+  crush_core_tripped?: boolean;
+  target_pad?: string;
+  sea_state?: number;
+  deck_heave_m?: number;
+  deck_roll_rad?: number;
+  deck_pitch_rad?: number;
+  deck_z_m?: number;
   imu_ax: number;
   imu_ay: number;
   imu_az: number;
@@ -387,6 +430,8 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
   let markerIds: number[] = [];
   let gridFins: number[] = [0, 0, 0, 0];
   let legContacts: boolean[] = [false, false, false, false];
+  let rcsThrusters: number[] = [0, 0, 0, 0, 0, 0];
+  let legCrushPct: number[] = [0, 0, 0, 0];
 
   try {
     const parsedIds: unknown = JSON.parse(row.fiducial_ids_json || "[]");
@@ -401,11 +446,27 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
     if (Array.isArray(parsedLegs) && parsedLegs.length === 4) {
       legContacts = parsedLegs.map(Boolean);
     }
+    if (row.rcs_json) {
+      const parsedRcs: unknown = JSON.parse(row.rcs_json);
+      if (Array.isArray(parsedRcs) && parsedRcs.length === 6) {
+        rcsThrusters = parsedRcs.map((v) => Number(v) || 0);
+      }
+    }
+    if (row.leg_crush_json) {
+      const parsedCrush: unknown = JSON.parse(row.leg_crush_json);
+      if (Array.isArray(parsedCrush) && parsedCrush.length === 4) {
+        legCrushPct = parsedCrush.map((v) => Number(v) || 0);
+      }
+    }
   } catch {
     // Keep safe defaults
   }
 
   const propPct = row.propellant_pct ?? 100;
+  const engOut =
+    row.engine_out_index !== undefined && row.engine_out_index >= 0
+      ? row.engine_out_index
+      : null;
 
   return {
     run_id: runId,
@@ -446,6 +507,10 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       isp_s: row.isp_s ?? 282,
       tvc_pitch_deg: row.tvc_pitch_deg ?? 0,
       tvc_yaw_deg: row.tvc_yaw_deg ?? 0,
+      engine_config: row.engine_config ?? 1,
+      active_engines: row.active_engines ?? row.engine_config ?? 1,
+      engine_out_index: engOut,
+      slosh_offset_m: [row.slosh_x_m ?? 0, row.slosh_y_m ?? 0],
     },
     aerothermal: {
       mach: row.mach ?? 0,
@@ -458,6 +523,10 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       plasma_index: row.plasma_index ?? 0,
       plasma_blackout: row.plasma_blackout ?? false,
       g_load_axial: row.g_load_axial ?? 1.0,
+      wind_enu_mps: [row.wind_e_mps ?? 0, row.wind_n_mps ?? 0, row.wind_u_mps ?? 0],
+      wind_gust_mps: row.wind_gust_mps ?? 0,
+      soot_index: row.soot_index ?? 0,
+      prandtl_glauert_index: row.prandtl_glauert_index ?? 0,
     },
     surfaces: {
       grid_fins_deg: gridFins,
@@ -466,6 +535,9 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       legs_state: row.legs_state ?? "LOCKED",
       legs_deploy_progress: row.legs_deploy_progress ?? 1.0,
       leg_contacts: legContacts,
+      rcs_thrusters: rcsThrusters,
+      leg_crush_pct: legCrushPct,
+      crush_core_tripped: row.crush_core_tripped ?? false,
     },
     imu: {
       ax: row.imu_ax,
@@ -507,6 +579,16 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       sim_rtf: 1.0,
       physics_hz: 200,
       camera_fps: 0,
+      jpeg_quality: 80,
+      telemetry_encoding: "parquet",
+    },
+    ocean_deck: {
+      target_pad: row.target_pad ?? (row.x > 60_000 ? "ASDS-01" : "LZ-1"),
+      sea_state: row.sea_state ?? 2.4,
+      heave_m: row.deck_heave_m ?? 0,
+      roll_rad: row.deck_roll_rad ?? 0,
+      pitch_rad: row.deck_pitch_rad ?? 0,
+      deck_z_m: row.deck_z_m ?? 0.36,
     },
     fiducials: markerIds.map((id) => ({
       marker_id: id,

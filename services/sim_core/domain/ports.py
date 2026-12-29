@@ -12,6 +12,7 @@ from sim_core.domain.entities import (
     EpisodeMetadata,
     EpisodeSummary,
     ImuSample,
+    OceanDeckTelemetry,
     PropulsionTelemetry,
     RadarAltimeterSample,
     TelemetrySnapshot,
@@ -45,6 +46,28 @@ class PhysicsEnginePort(Protocol):
 
     def set_sas_mode(self, mode: str) -> None:
         """Set KSP-style SAS attitude hold target mode (e.g. STABILITY, PROGRADE, RETROGRADE)."""
+        ...
+
+    def set_engine_config(
+        self, engine_config: int, engine_out_index: int | None = None
+    ) -> None:
+        """Configure active Merlin engine count (1/3/9) and optional engine-out fault index."""
+        ...
+
+    def set_environment(
+        self,
+        wind_east_mps: float,
+        wind_north_mps: float,
+        wind_shear_scale: float = 1.0,
+        turbulence_intensity: float = 0.35,
+        sea_state: float = 2.4,
+        target_pad: str = "LZ-1",
+    ) -> None:
+        """Configure 3D wind shear, Dryden turbulence, Atlantic sea state, and target pad."""
+        ...
+
+    def read_ocean_deck(self) -> OceanDeckTelemetry:
+        """Return instantaneous synchronized 6-DoF ASDS-01 ocean platform pose."""
         ...
 
     def set_initial_flight_state(

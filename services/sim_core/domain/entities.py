@@ -40,7 +40,7 @@ class BoosterState:
 
 @dataclass(frozen=True)
 class PropulsionTelemetry:
-    """Instantaneous variable-mass rocket propulsion and 2-axis TVC gimbal state."""
+    """Instantaneous variable-mass rocket propulsion, Merlin configuration, slosh, and TVC."""
 
     total_mass_kg: float
     propellant_mass_kg: float
@@ -51,20 +51,28 @@ class PropulsionTelemetry:
     isp_s: float
     tvc_pitch_deg: float
     tvc_yaw_deg: float
+    engine_config: int = 1
+    active_engines: int = 1
+    engine_out_index: int | None = None
+    slosh_offset_m: tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self) -> None:
-        """Validate physical mass and throttle bounds."""
+        """Validate physical mass, engine count, and throttle bounds."""
         if self.total_mass_kg <= 0.0 or self.propellant_mass_kg < 0.0:
             raise DomainValidationError("Booster mass values must be valid and non-negative.")
         if not (0.0 <= self.propellant_pct <= 100.0):
             raise DomainValidationError("propellant_pct must be within [0, 100].")
         if not (0.0 <= self.throttle <= 1.0):
             raise DomainValidationError("throttle must be within [0, 1].")
+        if self.engine_config not in (1, 3, 9):
+            raise DomainValidationError("engine_config must be 1, 3, or 9.")
+        if len(self.slosh_offset_m) != 2:
+            raise DomainValidationError("slosh_offset_m must contain 2 elements.")
 
 
 @dataclass(frozen=True)
 class AeroThermalTelemetry:
-    """Instantaneous atmospheric drag, Mach, Sutton-Graves heat flux, and plasma sheath state."""
+    """Instantaneous atmospheric drag, wind, Mach, Sutton-Graves heat flux, soot, and plasma."""
 
     mach: float = 0.0
     dynamic_pressure_kpa: float = 0.0
@@ -76,18 +84,28 @@ class AeroThermalTelemetry:
     plasma_index: float = 0.0
     plasma_blackout: bool = False
     g_load_axial: float = 1.0
+    wind_enu_mps: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    wind_gust_mps: float = 0.0
+    soot_index: float = 0.0
+    prandtl_glauert_index: float = 0.0
 
     def __post_init__(self) -> None:
-        """Validate non-negative aerothermal and normalized plasma index bounds."""
+        """Validate non-negative aerothermal and normalized plasma/soot bounds."""
         if self.mach < 0.0 or self.dynamic_pressure_kpa < 0.0 or self.heat_flux_kwpm2 < 0.0:
             raise DomainValidationError("Mach, dynamic pressure, and heat flux must be >= 0.")
         if not (0.0 <= self.plasma_index <= 1.0):
             raise DomainValidationError("plasma_index must be within [0, 1].")
+        if not (0.0 <= self.soot_index <= 1.0):
+            raise DomainValidationError("soot_index must be within [0, 1].")
+        if not (0.0 <= self.prandtl_glauert_index <= 1.0):
+            raise DomainValidationError("prandtl_glauert_index must be within [0, 1].")
+        if len(self.wind_enu_mps) != 3:
+            raise DomainValidationError("wind_enu_mps must contain 3 elements.")
 
 
 @dataclass(frozen=True)
 class ControlSurfacesTelemetry:
-    """Instantaneous 4 titanium Grid-Fin deflections/deployment and 4 Landing-Leg states."""
+    """Instantaneous 4 Grid Fins, 6 cold-gas N2 RCS channels, and 4 Crush-Core Landing Legs."""
 
     grid_fins_deg: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
     grid_fins_state: GridFinsDeploymentState = GridFinsDeploymentState.DEPLOYED
@@ -95,15 +113,45 @@ class ControlSurfacesTelemetry:
     legs_state: LegDeploymentState = LegDeploymentState.LOCKED
     legs_deploy_progress: float = 1.0
     leg_contacts: tuple[bool, bool, bool, bool] = (False, False, False, False)
+    rcs_thrusters: tuple[float, float, float, float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
+    leg_crush_pct: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    crush_core_tripped: bool = False
 
     def __post_init__(self) -> None:
-        """Validate 4-fin, 4-leg tuple lengths and normalized deployment progress."""
-        if len(self.grid_fins_deg) != 4 or len(self.leg_contacts) != 4:
-            raise DomainValidationError("grid_fins_deg and leg_contacts must contain 4 elements.")
+        """Validate tuple lengths and normalized deployment/crush progress."""
+        if (
+            len(self.grid_fins_deg) != 4
+            or len(self.leg_contacts) != 4
+            or len(self.leg_crush_pct) != 4
+        ):
+            raise DomainValidationError(
+                "grid_fins_deg, leg_contacts, and leg_crush_pct must contain 4 elements."
+            )
+        if len(self.rcs_thrusters) != 6:
+            raise DomainValidationError("rcs_thrusters must contain 6 channel intensities.")
         if not (0.0 <= self.grid_fins_deploy_progress <= 1.0):
             raise DomainValidationError("grid_fins_deploy_progress must be within [0, 1].")
         if not (0.0 <= self.legs_deploy_progress <= 1.0):
             raise DomainValidationError("legs_deploy_progress must be within [0, 1].")
+
+
+@dataclass(frozen=True)
+class OceanDeckTelemetry:
+    """Synchronized 6-DoF Atlantic Ocean ASDS-01 barge pose & target pad state."""
+
+    target_pad: str = "LZ-1"
+    sea_state: float = 2.4
+    heave_m: float = 0.0
+    roll_rad: float = 0.0
+    pitch_rad: float = 0.0
+    deck_z_m: float = 0.36
 
 
 @dataclass(frozen=True)
@@ -203,6 +251,8 @@ class PerformanceMetrics:
     sim_rtf: float = 0.0
     physics_hz: float = 0.0
     camera_fps: float = 0.0
+    jpeg_quality: int = 80
+    telemetry_encoding: str = "json"
 
     def __post_init__(self) -> None:
         """Ensure runtime diagnostics are non-negative."""
@@ -233,6 +283,7 @@ class TelemetrySnapshot:
     fiducial_detections: tuple[PadFiducialDetection, ...] = ()
     last_landing: LandingQuality | None = None
     performance: PerformanceMetrics = field(default_factory=PerformanceMetrics)
+    ocean_deck: OceanDeckTelemetry = field(default_factory=OceanDeckTelemetry)
 
 
 @dataclass(frozen=True)

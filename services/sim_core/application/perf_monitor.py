@@ -27,6 +27,8 @@ class RuntimePerformanceMonitor:
         self._physics_samples: deque[tuple[float, float, int]] = deque()
         # Each camera sample stores wall_time_s of frame completion
         self._camera_timestamps: deque[float] = deque()
+        self._jpeg_quality: int = 80
+        self._telemetry_encoding: str = "msgpack"
 
     def reset(self) -> None:
         """Clear accumulated samples on simulation reset."""
@@ -58,6 +60,16 @@ class RuntimePerformanceMonitor:
             self._camera_timestamps.append(wall_time_s)
             self._prune_unlocked(wall_time_s)
 
+    def set_stream_diagnostics(
+        self, jpeg_quality: int | None = None, telemetry_encoding: str | None = None
+    ) -> None:
+        """Update active adaptive JPEG quality and wire encoding telemetry."""
+        with self._lock:
+            if jpeg_quality is not None:
+                self._jpeg_quality = max(45, min(95, int(jpeg_quality)))
+            if telemetry_encoding is not None:
+                self._telemetry_encoding = telemetry_encoding
+
     def snapshot(self, now_wall_s: float) -> PerformanceMetrics:
         """Compute current rolling `PerformanceMetrics` at `now_wall_s`.
 
@@ -88,6 +100,8 @@ class RuntimePerformanceMonitor:
             sim_rtf=round(sim_rtf, 2),
             physics_hz=round(physics_hz, 1),
             camera_fps=round(camera_fps, 1),
+            jpeg_quality=self._jpeg_quality,
+            telemetry_encoding=self._telemetry_encoding,
         )
 
     def _prune_unlocked(self, now_wall_s: float) -> None:

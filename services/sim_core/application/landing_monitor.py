@@ -76,6 +76,8 @@ class LandingQualityMonitor:
 
                 if tilt_deg > self._landing.max_safe_tilt_deg or not legs_locked:
                     classification = EventType.TIP_OVER.value
+                elif surfaces.crush_core_tripped:
+                    classification = EventType.CRUSH_CORE_TRIPPED.value
                 elif (
                     impact_vz <= self._landing.soft_landing_max_vz_mps
                     and lateral_v <= self._landing.soft_landing_max_vz_mps

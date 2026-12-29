@@ -28,6 +28,7 @@ from sim_core.domain import (
     FlightMode,
     ImuSample,
     LegDeploymentState,
+    OceanDeckTelemetry,
     PadFiducialDetection,
     Pose3D,
     PropulsionTelemetry,
@@ -71,6 +72,10 @@ class FakeBoosterPhysics:
         """Toggle fake leg deployment state."""
         self._legs_deployed = deployed
 
+    def set_grid_fins_deployed(self, deployed: bool) -> None:
+        """Toggle fake grid-fin deployment state."""
+        self._fins_deployed = deployed
+
     def set_attitude_override(self, enabled: bool) -> None:
         """Toggle fake attitude override flag."""
         self._attitude_override = enabled
@@ -78,6 +83,34 @@ class FakeBoosterPhysics:
     def set_sas_mode(self, mode: str) -> None:
         """Set fake KSP SAS hold mode."""
         self._sas_mode = mode
+
+    def set_engine_config(
+        self, engine_config: int, engine_out_index: int | None = None
+    ) -> None:
+        """Set fake Merlin engine cluster config."""
+        self._engine_config = engine_config
+        self._engine_out_index = engine_out_index
+
+    def set_environment(
+        self,
+        wind_east_mps: float,
+        wind_north_mps: float,
+        wind_shear_scale: float = 1.0,
+        turbulence_intensity: float = 0.35,
+        sea_state: float = 2.4,
+        target_pad: str = "LZ-1",
+    ) -> None:
+        """Store fake environment parameters."""
+        _ = (wind_east_mps, wind_north_mps, wind_shear_scale, turbulence_intensity)
+        self._sea_state = sea_state
+        self._target_pad = target_pad
+
+    def read_ocean_deck(self) -> OceanDeckTelemetry:
+        """Return fake ocean deck state."""
+        return OceanDeckTelemetry(
+            target_pad=getattr(self, "_target_pad", "LZ-1"),
+            sea_state=getattr(self, "_sea_state", 2.4),
+        )
 
     def set_initial_flight_state(
         self,

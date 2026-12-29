@@ -83,6 +83,54 @@ class SasModeRequest(BaseModel):
     )
 
 
+class PropulsionConfigRequest(BaseModel):
+    """Configure live Merlin engine count (1/3/9) and optional Engine-Out fault injection."""
+
+    engine_config: int = Field(default=1, description="Active Merlin cluster: 1, 3, or 9.")
+    engine_out_index: int | None = Field(
+        default=None,
+        ge=0,
+        le=8,
+        description="Optional failed Merlin index (0=center, 1..8=outer ring) or null for nominal.",
+    )
+
+
+class EnvironmentConfigRequest(BaseModel):
+    """Configure 3D wind shear, Dryden turbulence, Atlantic sea state, and target pad."""
+
+    wind_east_mps: float = Field(default=4.5, ge=-45.0, le=45.0)
+    wind_north_mps: float = Field(default=-2.0, ge=-45.0, le=45.0)
+    wind_shear_scale: float = Field(default=1.0, ge=0.0, le=2.5)
+    turbulence_intensity: float = Field(default=0.35, ge=0.0, le=1.0)
+    sea_state: float = Field(default=2.4, ge=0.0, le=5.0)
+    target_pad: str = Field(default="LZ-1", description="Target pad: LZ-1 or ASDS-01.")
+
+
+class MissionScenarioRequest(BaseModel):
+    """Custom Mission Builder scenario payload for live launch or headless replay simulation."""
+
+    name: str = Field(default="custom_mission", min_length=2, max_length=48)
+    target_pad: str = Field(default="LZ-1", description="LZ-1 or ASDS-01.")
+    altitude_m: float = Field(default=1500.0, ge=0.0, le=85000.0)
+    offset_east_m: float = Field(default=450.0, ge=-140000.0, le=140000.0)
+    offset_north_m: float = Field(default=0.0, ge=-50000.0, le=50000.0)
+    vx_mps: float = Field(default=-35.0, ge=-2500.0, le=2500.0)
+    vy_mps: float = Field(default=0.0, ge=-1000.0, le=1000.0)
+    vz_mps: float = Field(default=-55.0, ge=-1500.0, le=1500.0)
+    pitch_deg: float = Field(default=10.0, ge=-90.0, le=90.0)
+    propellant_pct: float = Field(default=75.0, ge=5.0, le=100.0)
+    engine_config: int = Field(default=1, description="1, 3, or 9 Merlin engines.")
+    engine_out_index: int | None = Field(default=None, ge=0, le=8)
+    wind_east_mps: float = Field(default=6.0, ge=-45.0, le=45.0)
+    wind_north_mps: float = Field(default=-2.5, ge=-45.0, le=45.0)
+    wind_shear_scale: float = Field(default=1.0, ge=0.0, le=2.5)
+    turbulence_intensity: float = Field(default=0.35, ge=0.0, le=1.0)
+    sea_state: float = Field(default=2.4, ge=0.0, le=5.0)
+    legs_deployed: bool = Field(default=False)
+    grid_fins_deployed: bool = Field(default=True)
+    seed: int = Field(default=42, ge=0)
+
+
 class SpawnRequest(BaseModel):
     """Request payload to place the live booster into an airborne approach state."""
 
@@ -126,7 +174,7 @@ class VelocitySchema(BaseModel):
 
 
 class PropulsionSchema(BaseModel):
-    """Instantaneous variable-mass propulsion, Merlin throttle/thrust, and 2-axis TVC gimbal."""
+    """Instantaneous variable-mass propulsion, Merlin cluster, slosh, and 2-axis TVC gimbal."""
 
     total_mass_kg: float
     propellant_mass_kg: float
@@ -137,10 +185,14 @@ class PropulsionSchema(BaseModel):
     isp_s: float
     tvc_pitch_deg: float
     tvc_yaw_deg: float
+    engine_config: int = 1
+    active_engines: int = 1
+    engine_out_index: int | None = None
+    slosh_offset_m: list[float] = Field(default_factory=lambda: [0.0, 0.0])
 
 
 class AeroThermalSchema(BaseModel):
-    """Instantaneous Mach, dynamic pressure `q`, Sutton-Graves heating, and plasma sheath."""
+    """Instantaneous Mach, wind, dynamic pressure `q`, heating, soot, and plasma sheath."""
 
     mach: float
     dynamic_pressure_kpa: float
@@ -152,10 +204,14 @@ class AeroThermalSchema(BaseModel):
     plasma_index: float
     plasma_blackout: bool
     g_load_axial: float
+    wind_enu_mps: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])
+    wind_gust_mps: float = 0.0
+    soot_index: float = 0.0
+    prandtl_glauert_index: float = 0.0
 
 
 class ControlSurfacesSchema(BaseModel):
-    """Instantaneous 4 Grid-Fin deflections/deployment and 4 Landing-Leg states."""
+    """Instantaneous 4 Grid Fins, 6 cold-gas N2 RCS channels, and 4 Crush-Core Legs."""
 
     grid_fins_deg: list[float]
     grid_fins_state: str = "DEPLOYED"
@@ -163,6 +219,20 @@ class ControlSurfacesSchema(BaseModel):
     legs_state: str
     legs_deploy_progress: float
     leg_contacts: list[bool]
+    rcs_thrusters: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    leg_crush_pct: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0, 0.0])
+    crush_core_tripped: bool = False
+
+
+class OceanDeckSchema(BaseModel):
+    """Synchronized 6-DoF Atlantic Ocean ASDS-01 barge pose & target pad state."""
+
+    target_pad: str = "LZ-1"
+    sea_state: float = 2.4
+    heave_m: float = 0.0
+    roll_rad: float = 0.0
+    pitch_rad: float = 0.0
+    deck_z_m: float = 0.36
 
 
 class ImuSchema(BaseModel):
@@ -228,11 +298,13 @@ class LandingQualitySchema(BaseModel):
 
 
 class PerformanceSchema(BaseModel):
-    """Simulator real-time health diagnostics (RTF, physics Hz, camera FPS)."""
+    """Simulator real-time health diagnostics (RTF, physics Hz, camera FPS, streaming)."""
 
     sim_rtf: float = 0.0
     physics_hz: float = 0.0
     camera_fps: float = 0.0
+    jpeg_quality: int = 80
+    telemetry_encoding: str = "json"
 
 
 class TelemetryFrameSchema(BaseModel):
@@ -257,6 +329,7 @@ class TelemetryFrameSchema(BaseModel):
     safety: RangeSafetySchema
     last_landing: LandingQualitySchema | None = None
     performance: PerformanceSchema = Field(default_factory=PerformanceSchema)
+    ocean_deck: OceanDeckSchema = Field(default_factory=OceanDeckSchema)
     fiducials: list[PadFiducialSchema]
 
 

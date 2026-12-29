@@ -173,6 +173,10 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "isp_s": prop.isp_s,
             "tvc_pitch_deg": prop.tvc_pitch_deg,
             "tvc_yaw_deg": prop.tvc_yaw_deg,
+            "engine_config": prop.engine_config,
+            "active_engines": prop.active_engines,
+            "engine_out_index": prop.engine_out_index,
+            "slosh_offset_m": list(prop.slosh_offset_m),
         },
         "aerothermal": {
             "mach": aero.mach,
@@ -185,6 +189,10 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "plasma_index": aero.plasma_index,
             "plasma_blackout": aero.plasma_blackout,
             "g_load_axial": aero.g_load_axial,
+            "wind_enu_mps": list(aero.wind_enu_mps),
+            "wind_gust_mps": aero.wind_gust_mps,
+            "soot_index": aero.soot_index,
+            "prandtl_glauert_index": aero.prandtl_glauert_index,
         },
         "surfaces": {
             "grid_fins_deg": list(surf.grid_fins_deg),
@@ -193,6 +201,9 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "legs_state": surf.legs_state.value,
             "legs_deploy_progress": surf.legs_deploy_progress,
             "leg_contacts": list(surf.leg_contacts),
+            "rcs_thrusters": list(surf.rcs_thrusters),
+            "leg_crush_pct": list(surf.leg_crush_pct),
+            "crush_core_tripped": surf.crush_core_tripped,
         },
         "imu": {
             "ax": round(acc.x, 4),
@@ -246,6 +257,16 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "sim_rtf": snapshot.performance.sim_rtf,
             "physics_hz": snapshot.performance.physics_hz,
             "camera_fps": snapshot.performance.camera_fps,
+            "jpeg_quality": snapshot.performance.jpeg_quality,
+            "telemetry_encoding": snapshot.performance.telemetry_encoding,
+        },
+        "ocean_deck": {
+            "target_pad": snapshot.ocean_deck.target_pad,
+            "sea_state": snapshot.ocean_deck.sea_state,
+            "heave_m": snapshot.ocean_deck.heave_m,
+            "roll_rad": snapshot.ocean_deck.roll_rad,
+            "pitch_rad": snapshot.ocean_deck.pitch_rad,
+            "deck_z_m": snapshot.ocean_deck.deck_z_m,
         },
         "fiducials": [
             {
