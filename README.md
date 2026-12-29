@@ -4,7 +4,7 @@
 
 **Autonomous Orbital Rocket Booster Recovery Sandbox — Inspired by SpaceX Falcon 9 Block 5**
 
-[![Status: Sandbox Ready](https://img.shields.io/badge/Status-Active%20Sandbox-1F51FF?style=for-the-badge)](./README.md#roadmap--engineering-phases)
+[![Status: Heavy Development](https://img.shields.io/badge/Status-Heavy%20Development-F59E0B?style=for-the-badge)](./README.md#roadmap--engineering-phases)
 [![MuJoCo](https://img.shields.io/badge/MuJoCo-3.2%2B%206--DoF-0F52BA?style=for-the-badge)](https://mujoco.org/)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-WebSocket%20%2B%20MsgPack-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -18,7 +18,7 @@
 
 <br />
 
-`BoosterLanding-Sim` (`booster_landing_sim`) is an OS-agnostic, reproducible **6-DoF autonomous rocket landing experimentation sandbox** modeled after the **SpaceX Falcon 9 Block 5** orbital recovery profile. Designed as an end-to-end research and engineering testbed, it unites high-fidelity **MuJoCo** rigid-body physics, atmospheric reentry aerothermodynamics and plasma blackout, multi-scale **Computer Vision** landing-pad recognition, a planet-scale **Three.js** digital twin, and disciplined **MLOps** telemetry pipelines to train, benchmark, and audit **Reinforcement Learning (`PPO` / `SAC` / `Residual RL`)** and **Convex Optimal Control (`G-FOLD`)** landing policies across both terrestrial (`LZ-1`) and 6-DoF ocean droneship (`ASDS-01`) recovery targets.
+`BoosterLanding-Sim` is an OS-agnostic, reproducible **6-DoF autonomous rocket landing experimentation sandbox** modeled after the **SpaceX Falcon 9 Block 5** orbital recovery profile. Designed as an end-to-end research and engineering testbed, it unites high-fidelity **MuJoCo** rigid-body physics, atmospheric reentry aerothermodynamics and plasma blackout, multi-scale **Computer Vision** landing-pad recognition, a planet-scale **Three.js** digital twin, and disciplined **MLOps** telemetry pipelines to train, benchmark, and audit **Reinforcement Learning (`PPO` / `SAC` / `Residual RL`)** and **Convex Optimal Control (`G-FOLD`)** landing policies across both terrestrial (`LZ-1`) and 6-DoF ocean droneship (`ASDS-01`) recovery targets.
 
 <br />
 
@@ -27,6 +27,9 @@
 **[Watch the Full Walkthrough Video (`media/demo.mp4`)](./media/demo.mp4)** · **[Quick Start](#quick-start--launch)** · **[Visual Showcase](#visual-showcase--screenshots)** · **[Engineering Roadmap](#roadmap--engineering-phases)**
 
 </div>
+
+> [!WARNING]
+> **Active & Heavy Development:** `BoosterLanding-Sim` is currently under heavy, active development. The 6-DoF MuJoCo simulation core, 3D Digital Twin, and 4-screen Mission Control cockpit are functional, while advanced GNC (`G-FOLD`), Vision-in-the-Loop, Reinforcement Learning (`PPO` / `SAC` / `Residual RL`), and MLOps qualification pipelines are still being built out. APIs, WebSocket telemetry schemas, physics parameters, and flight-plan formats are evolving rapidly and may introduce breaking changes between phases.
 
 ---
 
