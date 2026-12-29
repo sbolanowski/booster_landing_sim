@@ -79,7 +79,7 @@ function buildNavBallTexture(): THREE.CanvasTexture {
     knockoutFill?: string
   ) => {
     const y = latToY(latDeg);
-    const cosLat = Math.max(0.32, Math.cos((latDeg * Math.PI) / 180));
+    const cosLat = Math.max(0.44, Math.cos((latDeg * Math.PI) / 180));
     const scaleX = 1 / cosLat;
 
     ctx.save();

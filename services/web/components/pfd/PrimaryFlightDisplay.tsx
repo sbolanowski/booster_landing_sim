@@ -167,10 +167,10 @@ export function PrimaryFlightDisplay({
         </span>
       </div>
 
-      {/* Main Clean Integrated NavBall Housing */}
+      {/* Main Clean Integrated NavBall Housing (Exact VB_W/VB_H ratio so sphere stays 1:1) */}
       <div
-        className="relative mx-auto w-full select-none"
-        style={{ aspectRatio: `${VB_W} / ${VB_H}`, maxHeight: "368px" }}
+        className="relative mx-auto w-full max-w-[426px] select-none"
+        style={{ aspectRatio: `${VB_W} / ${VB_H}` }}
       >
         <svg viewBox={`0 0 ${VB_W} ${VB_H}`} className="absolute inset-0 h-full w-full">
           {/* Outer Sleek Structural Housing Ring */}
