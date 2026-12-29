@@ -18,7 +18,9 @@ interface TopAvionicsBarProps {
   cmdWsConnected: boolean;
   cmdLatencyMs: number | null;
   telemWsConnected: boolean;
+  telemetryEncoding?: "msgpack" | "json";
   camWsConnected: boolean;
+  onOpenMissionBuilder?: () => void;
 }
 
 /** Top SpaceX Mission Control bar with LOX/RP-1 propellant gauge, ARM PROPULSION, and FTS caution. */
@@ -32,7 +34,9 @@ export function TopAvionicsBar({
   cmdWsConnected,
   cmdLatencyMs,
   telemWsConnected,
+  telemetryEncoding = "msgpack",
   camWsConnected,
+  onOpenMissionBuilder,
 }: TopAvionicsBarProps) {
   const isReplayScreen = screen === "replay";
   const propulsionArmed = liveTelemetry?.safety.propulsion_armed ?? false;
@@ -176,11 +180,11 @@ export function TopAvionicsBar({
               }`}
               title={
                 activeTelemetry?.performance
-                  ? `Sim RTF: ${activeTelemetry.performance.sim_rtf.toFixed(2)}x | Physics: ${activeTelemetry.performance.physics_hz.toFixed(0)} Hz`
+                  ? `Wire: ${telemetryEncoding.toUpperCase()} | Sim RTF: ${activeTelemetry.performance.sim_rtf.toFixed(2)}x | Physics: ${activeTelemetry.performance.physics_hz.toFixed(0)} Hz`
                   : "Telemetry WebSocket stream"
               }
             >
-              TEL
+              {telemetryEncoding === "msgpack" && telemWsConnected ? "BIN" : "TEL"}
             </span>
             <span
               className={`rounded border px-1.5 py-0.5 ${
@@ -190,13 +194,24 @@ export function TopAvionicsBar({
               }`}
               title={
                 activeTelemetry?.performance
-                  ? `OSMesa Camera: ${activeTelemetry.performance.camera_fps.toFixed(1)} fps`
+                  ? `OSMesa Camera: ${activeTelemetry.performance.camera_fps.toFixed(1)} fps | Adaptive JPEG Q${activeTelemetry.performance.jpeg_quality ?? 80}`
                   : "Dual-camera WebSocket stream"
               }
             >
               CAM
             </span>
           </>
+        )}
+
+        {onOpenMissionBuilder && !isReplayOnly && (
+          <button
+            type="button"
+            onClick={onOpenMissionBuilder}
+            title="Configure custom Mission Builder scenario (altitude, wind, sea state, faults)"
+            className="rounded border border-neon/70 bg-neon/20 px-2 py-1 text-[9.5px] font-bold text-white transition hover:bg-neon/40"
+          >
+            + Builder
+          </button>
         )}
 
         <Link

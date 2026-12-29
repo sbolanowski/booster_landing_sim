@@ -1,5 +1,6 @@
 "use client";
 
+import { decode as decodeMsgpack } from "@msgpack/msgpack";
 import { useEffect, useState } from "react";
 
 import { fetchHealth, fetchPublicConfig } from "@/lib/apiClient";
@@ -20,6 +21,7 @@ export interface LiveStreamsState {
   config: PublicConfig | null;
   isReplayOnly: boolean;
   telemWsConnected: boolean;
+  telemetryEncoding: "msgpack" | "json";
   camWsConnected: boolean;
   liveTelemetry: TelemetryFrame | null;
   liveHistory: TelemetryFrame[];
@@ -31,6 +33,7 @@ export function useLiveStreams(): LiveStreamsState {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [telemWsConnected, setTelemWsConnected] = useState(false);
+  const [telemetryEncoding, setTelemetryEncoding] = useState<"msgpack" | "json">("msgpack");
   const [camWsConnected, setCamWsConnected] = useState(false);
   const [liveTelemetry, setLiveTelemetry] = useState<TelemetryFrame | null>(null);
   const [liveHistory, setLiveHistory] = useState<TelemetryFrame[]>([]);
@@ -81,7 +84,8 @@ export function useLiveStreams(): LiveStreamsState {
 
     const connectTelemetry = () => {
       if (closed) return;
-      telemWs = new WebSocket(`${DEFAULT_WS_BASE_URL}/ws/telemetry`);
+      telemWs = new WebSocket(`${DEFAULT_WS_BASE_URL}/ws/telemetry?format=msgpack`);
+      telemWs.binaryType = "arraybuffer";
       telemWs.onopen = () => setTelemWsConnected(true);
       telemWs.onclose = () => {
         setTelemWsConnected(false);
@@ -91,7 +95,14 @@ export function useLiveStreams(): LiveStreamsState {
       };
       telemWs.onmessage = (event) => {
         try {
-          const frame = JSON.parse(String(event.data)) as TelemetryFrame;
+          let frame: TelemetryFrame;
+          if (event.data instanceof ArrayBuffer) {
+            frame = decodeMsgpack(new Uint8Array(event.data)) as TelemetryFrame;
+            setTelemetryEncoding("msgpack");
+          } else {
+            frame = JSON.parse(String(event.data)) as TelemetryFrame;
+            setTelemetryEncoding("json");
+          }
           setLiveTelemetry(frame);
           setLiveHistory((prev) => {
             if (prev.length > 0 && prev[prev.length - 1].run_id !== frame.run_id) {
@@ -145,6 +156,7 @@ export function useLiveStreams(): LiveStreamsState {
     config,
     isReplayOnly,
     telemWsConnected,
+    telemetryEncoding,
     camWsConnected,
     liveTelemetry,
     liveHistory,

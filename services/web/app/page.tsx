@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { BoosterViewport3D } from "@/components/arena/BoosterViewport3D";
+import { MissionBuilderModal } from "@/components/builder/MissionBuilderModal";
 import { CompactFlightDeck } from "@/components/controls/CompactFlightDeck";
 import { SpaceXReentryHud } from "@/components/hud/SpaceXReentryHud";
 import { TopAvionicsBar, type CockpitScreen } from "@/components/layout/TopAvionicsBar";
@@ -23,6 +24,7 @@ import { useReplayPlayer } from "@/lib/hooks/useReplayPlayer";
 export default function CockpitPage() {
   const [screen, setScreen] = useState<CockpitScreen>("arena");
   const [showBellyPip, setShowBellyPip] = useState(true);
+  const [builderOpen, setBuilderOpen] = useState(false);
 
   const live = useLiveStreams();
   const isReplayScreen = screen === "replay";
@@ -92,7 +94,9 @@ export default function CockpitPage() {
         cmdWsConnected={control.wsConnected}
         cmdLatencyMs={control.latencyMs}
         telemWsConnected={live.telemWsConnected}
+        telemetryEncoding={live.telemetryEncoding}
         camWsConnected={live.camWsConnected}
+        onOpenMissionBuilder={() => setBuilderOpen(true)}
       />
 
       <main className="min-h-0 flex-1 overflow-hidden">
@@ -188,6 +192,19 @@ export default function CockpitPage() {
 
         {screen === "replay" && <ReplayView config={live.config} replay={replay} />}
       </main>
+
+      <MissionBuilderModal
+        open={builderOpen}
+        isReplayOnly={live.isReplayOnly}
+        onClose={() => setBuilderOpen(false)}
+        onLaunchedLive={() => setScreen("arena")}
+        onSimulatedReplay={(summary) => {
+          setScreen("replay");
+          void replay.refreshEpisodes().then(() => {
+            replay.selectEpisode(summary.run_id);
+          });
+        }}
+      />
     </div>
   );
 }

@@ -3,7 +3,12 @@
 import { useState } from "react";
 
 import { MasterCautionButton } from "@/components/controls/MasterCautionButton";
-import { resetEpisode, setPropulsionArmed, setRecordingState } from "@/lib/apiClient";
+import {
+  resetEpisode,
+  setPropulsionArmed,
+  setPropulsionConfig,
+  setRecordingState,
+} from "@/lib/apiClient";
 import type { BoosterCommandPayload, PublicConfig, TelemetryFrame } from "@/lib/contracts";
 import type { BoosterControlState } from "@/lib/hooks/useBoosterControl";
 
@@ -56,6 +61,34 @@ export function CompactFlightDeck({
 
   const actualThrottlePct = Math.round((telemetry?.propulsion.throttle ?? 0) * 100);
   const thrustKn = telemetry?.propulsion.thrust_kn ?? 0;
+  const engineConfig = (telemetry?.propulsion.engine_config ?? 1) as 1 | 3 | 9;
+  const activeEngines = telemetry?.propulsion.active_engines ?? engineConfig;
+  const engineOutIndex = telemetry?.propulsion.engine_out_index ?? null;
+  const crushTripped = telemetry?.surfaces.crush_core_tripped ?? false;
+  const windVec = telemetry?.aerothermal.wind_enu_mps ?? [0, 0, 0];
+  const windSpeedMps = Math.hypot(windVec[0] ?? 0, windVec[1] ?? 0);
+
+  const handleEngineCluster = async (nextCfg: 1 | 3 | 9) => {
+    if (disabled) return;
+    setBusy("eng");
+    try {
+      await setPropulsionConfig(nextCfg, nextCfg === 1 ? null : engineOutIndex);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleToggleEngineOut = async () => {
+    if (disabled) return;
+    setBusy("eng");
+    try {
+      const targetCfg: 1 | 3 | 9 = engineConfig === 1 ? 3 : engineConfig;
+      const nextOut = engineOutIndex === null ? 1 : null;
+      await setPropulsionConfig(targetCfg, nextOut);
+    } finally {
+      setBusy(null);
+    }
+  };
 
   const bindHold = (vec: BoosterCommandPayload) => ({
     onPointerDown: (e: React.PointerEvent<HTMLButtonElement>) => {
@@ -298,6 +331,59 @@ export function CompactFlightDeck({
         >
           ■ MECO CUT (X)
         </button>
+      </div>
+
+      {/* Merlin 1 / 3 / 9 Cluster Selector + Engine-Out Fault Injection + Live Wind/Crush */}
+      <div className="flex items-center justify-between gap-1 rounded-lg border border-sapphire/40 bg-black/90 px-1.5 py-1">
+        <div className="flex items-center gap-1">
+          <span className="text-[8px] font-bold uppercase tracking-wider text-slate-400">
+            ENG
+          </span>
+          {([1, 3, 9] as const).map((cnt) => (
+            <button
+              key={cnt}
+              type="button"
+              disabled={disabled || busy === "eng"}
+              onClick={() => void handleEngineCluster(cnt)}
+              title={`Configure ${cnt} active Merlin 1D engine(s)`}
+              className={`rounded border px-1.5 py-0.5 font-mono text-[8.5px] font-extrabold transition disabled:opacity-35 ${
+                engineConfig === cnt
+                  ? "border-neon bg-neon text-white shadow-[0_0_6px_rgba(31,81,255,0.5)]"
+                  : "border-sapphire/40 bg-cockpit-panel text-slate-300 hover:border-neon hover:text-white"
+              }`}
+            >
+              {cnt}M
+            </button>
+          ))}
+          <button
+            type="button"
+            disabled={disabled || busy === "eng"}
+            onClick={() => void handleToggleEngineOut()}
+            title="Inject or clear an asymmetric outer Merlin Engine-Out failure"
+            className={`rounded border px-1.5 py-0.5 font-mono text-[8px] font-extrabold uppercase transition disabled:opacity-35 ${
+              engineOutIndex !== null
+                ? "border-rose-500 bg-rose-500/25 text-rose-200 animate-pulse"
+                : "border-sapphire/35 bg-cockpit-panel text-slate-400 hover:border-rose-400/60 hover:text-rose-200"
+            }`}
+          >
+            {engineOutIndex !== null ? `OUT #${engineOutIndex}` : "ENG-OUT"}
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 font-mono text-[8.5px] tabular-nums">
+          <span className="text-sky-300" title="Live 3D Dryden horizontal wind speed">
+            W {windSpeedMps.toFixed(0)}m/s
+          </span>
+          <span className="text-slate-400">{activeEngines}/{engineConfig}</span>
+          {crushTripped && (
+            <span
+              className="rounded border border-amber-400 bg-amber-500/25 px-1 text-[7.5px] font-extrabold text-amber-200"
+              title="Aluminum honeycomb leg crush-core permanently compressed (>2.2 m/s impact)"
+            >
+              CRUSH
+            </span>
+          )}
+        </div>
       </div>
 
       {/* 4 Landing Legs, 4 Titanium Grid Fins Deployment & Flight Control Attitude Override */}

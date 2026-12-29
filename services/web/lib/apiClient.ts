@@ -118,6 +118,81 @@ export function setRecordingState(
   );
 }
 
+export interface MissionScenarioPayload {
+  name: string;
+  target_pad: "LZ-1" | "ASDS-01";
+  altitude_m: number;
+  offset_east_m: number;
+  offset_north_m: number;
+  vx_mps: number;
+  vy_mps: number;
+  vz_mps: number;
+  pitch_deg: number;
+  propellant_pct: number;
+  engine_config: 1 | 3 | 9;
+  engine_out_index: number | null;
+  wind_east_mps: number;
+  wind_north_mps: number;
+  wind_shear_scale: number;
+  turbulence_intensity: number;
+  sea_state: number;
+  legs_deployed: boolean;
+  grid_fins_deployed: boolean;
+  seed: number;
+}
+
+export function setPropulsionConfig(
+  engineConfig: 1 | 3 | 9,
+  engineOutIndex: number | null
+): Promise<{ engine_config: number; active_engines: number; engine_out_index: number | null }> {
+  return fetchJson<{
+    engine_config: number;
+    active_engines: number;
+    engine_out_index: number | null;
+  }>("/api/v1/simulation/propulsion-config", {
+    method: "POST",
+    body: JSON.stringify({ engine_config: engineConfig, engine_out_index: engineOutIndex }),
+  });
+}
+
+export function setEnvironmentConfig(payload: {
+  wind_east_mps: number;
+  wind_north_mps: number;
+  wind_shear_scale: number;
+  turbulence_intensity: number;
+  sea_state: number;
+  target_pad: "LZ-1" | "ASDS-01";
+}): Promise<Record<string, unknown>> {
+  return fetchJson<Record<string, unknown>>("/api/v1/simulation/environment", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function launchMissionScenario(
+  payload: MissionScenarioPayload
+): Promise<{ launched: boolean; run_id: string; target_pad: string }> {
+  return fetchJson<{ launched: boolean; run_id: string; target_pad: string }>(
+    "/api/v1/scenarios/launch",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export function simulateMissionScenario(
+  payload: MissionScenarioPayload
+): Promise<{ simulated: boolean; summary: EpisodeSummary }> {
+  return fetchJson<{ simulated: boolean; summary: EpisodeSummary }>(
+    "/api/v1/scenarios/simulate",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
 export function fetchReplayList(): Promise<EpisodeSummary[]> {
   return fetchJson<EpisodeSummary[]>("/api/v1/replays");
 }
