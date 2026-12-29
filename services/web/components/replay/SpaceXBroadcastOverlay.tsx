@@ -4,7 +4,12 @@ import { useMemo } from "react";
 
 import { THEME_COLORS } from "@/lib/constants";
 import type { AuditEvent, EpisodeSummary, TelemetryFrame } from "@/lib/contracts";
-import { formatAltitudeDial, formatMissionClock, formatSpeedDial } from "@/lib/units";
+import {
+  formatAltitudeDial,
+  formatMissionClock,
+  formatSpeedDial,
+  getActiveMerlinEngines,
+} from "@/lib/units";
 
 interface SpaceXBroadcastOverlayProps {
   telemetry: TelemetryFrame | null;
@@ -18,7 +23,7 @@ interface TimelineNode {
   index: number;
   shortLabel: string;
   startTimeS: number;
-  tNorm: number; // Normalized [0, 1] along the curved mission arc
+  tNorm: number; // Normalized [0, 1] along the straight horizontal mission timeline
 }
 
 /** Convert verbose phase titles into crisp SpaceX webcast milestone labels. */
@@ -33,7 +38,6 @@ function toShortMilestoneLabel(rawTitle: string): string {
   if (upper.includes("GLIDE") || upper.includes("GRID-FIN")) return "AERO GLIDE";
   if (upper.includes("HOVERSLAM") || upper.includes("LANDING BURN")) return "LANDING BURN";
   if (upper.includes("TOUCHDOWN")) return "LANDING";
-  // Fallback: take first 2 words cleanly
   return upper
     .replace(/^#?\d+\.?\s*/, "")
     .split(/\s+/)
@@ -47,19 +51,6 @@ function getMissionSubtitle(runId: string | undefined): string {
   if (runId.includes("10km")) return "SUPERSONIC RTLS • 10 KM";
   if (runId.includes("2_5km")) return "RTLS ASCENT • 2.5 KM";
   return runId.toUpperCase().replace(/_/g, " ");
-}
-
-/** Compute `(x, y)` on a quadratic Bezier curve for `t in [0, 1]`. */
-function quadBezierPoint(
-  t: number,
-  p0: [number, number],
-  p1: [number, number],
-  p2: [number, number]
-): [number, number] {
-  const mt = 1 - t;
-  const x = mt * mt * p0[0] + 2 * mt * t * p1[0] + t * t * p2[0];
-  const y = mt * mt * p0[1] + 2 * mt * t * p1[1] + t * t * p2[1];
-  return [x, y];
 }
 
 /** Build a partial SVG arc path for a SpaceX-style 260° open-bottom circular gauge. */
@@ -78,7 +69,7 @@ interface BroadcastDialProps {
   label: string;
   value: string;
   unit: string;
-  fraction: number; // [0, 1]
+  fraction: number;
   accentColor?: string;
 }
 
@@ -90,7 +81,6 @@ function BroadcastDial({
   accentColor = "#ffffff",
 }: BroadcastDialProps) {
   const clamped = Math.max(0, Math.min(1, fraction));
-  // Open-bottom SpaceX webcast dial: 140° (bottom-left) clockwise through top to 400° (bottom-right)
   const startDeg = 140;
   const totalSweep = 260;
   const endDeg = startDeg + clamped * totalSweep;
@@ -98,9 +88,7 @@ function BroadcastDial({
   return (
     <div className="relative h-[86px] w-[86px] shrink-0 select-none">
       <svg viewBox="0 0 100 100" className="h-full w-full">
-        {/* Subtle dark circular face */}
         <circle cx="50" cy="50" r="44" fill="rgba(4, 9, 20, 0.55)" />
-        {/* Outer guide track */}
         <path
           d={circularArcPath(50, 50, 42, startDeg, startDeg + totalSweep)}
           fill="none"
@@ -108,7 +96,6 @@ function BroadcastDial({
           strokeWidth="3.2"
           strokeLinecap="round"
         />
-        {/* Active glowing value arc */}
         {clamped > 0.004 && (
           <path
             d={circularArcPath(50, 50, 42, startDeg, endDeg)}
@@ -140,27 +127,16 @@ interface OctawebEngineRingProps {
   armed: boolean;
 }
 
-/** Iconic SpaceX Falcon 9 9-Engine Octaweb live burn indicator ring. */
+/** Iconic SpaceX Falcon 9 9-Engine Octaweb live burn indicator ring synchronized with 3D plumes. */
 function OctawebEngineRing({ thrustKn, throttle, armed }: OctawebEngineRingProps) {
-  const firing = armed && throttle > 0.015 && thrustKn > 10;
-  // Determine active engine count: 0 (MECO), 1 (center Merlin), 3 (Boostback/Entry), 9 (Full liftoff)
-  const activeCount = !firing ? 0 : thrustKn > 4200 ? 9 : thrustKn > 980 ? 3 : 1;
-  const ringFrac = firing ? Math.max(0.08, Math.min(1, throttle / (activeCount >= 3 ? 3.2 : 1.0))) : 0;
-
-  // 8 perimeter Merlin engines + 1 center engine
+  const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
+  const ringFrac = burn.activeCount > 0 ? Math.max(0.08, Math.min(1, burn.perEngineThrottle)) : 0;
   const outerAngles = Array.from({ length: 8 }, (_, i) => (i * 45 * Math.PI) / 180);
-  // For 3-engine burn: center + Left (180°) + Right (0°)
-  const isOuterLit = (idx: number): boolean => {
-    if (activeCount >= 9) return true;
-    if (activeCount === 3) return idx === 0 || idx === 4;
-    return false;
-  };
 
   return (
     <div className="relative h-[86px] w-[86px] shrink-0 select-none">
       <svg viewBox="0 0 100 100" className="h-full w-full">
         <circle cx="50" cy="50" r="44" fill="rgba(4, 9, 20, 0.58)" />
-        {/* Outer throttle ring */}
         <circle
           cx="50"
           cy="50"
@@ -179,11 +155,10 @@ function OctawebEngineRing({ thrustKn, throttle, armed }: OctawebEngineRingProps
           />
         )}
 
-        {/* 8 Outer Octaweb Merlin Nozzles */}
         {outerAngles.map((ang, idx) => {
           const cx = 50 + Math.cos(ang) * 23.5;
           const cy = 50 + Math.sin(ang) * 23.5;
-          const lit = isOuterLit(idx);
+          const lit = burn.outerLit[idx];
           return (
             <circle
               key={idx}
@@ -197,14 +172,13 @@ function OctawebEngineRing({ thrustKn, throttle, armed }: OctawebEngineRingProps
           );
         })}
 
-        {/* Center Gimbaled Merlin 1D Nozzle */}
         <circle
           cx="50"
           cy="50"
           r="7.8"
-          fill={activeCount >= 1 ? "#ffffff" : "rgba(148, 163, 184, 0.16)"}
-          stroke={activeCount >= 1 ? THEME_COLORS.neonBlue : "rgba(148, 163, 184, 0.45)"}
-          strokeWidth={activeCount >= 1 ? "2.0" : "1.1"}
+          fill={burn.centerLit ? "#ffffff" : "rgba(148, 163, 184, 0.16)"}
+          stroke={burn.centerLit ? THEME_COLORS.neonBlue : "rgba(148, 163, 184, 0.45)"}
+          strokeWidth={burn.centerLit ? "2.0" : "1.1"}
         />
       </svg>
     </div>
@@ -213,8 +187,9 @@ function OctawebEngineRing({ thrustKn, throttle, armed }: OctawebEngineRingProps
 
 /**
  * SpaceX Falcon 9 Live Webcast Bottom Broadcast Overlay for the Replay & Flight Plans screen.
- * Displays circular SPEED (`m/s` -> `km/s`), ALTITUDE (`m` -> `km`), curved mission-phase
- * timeline arc with live `T+ HH:MM:SS` clock, G-FORCE dial, and 9-engine Octaweb indicator.
+ * Displays circular SPEED (`M/S` -> `KM/S`), ALTITUDE (`M` -> `KM`), a straight horizontal
+ * mission-phase timeline with all phase labels cleanly above the line, `T+ HH:MM:SS` clock,
+ * G-FORCE dial, and synchronized 9-engine Merlin Octaweb indicator.
  */
 export function SpaceXBroadcastOverlay({
   telemetry,
@@ -233,11 +208,11 @@ export function SpaceXBroadcastOverlay({
   const throttle = telemetry?.propulsion.throttle ?? 0;
   const armed =
     (telemetry?.safety.propulsion_armed ?? false) && !(telemetry?.safety.fts_active ?? false);
+  const burn = getActiveMerlinEngines(thrustKn, throttle, armed);
 
   const speedDial = formatSpeedDial(totalSpeedMps);
   const altDial = formatAltitudeDial(aglM);
 
-  // Mission-scaled gauge ceilings so arcs fill smoothly across 2.5 km, 10 km, and 75 km profiles
   const maxAltRef = Math.max(2500, (episode?.max_altitude_m ?? 3000) * 1.08);
   const peakMach = episode?.peak_mach ?? 0.6;
   const maxSpdRef = peakMach > 3.0 ? 2500 : peakMach > 0.9 ? 450 : 220;
@@ -255,11 +230,10 @@ export function SpaceXBroadcastOverlay({
       }));
     if (rawPhases.length === 0) return [];
 
-    // Spread nodes evenly along [0.07, 0.93] so phase labels stay spacious and readable
     const denom = Math.max(1, rawPhases.length - 1);
     return rawPhases.map((p, i) => ({
       ...p,
-      tNorm: 0.07 + (i / denom) * 0.86,
+      tNorm: 0.05 + (i / denom) * 0.90,
     }));
   }, [events]);
 
@@ -274,10 +248,8 @@ export function SpaceXBroadcastOverlay({
     return active;
   }, [timelineNodes, currentSimTimeS]);
 
-  // Map live currentSimTimeS smoothly onto the spaced node curve so the glowing progress arc
-  // crosses each milestone dot at the exact moment that phase activates!
-  const arcProgressT = useMemo(() => {
-    if (timelineNodes.length < 2) return 0.07 + progress * 0.86;
+  const lineProgressT = useMemo(() => {
+    if (timelineNodes.length < 2) return 0.05 + progress * 0.90;
     for (let i = 0; i < timelineNodes.length - 1; i++) {
       const a = timelineNodes[i];
       const b = timelineNodes[i + 1];
@@ -290,49 +262,36 @@ export function SpaceXBroadcastOverlay({
     return timelineNodes[timelineNodes.length - 1].tNorm;
   }, [timelineNodes, currentSimTimeS, progress]);
 
-  // Curved trajectory Bezier geometry inside center SVG (`viewBox="0 0 560 118"`)
-  const p0: [number, number] = [14, 96];
-  const p1: [number, number] = [280, -8];
-  const p2: [number, number] = [546, 96];
-
-  // Sample dense polyline along Bezier up to `arcProgressT` for exact smooth progress illumination
-  const activeArcPoints = useMemo(() => {
-    const steps = 48;
-    const pts: string[] = [];
-    for (let s = 0; s <= steps; s++) {
-      const t = (s / steps) * arcProgressT;
-      const [x, y] = quadBezierPoint(t, p0, p1, p2);
-      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-    }
-    return pts.join(" ");
-  }, [arcProgressT]);
-
-  const [headX, headY] = quadBezierPoint(arcProgressT, p0, p1, p2);
+  // Straight horizontal mission timeline geometry (`viewBox="0 0 560 112"`)
+  const lineStartX = 16;
+  const lineEndX = 544;
+  const lineSpanX = lineEndX - lineStartX;
+  const lineY = 44;
+  const headX = lineStartX + lineProgressT * lineSpanX;
 
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 select-none">
-      {/* Soft dark broadcast vignette blending smoothly into the 3D scene */}
       <div
-        className="relative flex w-full items-end justify-between gap-2 px-3 pb-2.5 pt-7"
+        className="relative flex w-full items-end justify-between gap-2 px-3 pb-2.5 pt-6"
         style={{
           background:
-            "linear-gradient(to top, rgba(2, 6, 16, 0.94) 0%, rgba(3, 8, 22, 0.78) 58%, rgba(2, 6, 16, 0.0) 100%)",
+            "linear-gradient(to top, rgba(2, 6, 16, 0.94) 0%, rgba(3, 8, 22, 0.80) 60%, rgba(2, 6, 16, 0.0) 100%)",
         }}
       >
-        {/* Subtle SpaceX Wing Divider Silhouette */}
+        {/* Clean SpaceX Straight Broadcast Wing Silhouette */}
         <svg
-          viewBox="0 0 1200 128"
+          viewBox="0 0 1200 126"
           preserveAspectRatio="none"
           className="pointer-events-none absolute inset-0 h-full w-full"
         >
           <path
-            d="M 0,18 L 228,18 C 254,18 272,48 310,56 L 890,56 C 928,48 946,18 972,18 L 1200,18 L 1200,128 L 0,128 Z"
-            fill="rgba(4, 10, 24, 0.52)"
+            d="M 0,18 L 222,18 L 266,44 L 934,44 L 978,18 L 1200,18 L 1200,126 L 0,126 Z"
+            fill="rgba(4, 10, 24, 0.56)"
           />
           <path
-            d="M 0,18 L 228,18 C 254,18 272,48 310,56 L 890,56 C 928,48 946,18 972,18 L 1200,18"
+            d="M 0,18 L 222,18 L 266,44 L 934,44 L 978,18 L 1200,18"
             fill="none"
-            stroke="rgba(59, 130, 246, 0.35)"
+            stroke="rgba(59, 130, 246, 0.36)"
             strokeWidth="1.2"
           />
         </svg>
@@ -360,60 +319,77 @@ export function SpaceXBroadcastOverlay({
           </span>
         </div>
 
-        {/* CENTER: Curved Mission Phase Timeline Arc + Giant SpaceX T+ HH:MM:SS Clock */}
+        {/* CENTER: Straight Horizontal Mission Timeline (All Phases Above) + T+ HH:MM:SS */}
         <div className="relative z-10 flex min-w-0 flex-1 flex-col items-center">
-          <svg viewBox="0 0 560 116" className="h-[104px] w-full max-w-[620px] overflow-visible">
-            {/* Full background orbital arc */}
-            <path
-              d={`M ${p0[0]},${p0[1]} Q ${p1[0]},${p1[1]} ${p2[0]},${p2[1]}`}
-              fill="none"
-              stroke="rgba(226, 232, 240, 0.22)"
+          <svg viewBox="0 0 560 112" className="h-[102px] w-full max-w-[640px] overflow-visible">
+            {/* Full straight background timeline track */}
+            <line
+              x1={lineStartX}
+              y1={lineY}
+              x2={lineEndX}
+              y2={lineY}
+              stroke="rgba(226, 232, 240, 0.24)"
               strokeWidth="2.0"
+              strokeLinecap="round"
             />
 
-            {/* Illuminated progress arc (Neon Blue glow + crisp white core) */}
-            <polyline
-              points={activeArcPoints}
-              fill="none"
+            {/* Illuminated straight progress bar (Neon Blue glow + crisp white core) */}
+            <line
+              x1={lineStartX}
+              y1={lineY}
+              x2={headX}
+              y2={lineY}
               stroke={THEME_COLORS.neonBlue}
               strokeWidth="5.0"
               strokeOpacity="0.45"
               strokeLinecap="round"
             />
-            <polyline
-              points={activeArcPoints}
-              fill="none"
+            <line
+              x1={lineStartX}
+              y1={lineY}
+              x2={headX}
+              y2={lineY}
               stroke="#ffffff"
               strokeWidth="2.4"
               strokeLinecap="round"
             />
 
-            {/* Live progress cursor tick */}
-            <circle cx={headX} cy={headY} r="4.2" fill="#ffffff" stroke={THEME_COLORS.neonBlue} strokeWidth="2" />
+            {/* Live progress cursor */}
+            <circle cx={headX} cy={lineY} r="4.0" fill="#ffffff" stroke={THEME_COLORS.neonBlue} strokeWidth="2" />
 
-            {/* Flight Plan Milestone Nodes along the Curve */}
+            {/* Flight Plan Milestone Nodes — ALL labels cleanly positioned ABOVE the straight line */}
             {timelineNodes.map((node, idx) => {
-              const [nx, ny] = quadBezierPoint(node.tNorm, p0, p1, p2);
+              const nx = lineStartX + node.tNorm * lineSpanX;
               const isActive = idx === activePhaseIdx;
               const isPast = idx < activePhaseIdx;
-              // Place labels cleanly above arc (odd/center raised slightly, avoiding clock area)
-              const labelBelow = idx % 2 === 1 && idx > 0 && idx < timelineNodes.length - 1;
-              const labelY = labelBelow ? ny + 15 : ny - 11;
+              // Stagger into two clean upper tiers above the horizontal line so labels never collide
+              const upperTier = idx % 2 === 1;
+              const labelY = upperTier ? 14 : 30;
               return (
                 <g key={node.index}>
+                  {upperTier && (
+                    <line
+                      x1={nx}
+                      y1={18}
+                      x2={nx}
+                      y2={lineY - 5}
+                      stroke={isActive ? "rgba(147,197,253,0.75)" : "rgba(148,163,184,0.28)"}
+                      strokeWidth="1"
+                    />
+                  )}
                   {isActive && (
                     <circle
                       cx={nx}
-                      cy={ny}
+                      cy={lineY}
                       r="7.5"
-                      fill="rgba(31, 81, 255, 0.32)"
+                      fill="rgba(31, 81, 255, 0.34)"
                       stroke={THEME_COLORS.neonBlueBright}
                       strokeWidth="1.4"
                     />
                   )}
                   <circle
                     cx={nx}
-                    cy={ny}
+                    cy={lineY}
                     r={isActive ? 4.0 : 3.0}
                     fill={isActive ? "#ffffff" : isPast ? "#93c5fd" : "#0b1326"}
                     stroke={isActive ? "#ffffff" : isPast ? "#ffffff" : "rgba(148,163,184,0.55)"}
@@ -423,11 +399,11 @@ export function SpaceXBroadcastOverlay({
                     x={nx}
                     y={labelY}
                     textAnchor="middle"
-                    fill={isActive ? "#ffffff" : isPast ? "rgba(226,232,240,0.78)" : "rgba(148,163,184,0.55)"}
-                    fontSize={isActive ? "9.2" : "7.6"}
+                    fill={isActive ? "#ffffff" : isPast ? "rgba(226,232,240,0.78)" : "rgba(148,163,184,0.58)"}
+                    fontSize={isActive ? "8.8" : "7.6"}
                     fontFamily="monospace"
                     fontWeight={isActive ? "800" : "600"}
-                    letterSpacing="0.5"
+                    letterSpacing="0.45"
                   >
                     {node.shortLabel}
                   </text>
@@ -438,7 +414,7 @@ export function SpaceXBroadcastOverlay({
             {/* Giant SpaceX Mission Elapsed Time Clock (T+ HH:MM:SS) */}
             <text
               x="280"
-              y="91"
+              y="84"
               textAnchor="middle"
               fontFamily="monospace"
               style={{ fontVariantNumeric: "tabular-nums" }}
@@ -452,7 +428,7 @@ export function SpaceXBroadcastOverlay({
             </text>
             <text
               x="280"
-              y="109"
+              y="102"
               textAnchor="middle"
               fill="rgba(147, 197, 253, 0.9)"
               fontSize="8.8"
@@ -477,8 +453,8 @@ export function SpaceXBroadcastOverlay({
             />
             <OctawebEngineRing thrustKn={thrustKn} throttle={throttle} armed={armed} />
           </div>
-          <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.22em] text-slate-300/85">
-            OCTAWEB • {thrustKn.toFixed(0)} kN
+          <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.20em] text-slate-300/85 tabular-nums">
+            {burn.activeCount}/9 MERLIN • {thrustKn.toFixed(0)} kN
           </span>
         </div>
       </div>

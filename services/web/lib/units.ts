@@ -80,3 +80,66 @@ export function formatMissionClock(seconds: number): string {
   const secs = totalSec % 60;
   return `${String(hrs).padStart(2, "0")}:${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
 }
+
+export interface MerlinOctawebBurnState {
+  activeCount: 0 | 1 | 3 | 9;
+  centerLit: boolean;
+  /** 8 perimeter Merlin 1D engines ordered every 45° starting at +X (0°). */
+  outerLit: readonly [
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+    boolean,
+  ];
+  /** Normalized per-engine thrust fraction in `[0, 1.15]` for realistic individual plume scaling. */
+  perEngineThrottle: number;
+}
+
+/**
+ * Determine which of the 9 Falcon 9 Octaweb Merlin 1D engines are currently firing:
+ * - 0 engines: MECO / cutoff
+ * - 1 engine:  Single-engine Hoverslam / landing burn (<= 950 kN) — center Merlin only
+ * - 3 engines: Boostback & Supersonic Entry Burn (950–4,200 kN) — center + 2 opposing outer bells
+ * - 9 engines: Full orbital liftoff (> 4,200 kN) — all 9 Merlin 1D engines
+ */
+export function getActiveMerlinEngines(
+  thrustKn: number,
+  throttle: number,
+  armed: boolean
+): MerlinOctawebBurnState {
+  const firing = armed && throttle > 0.015 && thrustKn > 10;
+  if (!firing) {
+    return {
+      activeCount: 0,
+      centerLit: false,
+      outerLit: [false, false, false, false, false, false, false, false],
+      perEngineThrottle: 0,
+    };
+  }
+  if (thrustKn > 4200) {
+    return {
+      activeCount: 9,
+      centerLit: true,
+      outerLit: [true, true, true, true, true, true, true, true],
+      perEngineThrottle: Math.max(0.2, Math.min(1.15, thrustKn / (9 * 850))),
+    };
+  }
+  if (thrustKn > 950) {
+    return {
+      activeCount: 3,
+      centerLit: true,
+      outerLit: [true, false, false, false, true, false, false, false],
+      perEngineThrottle: Math.max(0.22, Math.min(1.15, thrustKn / (3 * 880))),
+    };
+  }
+  return {
+    activeCount: 1,
+    centerLit: true,
+    outerLit: [false, false, false, false, false, false, false, false],
+    perEngineThrottle: Math.max(0.18, Math.min(1.1, Math.max(throttle, thrustKn / 850))),
+  };
+}
