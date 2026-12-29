@@ -21,326 +21,425 @@ interface FlightPlanDiagramProps {
   onSelectPhaseTime: (simTimeS: number) => void;
 }
 
+type PhaseIconKind =
+  | "launch"
+  | "ascent"
+  | "stage_sep"
+  | "flip"
+  | "boostback"
+  | "grid_fins"
+  | "entry_burn"
+  | "aero_glide"
+  | "landing_burn"
+  | "landing_zone";
+
 interface PhaseVisualSpec {
-  shortTop: string;
-  shortBot: string;
-  /** SVG cubic/quadratic path segment in [0..780, 0..235] upper trajectory schematic */
+  /** Concise 1–2 word SpaceX phase label shown under carousel icon & callout */
+  keyword: string;
+  icon: PhaseIconKind;
+  /** SVG path segment in 460×220 SpaceX RTLS trajectory canvas */
   arcPath: string;
-  /** Milestone node (x, y) at start/mid of segment */
+  /** Miniature booster position (x, y) on the SpaceX RTLS trajectory */
   nodeXY: [number, number];
-  /** Label offset (dx, dy) relative to nodeXY */
-  labelOffset: [number, number];
-  /** True for powered Merlin burn segments, false for dashed ballistic/glide coast */
+  /** Angle (deg) of miniature booster on the trajectory (0 = upright) */
+  angleDeg: number;
+  /** Callout text anchor side & target (x, y) in expanded poster view */
+  calloutSide: "left" | "right";
+  calloutXY: [number, number];
   isBurn: boolean;
-  /** Booster silhouette rotation in degrees (0 = vertical upright, + = right/East, - = left/West) */
-  boosterAngleDeg: number;
-  hasPlume: boolean;
-  hasBowShock?: boolean;
-  hasFlipArrows?: boolean;
-  legsDeployed?: boolean;
-  onPadGround?: boolean;
 }
 
 const ASCENT_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
-    shortTop: "LIFTOFF",
-    shortBot: "TOWER CLEAR",
-    arcPath: "M 156 128 C 170 118, 188 108, 212 98",
-    nodeXY: [156, 128],
-    labelOffset: [16, 18],
+    keyword: "LAUNCH",
+    icon: "launch",
+    arcPath: "M 66 196 C 67 166, 76 138, 96 116",
+    nodeXY: [66, 186],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [108, 184],
     isBurn: true,
-    boosterAngleDeg: 0,
-    hasPlume: true,
-    legsDeployed: false,
-    onPadGround: true,
   },
   {
-    shortTop: "EASTWARD",
-    shortBot: "GRAVITY TURN",
-    arcPath: "M 212 98 C 262 76, 322 64, 386 60",
-    nodeXY: [212, 98],
-    labelOffset: [0, -14],
+    keyword: "ASCENT",
+    icon: "ascent",
+    arcPath: "M 96 116 C 122 92, 160 76, 204 66",
+    nodeXY: [128, 98],
+    angleDeg: 52,
+    calloutSide: "left",
+    calloutXY: [58, 98],
     isBurn: true,
-    boosterAngleDeg: 20,
-    hasPlume: true,
   },
   {
-    shortTop: "MECO &",
-    shortBot: "APOGEE COAST",
-    arcPath: "M 386 60 C 460 56, 535 64, 598 84",
-    nodeXY: [386, 60],
-    labelOffset: [0, -13],
+    keyword: "APOGEE",
+    icon: "flip",
+    arcPath: "M 204 66 C 258 54, 314 50, 336 56",
+    nodeXY: [272, 54],
+    angleDeg: 74,
+    calloutSide: "left",
+    calloutXY: [192, 46],
     isBurn: false,
-    boosterAngleDeg: 32,
-    hasPlume: false,
   },
   {
-    shortTop: "OVR RTLS",
-    shortBot: "BOOSTBACK",
-    arcPath: "M 598 84 C 668 106, 672 152, 592 172",
-    nodeXY: [648, 126],
-    labelOffset: [18, 4],
+    keyword: "BOOSTBACK",
+    icon: "boostback",
+    arcPath: "M 336 56 C 354 34, 334 14, 294 22 C 266 28, 246 48, 232 76",
+    nodeXY: [324, 26],
+    angleDeg: -145,
+    calloutSide: "right",
+    calloutXY: [370, 22],
     isBurn: true,
-    boosterAngleDeg: -42,
-    hasPlume: true,
-    hasFlipArrows: true,
   },
   {
-    shortTop: "GRID-FIN",
-    shortBot: "AERO GLIDE",
-    arcPath: "M 592 172 C 504 192, 405 194, 314 182",
-    nodeXY: [592, 172],
-    labelOffset: [8, 18],
+    keyword: "GRID FINS",
+    icon: "grid_fins",
+    arcPath: "M 232 76 C 218 102, 212 126, 210 148",
+    nodeXY: [222, 102],
+    angleDeg: 14,
+    calloutSide: "left",
+    calloutXY: [148, 102],
     isBurn: false,
-    boosterAngleDeg: 26,
-    hasPlume: false,
-    hasBowShock: true,
   },
   {
-    shortTop: "HOVERSLAM",
-    shortBot: "LANDING BURN",
-    arcPath: "M 314 182 C 258 174, 216 162, 182 146",
-    nodeXY: [314, 182],
-    labelOffset: [0, 18],
+    keyword: "LANDING BURN",
+    icon: "landing_burn",
+    arcPath: "M 210 148 L 210 186",
+    nodeXY: [210, 164],
+    angleDeg: -10,
+    calloutSide: "right",
+    calloutXY: [262, 164],
     isBurn: true,
-    boosterAngleDeg: 6,
-    hasPlume: true,
-    legsDeployed: true,
   },
   {
-    shortTop: "LZ-1 PAD",
-    shortBot: "LANDING",
-    arcPath: "M 182 146 C 170 140, 162 136, 154 132",
-    nodeXY: [182, 146],
-    labelOffset: [-4, 20],
+    keyword: "LZ-1 PAD",
+    icon: "landing_zone",
+    arcPath: "M 210 186 L 210 202",
+    nodeXY: [210, 198],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [262, 198],
     isBurn: false,
-    boosterAngleDeg: 0,
-    hasPlume: false,
-    legsDeployed: true,
-    onPadGround: true,
   },
 ];
 
 const F9_REENTRY_75KM_SPECS: ReadonlyArray<PhaseVisualSpec> = [
   {
-    shortTop: "STAGE SEP",
-    shortBot: "OVR 180° FLIP",
-    arcPath: "M 274 74 C 326 60, 382 56, 438 58",
-    nodeXY: [274, 74],
-    labelOffset: [-8, -14],
+    keyword: "STAGE SEP",
+    icon: "stage_sep",
+    arcPath: "M 196 76 C 244 64, 304 54, 334 54",
+    nodeXY: [232, 68],
+    angleDeg: 68,
+    calloutSide: "left",
+    calloutXY: [140, 66],
     isBurn: false,
-    boosterAngleDeg: 72,
-    hasPlume: false,
-    hasFlipArrows: true,
   },
   {
-    shortTop: "3-ENGINE",
-    shortBot: "BOOSTBACK",
-    arcPath: "M 438 58 C 566 62, 676 96, 652 142 C 638 166, 606 174, 574 178",
-    nodeXY: [656, 126],
-    labelOffset: [18, 4],
+    keyword: "BOOSTBACK",
+    icon: "boostback",
+    arcPath: "M 334 54 C 354 32, 334 14, 294 22 C 272 26, 254 40, 242 58",
+    nodeXY: [324, 26],
+    angleDeg: -145,
+    calloutSide: "right",
+    calloutXY: [370, 22],
     isBurn: true,
-    boosterAngleDeg: -84,
-    hasPlume: true,
   },
   {
-    shortTop: "90KM COAST",
-    shortBot: "TPS ALIGN",
-    arcPath: "M 574 178 C 526 184, 482 186, 438 186",
-    nodeXY: [574, 178],
-    labelOffset: [6, 18],
+    keyword: "GRID FINS",
+    icon: "grid_fins",
+    arcPath: "M 242 58 C 224 80, 214 98, 210 116",
+    nodeXY: [234, 68],
+    angleDeg: 24,
+    calloutSide: "left",
+    calloutXY: [152, 46],
     isBurn: false,
-    boosterAngleDeg: 38,
-    hasPlume: false,
   },
   {
-    shortTop: "ENTRY BURN",
-    shortBot: "& PLASMA",
-    arcPath: "M 438 186 C 392 186, 352 182, 312 176",
-    nodeXY: [438, 186],
-    labelOffset: [0, 18],
+    keyword: "ENTRY BURN",
+    icon: "entry_burn",
+    arcPath: "M 210 116 L 210 140",
+    nodeXY: [210, 122],
+    angleDeg: 6,
+    calloutSide: "right",
+    calloutXY: [262, 124],
     isBurn: true,
-    boosterAngleDeg: 36,
-    hasPlume: true,
-    hasBowShock: true,
   },
   {
-    shortTop: "MAX-Q GLIDE",
-    shortBot: "GRID FINS",
-    arcPath: "M 312 176 C 272 170, 238 162, 208 152",
-    nodeXY: [312, 176],
-    labelOffset: [-2, 18],
+    keyword: "AERO GLIDE",
+    icon: "aero_glide",
+    arcPath: "M 210 140 L 210 164",
+    nodeXY: [210, 151],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [262, 151],
     isBurn: false,
-    boosterAngleDeg: 22,
-    hasPlume: false,
-    hasBowShock: true,
   },
   {
-    shortTop: "HOVERSLAM",
-    shortBot: "& 4-LEGS",
-    arcPath: "M 208 152 C 190 146, 176 140, 165 136",
-    nodeXY: [208, 152],
-    labelOffset: [-6, 19],
+    keyword: "LANDING BURN",
+    icon: "landing_burn",
+    arcPath: "M 210 164 L 210 188",
+    nodeXY: [210, 176],
+    angleDeg: -12,
+    calloutSide: "right",
+    calloutXY: [262, 176],
     isBurn: true,
-    boosterAngleDeg: 4,
-    hasPlume: true,
-    legsDeployed: true,
   },
   {
-    shortTop: "LZ-1 PAD",
-    shortBot: "LANDING",
-    arcPath: "M 165 136 L 154 132",
-    nodeXY: [154, 132],
-    labelOffset: [-20, 16],
+    keyword: "LZ-1 PAD",
+    icon: "landing_zone",
+    arcPath: "M 210 188 L 210 202",
+    nodeXY: [210, 198],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [262, 198],
     isBurn: false,
-    boosterAngleDeg: 0,
-    hasPlume: false,
-    legsDeployed: true,
-    onPadGround: true,
   },
 ];
 
-function formatMissionClock(sec: number): string {
+function formatShortTime(sec: number): string {
   const total = Math.max(0, Math.round(sec));
   const mm = Math.floor(total / 60);
   const ss = total % 60;
-  return `00:${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
+  return `T+${String(mm).padStart(2, "0")}:${String(ss).padStart(2, "0")}`;
 }
 
-function getDiagramHeader(runId: string): { title: string; apexLabel: string } {
-  if (runId === "demo_f9_reentry_75km") {
-    return {
-      title: "FALCON 9 RTLS TRAJECTORY • 75 KM / 8,000 KM/H",
-      apexLabel: "90 KM APOGEE • 124 KM EAST",
-    };
-  }
-  if (runId === "demo_rtls_10km_high_alt") {
-    return {
-      title: "FALCON 9 RTLS TRAJECTORY • 10 KM SUPERSONIC",
-      apexLabel: "10.0 KM APOGEE • 4.5 KM EAST",
-    };
-  }
-  if (runId === "demo_rtls_2_5km_east") {
-    return {
-      title: "FALCON 9 RTLS TRAJECTORY • 2.5 KM EAST",
-      apexLabel: "2.5 KM APOGEE • 1.4 KM EAST",
-    };
-  }
-  return {
-    title: "FALCON 9 BOOSTER FLIGHT TRAJECTORY",
-    apexLabel: "DOWNRANGE APOGEE",
-  };
-}
-
-/** Technical SpaceX line-art Falcon 9 Block 5 first-stage booster silhouette. */
-function BoosterSilhouette({
-  x,
-  y,
-  spec,
-  isActive,
-  isPast,
+/** Crisp SpaceX monochrome + Neon Blue technical phase icon for the 3-card carousel. */
+function PhaseCarouselIcon({
+  kind,
+  active,
 }: {
-  x: number;
-  y: number;
-  spec: PhaseVisualSpec;
-  isActive: boolean;
-  isPast: boolean;
+  kind: PhaseIconKind;
+  active: boolean;
 }) {
-  const stroke = isActive ? "#60a5fa" : isPast ? "#94a3b8" : "#64748b";
-  const bodyFill = isActive ? "rgba(31, 81, 255, 0.22)" : "#070d19";
-  const interstageFill = isActive ? THEME_COLORS.neonBlue : "#1e293b";
-  const plumeStroke = isActive ? "#93c5fd" : "#64748b";
+  const bodyStroke = active ? "#ffffff" : "#cbd5e1";
+  const bodyFill = active ? "#e2e8f0" : "#94a3b8";
+  const interstageFill = active ? THEME_COLORS.neonBlue : "#334155";
+  const accent = active ? "#60a5fa" : "#64748b";
+  const flame = active ? "#38bdf8" : "#94a3b8";
+
+  const showFinsOut =
+    kind === "grid_fins" ||
+    kind === "entry_burn" ||
+    kind === "aero_glide" ||
+    kind === "landing_burn" ||
+    kind === "landing_zone";
+  const showLegsOut = kind === "landing_burn" || kind === "landing_zone";
+  const showPlume =
+    kind === "launch" ||
+    kind === "ascent" ||
+    kind === "boostback" ||
+    kind === "entry_burn" ||
+    kind === "landing_burn";
+
+  const rotDeg =
+    kind === "ascent"
+      ? 36
+      : kind === "stage_sep"
+        ? 56
+        : kind === "flip"
+          ? -48
+          : kind === "boostback"
+            ? -138
+            : kind === "grid_fins"
+              ? 18
+              : kind === "landing_burn"
+                ? -11
+                : 0;
 
   return (
-    <g transform={`translate(${x}, ${y})`}>
-      {/* Pad ground line when on LZ-1 */}
-      {spec.onPadGround && (
+    <svg viewBox="0 0 64 56" className={active ? "h-12 w-14" : "h-10 w-12"}>
+      {/* Launch exhaust cloud + dotted pad ring */}
+      {kind === "launch" && (
+        <g>
+          <ellipse
+            cx="32"
+            cy="49"
+            rx="22"
+            ry="3.6"
+            fill="none"
+            stroke={accent}
+            strokeWidth="1"
+            strokeDasharray="1.8 2"
+          />
+          <path
+            d="M 18 48 C 18 42, 24 41, 28 42 C 30 38, 34 38, 36 42 C 40 41, 46 42, 46 48 Z"
+            fill={active ? "rgba(96,165,250,0.28)" : "rgba(148,163,184,0.22)"}
+          />
+        </g>
+      )}
+
+      {/* Dotted circular LZ-1 landing zone ellipse */}
+      {kind === "landing_zone" && (
+        <ellipse
+          cx="32"
+          cy="47.5"
+          rx="22"
+          ry="4"
+          fill="none"
+          stroke={active ? "#60a5fa" : "#94a3b8"}
+          strokeWidth={active ? "1.3" : "1"}
+          strokeDasharray="2 2"
+        />
+      )}
+
+      {/* Iconic SpaceX parabolic Entry Burn bow-shock U-curve */}
+      {kind === "entry_burn" && (
+        <g fill="none" stroke={accent} strokeLinecap="round">
+          <path d="M 16 18 C 18 44, 24 50, 32 50 C 40 50, 46 44, 48 18" strokeWidth="1.3" />
+          <path
+            d="M 21 30 C 23 44, 27 47, 32 47 C 37 47, 41 44, 43 30"
+            strokeWidth="0.9"
+            opacity="0.65"
+          />
+        </g>
+      )}
+
+      {/* Circular flip / stage-sep rotation arrow */}
+      {(kind === "flip" || kind === "stage_sep") && (
+        <g fill="none" stroke={accent} strokeWidth="1.15">
+          <path d="M 17 18 A 17 17 0 1 1 20 40" strokeDasharray={kind === "stage_sep" ? "2.5 2" : undefined} />
+          <polygon points="15,19 20,16 19,22" fill={accent} stroke="none" />
+        </g>
+      )}
+
+      {/* Grid-fin unfolding outward indicator ticks */}
+      {kind === "grid_fins" && (
+        <g stroke={accent} strokeWidth="1.1" fill="none">
+          <path d="M 21 15 L 15 13" />
+          <path d="M 43 19 L 49 17" />
+        </g>
+      )}
+
+      {/* Aerodynamic vertical trajectory line */}
+      {kind === "aero_glide" && (
         <line
-          x1="-22"
-          y1="26"
-          x2="22"
-          y2="26"
-          stroke={isActive ? THEME_COLORS.neonBlue : "#475569"}
-          strokeWidth={isActive ? 2 : 1.2}
+          x1="32"
+          y1="4"
+          x2="32"
+          y2="52"
+          stroke={accent}
+          strokeWidth="0.9"
+          strokeDasharray="3 3"
+          opacity="0.55"
         />
       )}
 
-      {/* Reentry bow-shock / plasma wave arcs (BFR style) */}
-      {spec.hasBowShock && (
-        <g stroke={isActive ? "#60a5fa" : "#475569"} fill="none" strokeWidth={isActive ? 1.5 : 1}>
-          <path d="M -18,16 Q -4,29 16,18" />
-          <path d="M -22,21 Q -4,35 21,22" opacity="0.65" />
-        </g>
-      )}
-
-      {/* Curved RCS 180° flip arrows */}
-      {spec.hasFlipArrows && (
-        <g stroke={isActive ? "#60a5fa" : "#475569"} fill="none" strokeWidth="1.2" strokeDasharray="2 2">
-          <path d="M -20,-16 A 20 20 0 0 1 18,-16" />
-        </g>
-      )}
-
-      <g transform={`rotate(${spec.boosterAngleDeg})`}>
-        {/* Main fuselage cylinder */}
+      {/* Booster silhouette */}
+      <g transform={`translate(32, ${kind === "launch" ? 24 : 27}) rotate(${rotDeg})`}>
+        {/* White main propellant tank */}
         <rect
-          x="-3.6"
-          y="-22"
-          width="7.2"
-          height="38"
-          rx="1"
+          x="-2.4"
+          y="-15"
+          width="4.8"
+          height="27"
+          rx="0.8"
           fill={bodyFill}
-          stroke={stroke}
-          strokeWidth={isActive ? 1.65 : 1.2}
+          stroke={bodyStroke}
+          strokeWidth="0.7"
         />
-        {/* Carbon interstage band */}
-        <rect
-          x="-3.6"
-          y="-22"
-          width="7.2"
-          height="6.5"
-          fill={interstageFill}
-          stroke={stroke}
-          strokeWidth="1"
-        />
-        {/* Titanium Grid Fins */}
-        <line x1="-3.6" y1="-15" x2="-7.2" y2="-13.5" stroke={stroke} strokeWidth="1.4" />
-        <line x1="3.6" y1="-15" x2="7.2" y2="-13.5" stroke={stroke} strokeWidth="1.4" />
-        {/* Octaweb & Merlin nozzle */}
-        <path d="M -2.4,16 L -3.5,20 L 3.5,20 L 2.4,16 Z" fill={interstageFill} stroke={stroke} strokeWidth="0.9" />
+        {/* Black/Blue carbon interstage */}
+        <rect x="-2.5" y="-15" width="5" height="5" fill={interstageFill} />
+        {/* Octaweb base */}
+        <rect x="-2.5" y="9" width="5" height="3.2" fill={interstageFill} />
 
-        {/* Landing legs (deployed vs stowed) */}
-        {spec.legsDeployed ? (
-          <g stroke={stroke} strokeWidth={isActive ? 1.6 : 1.2}>
-            <line x1="-3.4" y1="12" x2="-11.5" y2="24.5" />
-            <line x1="3.4" y1="12" x2="11.5" y2="24.5" />
-            <line x1="-3.6" y1="15" x2="-9.2" y2="21.5" opacity="0.7" />
-            <line x1="3.6" y1="15" x2="9.2" y2="21.5" opacity="0.7" />
+        {/* Cast-titanium grid fins (deployed vs stowed) */}
+        {showFinsOut ? (
+          <g stroke={active ? "#93c5fd" : "#cbd5e1"} strokeWidth="1.45">
+            <line x1="-2.5" y1="-10.5" x2="-6.4" y2="-10.5" />
+            <line x1="2.5" y1="-10.5" x2="6.4" y2="-10.5" />
           </g>
         ) : (
-          <g stroke={stroke} strokeWidth="1">
-            <line x1="-3.8" y1="6" x2="-4.4" y2="15.5" />
-            <line x1="3.8" y1="6" x2="4.4" y2="15.5" />
+          <g stroke={accent} strokeWidth="1">
+            <line x1="-3.1" y1="-10.5" x2="-3.1" y2="-6.5" />
+            <line x1="3.1" y1="-10.5" x2="3.1" y2="-6.5" />
+          </g>
+        )}
+
+        {/* Landing legs (deployed A-frames vs stowed) */}
+        {showLegsOut && (
+          <g stroke={bodyStroke} strokeWidth="1.2">
+            <line x1="-2.3" y1="8.5" x2="-8.2" y2="18.5" />
+            <line x1="2.3" y1="8.5" x2="8.2" y2="18.5" />
           </g>
         )}
 
         {/* Merlin exhaust plume */}
-        {spec.hasPlume && (
-          <g>
-            <path
-              d="M -2.2,20.5 Q 0,36 2.2,20.5"
-              fill={isActive ? "rgba(96, 165, 250, 0.38)" : "none"}
-              stroke={plumeStroke}
-              strokeWidth={isActive ? 1.5 : 1}
-            />
-            <line
-              x1="0"
-              y1="20.5"
-              x2="0"
-              y2="33"
-              stroke={isActive ? "#e0f2fe" : "#64748b"}
-              strokeWidth="1"
-            />
+        {showPlume && (
+          <path
+            d="M -1.8,12.5 Q 0,24 1.8,12.5 Z"
+            fill={flame}
+            opacity={active ? "0.95" : "0.65"}
+          />
+        )}
+      </g>
+    </svg>
+  );
+}
+
+/** Miniature Falcon 9 silhouette placed directly along the SpaceX trajectory curve. */
+function TrajectoryMiniRocket({
+  x,
+  y,
+  angleDeg,
+  isBurn,
+  isActive,
+  isPast,
+  icon,
+}: {
+  x: number;
+  y: number;
+  angleDeg: number;
+  isBurn: boolean;
+  isActive: boolean;
+  isPast: boolean;
+  icon: PhaseIconKind;
+}) {
+  const hullFill = isActive ? "#ffffff" : isPast ? "#cbd5e1" : "#64748b";
+  const accentFill = isActive ? THEME_COLORS.neonBlue : isPast ? "#475569" : "#1e293b";
+  const showFins =
+    icon === "grid_fins" ||
+    icon === "entry_burn" ||
+    icon === "aero_glide" ||
+    icon === "landing_burn" ||
+    icon === "landing_zone";
+  const showLegs = icon === "landing_burn" || icon === "landing_zone";
+
+  return (
+    <g transform={`translate(${x}, ${y})`}>
+      {/* Entry burn bow-shock parabolic U-curve */}
+      {icon === "entry_burn" && (
+        <g fill="none" stroke={isActive ? "#60a5fa" : "#64748b"} strokeLinecap="round">
+          <path d="M -14 -12 C -12 12, -7 18, 0 18 C 7 18, 12 12, 14 -12" strokeWidth={isActive ? "1.4" : "0.95"} />
+          <path d="M -10 -4 C -8 10, -4 14, 0 14 C 4 14, 8 10, 10 -4" strokeWidth="0.8" opacity="0.65" />
+        </g>
+      )}
+
+      {/* Circular flip arrow around stage-sep / apogee flip */}
+      {(icon === "flip" || icon === "stage_sep") && (
+        <g fill="none" stroke={isActive ? "#60a5fa" : "#64748b"} strokeWidth="0.9">
+          <path d="M -10 -9 A 12 12 0 1 1 8 10" strokeDasharray="2 1.5" />
+        </g>
+      )}
+
+      <g transform={`rotate(${angleDeg})`}>
+        <rect x="-1.7" y="-9.5" width="3.4" height="17" rx="0.6" fill={hullFill} />
+        <rect x="-1.8" y="-9.5" width="3.6" height="3.2" fill={accentFill} />
+        {showFins && (
+          <g stroke={isActive ? "#60a5fa" : hullFill} strokeWidth="1.1">
+            <line x1="-1.8" y1="-6.6" x2="-4.6" y2="-6.6" />
+            <line x1="1.8" y1="-6.6" x2="4.6" y2="-6.6" />
           </g>
+        )}
+        {showLegs && (
+          <g stroke={hullFill} strokeWidth="0.95">
+            <line x1="-1.6" y1="5" x2="-5.4" y2="11" />
+            <line x1="1.6" y1="5" x2="5.4" y2="11" />
+          </g>
+        )}
+        {isBurn && (
+          <path
+            d="M -1.3,7.8 Q 0,15.5 1.3,7.8 Z"
+            fill={isActive ? "#38bdf8" : "#94a3b8"}
+          />
         )}
       </g>
     </g>
@@ -348,9 +447,8 @@ function BoosterSilhouette({
 }
 
 /**
- * SpaceX BFR-inspired Mission Flight-Plan Trajectory & Phase Silhouette Diagram.
- * Illuminates the currently active flight phase in glowing Neon Blue (`#1F51FF`)
- * across both the orbital/atmospheric trajectory loop and the technical booster timeline.
+ * Clean SpaceX Falcon 9 RTLS Flight-Plan Diagram paired with a 3-card Phase Carousel
+ * (Previous | Active in Neon Blue | Next) with 1–2 keyword captions and timestamps.
  */
 export function FlightPlanDiagram({
   runId,
@@ -364,7 +462,6 @@ export function FlightPlanDiagram({
 
   const is75km = runId === "demo_f9_reentry_75km";
   const baseSpecs = is75km ? F9_REENTRY_75KM_SPECS : ASCENT_RTLS_SPECS;
-  const header = getDiagramHeader(runId);
 
   const count = Math.min(baseSpecs.length, Math.max(phases.length, baseSpecs.length));
   const items = Array.from({ length: count }).map((_, idx) => {
@@ -375,28 +472,26 @@ export function FlightPlanDiagram({
       idx,
       numLabel: String(ph?.index ?? idx + 1).padStart(2, "0"),
       startTimeS: ph?.startTimeS ?? fallbackStart,
-      overrideActive: ph?.overrideActive ?? false,
-      title: ph?.title ?? `${spec.shortTop} ${spec.shortBot}`,
+      title: ph?.title ?? spec.keyword,
       spec,
     };
   });
 
-  const renderSvg = (isLarge: boolean) => (
+  const safeActiveIdx = Math.max(0, Math.min(items.length - 1, activePhaseIdx));
+  const prevItem = safeActiveIdx > 0 ? items[safeActiveIdx - 1] : null;
+  const currItem = items[safeActiveIdx] ?? items[0];
+  const nextItem = safeActiveIdx < items.length - 1 ? items[safeActiveIdx + 1] : null;
+
+  const renderTrajectorySvg = (isLarge: boolean) => (
     <svg
-      viewBox="0 0 780 426"
-      className={`w-full select-none rounded-lg border border-sapphire/40 bg-[#03060e] ${
-        isLarge ? "max-h-[80vh]" : ""
+      viewBox="0 0 460 220"
+      className={`w-full select-none rounded-lg border border-sapphire/35 bg-[#02040a] ${
+        isLarge ? "max-h-[76vh]" : "h-[146px]"
       }`}
     >
       <defs>
-        {/* Subtle SpaceX star/grid dot matrix */}
-        <pattern id={`grid-${isLarge ? "lg" : "sm"}`} width="22" height="22" patternUnits="userSpaceOnUse">
-          <circle cx="2" cy="2" r="0.7" fill="rgba(148, 163, 184, 0.14)" />
-        </pattern>
-
-        {/* Glowing Neon Blue filter for active flight phase */}
-        <filter id={`neonGlow-${isLarge ? "lg" : "sm"}`} x="-35%" y="-35%" width="170%" height="170%">
-          <feGaussianBlur stdDeviation="3.8" result="blur" />
+        <filter id={`f9Glow-${isLarge ? "lg" : "sm"}`} x="-40%" y="-40%" width="180%" height="180%">
+          <feGaussianBlur stdDeviation="2.8" result="blur" />
           <feMerge>
             <feMergeNode in="blur" />
             <feMergeNode in="SourceGraphic" />
@@ -404,406 +499,295 @@ export function FlightPlanDiagram({
         </filter>
       </defs>
 
-      {/* Deep Space Backdrop + Dot Grid + BFR-style Outer Reference Arc */}
-      <rect width="780" height="426" fill="#03060e" />
-      <rect width="780" height="426" fill={`url(#grid-${isLarge ? "lg" : "sm"})`} />
-      <circle
-        cx="990"
-        cy="210"
-        r="360"
-        fill="none"
-        stroke="rgba(148, 163, 184, 0.14)"
-        strokeWidth="1.1"
-      />
+      <rect width="460" height="220" fill="#02040a" />
 
-      {/* Diagram Title & Live MET Clock */}
-      <text
-        x="26"
-        y="28"
-        fill="#f8fafc"
-        fontSize="13.5"
-        fontFamily="ui-sans-serif, system-ui, sans-serif"
-        fontWeight="800"
-        letterSpacing="1.6"
-      >
-        {header.title}
-      </text>
-      <text
-        x="754"
-        y="28"
-        textAnchor="end"
-        fill="#93c5fd"
-        fontSize="10.5"
-        fontFamily="monospace"
-        fontWeight="700"
-      >
-        MET {formatMissionClock(currentSimTimeS)}
-      </text>
-
-      {/* =================================================================== */}
-      {/* UPPER SCHEMATIC: EARTH / KSC GLOBE + PHASE-SEGMENTED TRAJECTORY     */}
-      {/* =================================================================== */}
-
-      {/* Concentric Atmospheric Shells + Stylized Monochrome Americas Earth Globe */}
-      <g transform="translate(122, 128)">
-        <circle cx="0" cy="0" r="76" fill="rgba(255, 255, 255, 0.025)" />
-        <circle cx="0" cy="0" r="59" fill="rgba(255, 255, 255, 0.045)" />
-        <circle cx="0" cy="0" r="44" fill="#182132" stroke="#64748b" strokeWidth="1.2" />
-
-        {/* Stylized Monochrome North/Central/South America + Florida Peninsula */}
+      {/* Launch Pad dotted ellipse & exhaust cloud (left base) */}
+      <g opacity={is75km ? 0.35 : 0.9}>
+        <ellipse
+          cx="66"
+          cy="202"
+          rx="26"
+          ry="4.2"
+          fill="none"
+          stroke="#94a3b8"
+          strokeWidth="0.95"
+          strokeDasharray="1.8 2"
+        />
         <path
-          d="M -26,-30 C -14,-36 4,-32 12,-22 C 18,-14 10,-6 14,2 C 18,6 28,6 32,12 L 26,15 C 18,10 10,8 4,12 C 0,16 6,24 14,34 C 8,40 -2,40 -8,30 C -14,20 -10,12 -18,6 C -28,-2 -32,-18 -26,-30 Z"
-          fill="#aeb8c6"
-          opacity="0.88"
+          d="M 48 201 C 48 194, 55 193, 60 194 C 63 190, 69 190, 72 194 C 77 193, 84 194, 84 201 Z"
+          fill="rgba(148,163,184,0.28)"
         />
-        {/* Greenland / Arctic ice accent */}
-        <path d="M 4,-40 C 12,-41 20,-37 18,-31 C 12,-30 5,-34 4,-40 Z" fill="#cbd5e1" opacity="0.85" />
-
-        {/* Cape Canaveral LZ-1 Pad Target Beacon on Florida East Coast */}
-        <circle cx="32" cy="4" r="5.5" fill="rgba(31, 81, 255, 0.28)" />
-        <circle cx="32" cy="4" r="2.6" fill="#ffffff" stroke={THEME_COLORS.neonBlue} strokeWidth="1.5" />
-        <text
-          x="0"
-          y="55"
-          textAnchor="middle"
-          fill="#94a3b8"
-          fontSize="7.8"
-          fontFamily="monospace"
-          fontWeight="700"
-          letterSpacing="0.8"
-        >
-          CAPE CANAVERAL • LZ-1
-        </text>
       </g>
 
-      {/* Right Turnaround / Apogee Reference Disc (Mirrors BFR Right Anchor) */}
-      <g transform="translate(652, 126)">
-        <circle
-          cx="0"
-          cy="0"
-          r="26"
-          fill="rgba(15, 82, 186, 0.10)"
-          stroke="rgba(148, 163, 184, 0.28)"
-          strokeDasharray="3 3"
-        />
-        <circle cx="0" cy="0" r="9" fill="rgba(148, 163, 184, 0.22)" />
-        <text
-          x="0"
-          y="-34"
-          textAnchor="middle"
-          fill="#94a3b8"
-          fontSize="8"
-          fontFamily="monospace"
-          fontWeight="700"
-          letterSpacing="0.8"
-        >
-          {header.apexLabel}
-        </text>
-      </g>
-
-      {/* Stage-1 pre-separation dotted ascent reference arc for 75 km Reentry profile */}
+      {/* For 75 km Reentry profile: faint dashed pre-separation ascent curve + upper stage branch */}
       {is75km && (
-        <g>
-          <path
-            d="M 154 132 C 182 104, 224 86, 274 74"
-            fill="none"
-            stroke="rgba(148, 163, 184, 0.32)"
-            strokeWidth="1.3"
-            strokeDasharray="3 4"
-          />
-          <text
-            x="208"
-            y="84"
-            fill="#64748b"
-            fontSize="7.5"
-            fontFamily="monospace"
-            transform="rotate(-22 208 84)"
-          >
-            STAGE 1 ASCENT
-          </text>
+        <g fill="none" stroke="rgba(148,163,184,0.26)" strokeWidth="1" strokeDasharray="3 3">
+          <path d="M 66 196 C 68 152, 92 114, 134 96 C 158 86, 178 80, 196 76" />
+          <path d="M 244 64 L 408 32" strokeDasharray="2 3" opacity="0.65" />
         </g>
       )}
 
-      {/* Trajectory Phase Segments (Inactive / Completed / Glowing Neon Blue Active!) */}
-      {items.map((item) => {
-        const isActive = item.idx === activePhaseIdx;
-        const isPast = activePhaseIdx > item.idx;
-        const strokeColor = isActive
-          ? "#60a5fa"
-          : isPast
-            ? THEME_COLORS.sapphireBlue
-            : "rgba(148, 163, 184, 0.48)";
-        const strokeW = isActive ? 3.8 : item.spec.isBurn ? 2.4 : 1.5;
+      {/* Subtle dotted LZ-1 Landing Zone ellipse (center-bottom) */}
+      <ellipse
+        cx="210"
+        cy="205"
+        rx="30"
+        ry="4.6"
+        fill="none"
+        stroke={safeActiveIdx === items.length - 1 ? THEME_COLORS.neonBlue : "#94a3b8"}
+        strokeWidth={safeActiveIdx === items.length - 1 ? "1.35" : "0.95"}
+        strokeDasharray="2 2"
+      />
 
+      {/* Base continuous trajectory segments + active Neon Blue illuminated arc */}
+      {items.map((item) => {
+        const isActive = item.idx === safeActiveIdx;
+        const isPast = item.idx < safeActiveIdx;
         return (
           <g
-            key={`arc-${item.idx}`}
-            className="cursor-pointer"
+            key={`seg-${item.idx}`}
             onClick={() => onSelectPhaseTime(item.startTimeS)}
+            className="cursor-pointer"
           >
-            {/* Outer Neon Blue Halo when Active */}
             {isActive && (
               <path
                 d={item.spec.arcPath}
                 fill="none"
                 stroke={THEME_COLORS.neonBlue}
-                strokeWidth="7.5"
+                strokeWidth="5.2"
+                strokeOpacity="0.42"
                 strokeLinecap="round"
-                opacity="0.55"
-                filter={`url(#neonGlow-${isLarge ? "lg" : "sm"})`}
+                filter={`url(#f9Glow-${isLarge ? "lg" : "sm"})`}
               />
             )}
             <path
               d={item.spec.arcPath}
               fill="none"
-              stroke={strokeColor}
-              strokeWidth={strokeW}
+              stroke={
+                isActive
+                  ? "#60a5fa"
+                  : isPast
+                    ? "rgba(226, 232, 240, 0.72)"
+                    : "rgba(148, 163, 184, 0.34)"
+              }
+              strokeWidth={isActive ? "2.1" : "1.1"}
               strokeLinecap="round"
-              strokeDasharray={item.spec.isBurn ? undefined : "4 4"}
+              strokeDasharray={item.spec.isBurn || isActive ? undefined : "3.5 2.5"}
             />
           </g>
         );
       })}
 
-      {/* Numbered Milestone Nodes (01..07) along Trajectory Loop */}
+      {/* Miniature SpaceX Rockets + Dashed Callouts (all labels in Large modal, active label in compact view) */}
       {items.map((item) => {
-        const isActive = item.idx === activePhaseIdx;
-        const isPast = activePhaseIdx > item.idx;
+        const isActive = item.idx === safeActiveIdx;
+        const isPast = item.idx < safeActiveIdx;
         const [nx, ny] = item.spec.nodeXY;
-        const [dx, dy] = item.spec.labelOffset;
+        const [cx, cy] = item.spec.calloutXY;
+        const showLabel = isLarge || isActive;
 
         return (
           <g
             key={`node-${item.idx}`}
-            transform={`translate(${nx}, ${ny})`}
-            className="cursor-pointer"
             onClick={() => onSelectPhaseTime(item.startTimeS)}
+            className="cursor-pointer"
           >
             {isActive && (
               <circle
-                cx="0"
-                cy="0"
-                r="9"
-                fill="rgba(31, 81, 255, 0.32)"
-                stroke="#60a5fa"
-                strokeWidth="1.4"
+                cx={nx}
+                cy={ny}
+                r="13"
+                fill="rgba(31, 81, 255, 0.20)"
+                stroke={THEME_COLORS.neonBlue}
+                strokeWidth="1"
+                strokeOpacity="0.7"
               />
             )}
-            <circle
-              cx="0"
-              cy="0"
-              r={isActive ? 4.2 : 3.0}
-              fill={isActive ? "#ffffff" : isPast ? "#93c5fd" : "#e2e8f0"}
-              stroke={isActive ? THEME_COLORS.neonBlue : "#0f172a"}
-              strokeWidth="1.5"
-            />
-            <text
-              x={dx}
-              y={dy}
-              textAnchor="middle"
-              fill={isActive ? "#60a5fa" : isPast ? "#cbd5e1" : "#94a3b8"}
-              fontSize={isActive ? "10.5" : "9"}
-              fontFamily="monospace"
-              fontWeight="800"
-            >
-              {item.numLabel}
-            </text>
-          </g>
-        );
-      })}
-
-      {/* Mid-Diagram Callout Annotations (BFR Style) */}
-      <text
-        x="475"
-        y="125"
-        textAnchor="middle"
-        fill="rgba(148, 163, 184, 0.55)"
-        fontSize="8"
-        fontFamily="monospace"
-        letterSpacing="1.4"
-      >
-        {is75km ? "EXOATMOSPHERIC RTLS CORRIDOR" : "EASTWARD ASCENT & RTLS RETURN ENVELOPE"}
-      </text>
-
-      {/* =================================================================== */}
-      {/* LOWER TIMELINE: TECHNICAL BOOSTER SILHOUETTES & PHASE AXIS (01..07) */}
-      {/* =================================================================== */}
-
-      {/* Base Timeline Horizontal Axis */}
-      <line x1="36" y1="368" x2="744" y2="368" stroke="#334155" strokeWidth="1.4" />
-      <text x="52" y="344" fill="#475569" fontSize="7" fontFamily="monospace">
-        HH:MM:SS
-      </text>
-
-      {items.map((item) => {
-        const colW = 708 / items.length;
-        const cx = 36 + colW * (item.idx + 0.5);
-        const x0 = 36 + colW * item.idx;
-        const x1 = x0 + colW;
-        const isActive = item.idx === activePhaseIdx;
-        const isPast = activePhaseIdx > item.idx;
-
-        return (
-          <g
-            key={`col-${item.idx}`}
-            className="cursor-pointer"
-            onClick={() => onSelectPhaseTime(item.startTimeS)}
-          >
-            {/* Active Phase Illuminated Neon/Sapphire Column Backlight */}
-            {isActive && (
-              <rect
-                x={x0 + 2}
-                y="242"
-                width={colW - 4}
-                height="174"
-                rx="6"
-                fill="rgba(31, 81, 255, 0.14)"
-                stroke="rgba(59, 130, 246, 0.55)"
-                strokeWidth="1.2"
-              />
-            )}
-
-            {/* Illuminated Active Segment Bar on Timeline Axis */}
-            {(isActive || isPast) && (
-              <line
-                x1={x0 + 3}
-                y1="368"
-                x2={x1 - 3}
-                y2="368"
-                stroke={isActive ? "#60a5fa" : THEME_COLORS.sapphireBlue}
-                strokeWidth={isActive ? 3.4 : 2.0}
-                filter={isActive ? `url(#neonGlow-${isLarge ? "lg" : "sm"})` : undefined}
-              />
-            )}
-
-            {/* Technical Falcon 9 Booster Attitude Silhouette */}
-            <BoosterSilhouette
-              x={cx}
-              y={292}
-              spec={item.spec}
+            <TrajectoryMiniRocket
+              x={nx}
+              y={ny}
+              angleDeg={item.spec.angleDeg}
+              isBurn={item.spec.isBurn}
               isActive={isActive}
               isPast={isPast}
+              icon={item.spec.icon}
             />
 
-            {/* OVR Badge on Unlimited-Attitude Maneuver Phases */}
-            {item.overrideActive && (
-              <g transform={`translate(${cx + 26}, 256)`}>
-                <rect
-                  x="-12"
-                  y="-6"
-                  width="24"
-                  height="11"
-                  rx="2.5"
-                  fill={isActive ? "rgba(31, 81, 255, 0.35)" : "rgba(30, 41, 59, 0.85)"}
-                  stroke={isActive ? "#60a5fa" : "#475569"}
-                  strokeWidth="0.9"
+            {showLabel && (
+              <g>
+                <line
+                  x1={item.spec.calloutSide === "right" ? nx + 14 : nx - 14}
+                  y1={ny}
+                  x2={item.spec.calloutSide === "right" ? cx - 4 : cx + 4}
+                  y2={cy}
+                  stroke={isActive ? "#60a5fa" : "rgba(148, 163, 184, 0.45)"}
+                  strokeWidth={isActive ? "1" : "0.75"}
+                  strokeDasharray="2 2"
                 />
                 <text
-                  x="0"
-                  y="2.2"
-                  textAnchor="middle"
-                  fill={isActive ? "#e0f2fe" : "#94a3b8"}
-                  fontSize="6.8"
-                  fontFamily="monospace"
-                  fontWeight="800"
+                  x={cx}
+                  y={cy - 1}
+                  textAnchor={item.spec.calloutSide === "right" ? "start" : "end"}
+                  fill={isActive ? "#ffffff" : isPast ? "#cbd5e1" : "#94a3b8"}
+                  fontSize={isLarge ? "8.5" : "8.8"}
+                  fontFamily="ui-sans-serif, system-ui, sans-serif"
+                  fontWeight={isActive ? "800" : "600"}
+                  letterSpacing="0.8"
                 >
-                  OVR
+                  {item.spec.keyword}
                 </text>
+                {isLarge && (
+                  <text
+                    x={cx}
+                    y={cy + 9}
+                    textAnchor={item.spec.calloutSide === "right" ? "start" : "end"}
+                    fill={isActive ? "#93c5fd" : "#64748b"}
+                    fontSize="7.4"
+                    fontFamily="monospace"
+                    fontWeight="700"
+                  >
+                    {formatShortTime(item.startTimeS)}
+                  </text>
+                )}
               </g>
             )}
-
-            {/* Vertical Leader Tick to Timeline */}
-            <line
-              x1={cx}
-              y1="328"
-              x2={cx}
-              y2="346"
-              stroke={isActive ? "#60a5fa" : "#334155"}
-              strokeWidth={isActive ? 1.4 : 0.9}
-            />
-
-            {/* Timestamp HH:MM:SS */}
-            <text
-              x={cx}
-              y="359"
-              textAnchor="middle"
-              fill={isActive ? "#93c5fd" : "#64748b"}
-              fontSize="8.2"
-              fontFamily="monospace"
-              fontWeight={isActive ? "800" : "600"}
-            >
-              {formatMissionClock(item.startTimeS)}
-            </text>
-
-            {/* Timeline Node Dot + Separator Dots */}
-            <circle
-              cx={cx}
-              cy="368"
-              r={isActive ? 4.2 : 2.4}
-              fill={isActive ? "#ffffff" : isPast ? "#60a5fa" : "#64748b"}
-              stroke={isActive ? THEME_COLORS.neonBlue : "none"}
-              strokeWidth="1.8"
-            />
-            {item.idx < items.length - 1 && (
-              <circle cx={x1} cy="368" r="1.3" fill="#475569" />
-            )}
-
-            {/* Phase Number 01..07 */}
-            <text
-              x={cx}
-              y="383"
-              textAnchor="middle"
-              fill={isActive ? "#60a5fa" : isPast ? "#cbd5e1" : "#64748b"}
-              fontSize="10"
-              fontFamily="monospace"
-              fontWeight="800"
-            >
-              {item.numLabel}
-            </text>
-
-            {/* Two-Line Uppercase SpaceX Phase Caption */}
-            <text
-              x={cx}
-              y="398"
-              textAnchor="middle"
-              fill={isActive ? "#ffffff" : isPast ? "#cbd5e1" : "#94a3b8"}
-              fontSize="8.2"
-              fontFamily="ui-sans-serif, system-ui, sans-serif"
-              fontWeight={isActive ? "800" : "700"}
-              letterSpacing="0.7"
-            >
-              {item.spec.shortTop}
-            </text>
-            <text
-              x={cx}
-              y="409"
-              textAnchor="middle"
-              fill={isActive ? "#93c5fd" : isPast ? "#94a3b8" : "#64748b"}
-              fontSize="8.0"
-              fontFamily="ui-sans-serif, system-ui, sans-serif"
-              fontWeight={isActive ? "800" : "600"}
-              letterSpacing="0.7"
-            >
-              {item.spec.shortBot}
-            </text>
           </g>
         );
       })}
+
+      {/* Minimal top-right live MET badge */}
+      <text
+        x="448"
+        y="16"
+        textAnchor="end"
+        fill="#60a5fa"
+        fontSize="8.5"
+        fontFamily="monospace"
+        fontWeight="700"
+      >
+        {formatShortTime(currentSimTimeS)}
+      </text>
     </svg>
   );
 
   return (
-    <div className="relative flex flex-col gap-1">
+    <div className="flex flex-col gap-1.5">
+      {/* 1. Iconic SpaceX Falcon 9 RTLS Trajectory Schematic */}
       <div className="relative">
-        {renderSvg(false)}
+        {renderTrajectorySvg(false)}
         <button
           type="button"
           onClick={() => setExpandedModal(true)}
-          title="Expand flight plan diagram"
-          className="absolute right-2 bottom-2 rounded border border-sapphire/60 bg-black/85 px-2 py-0.5 font-mono text-[9px] font-bold text-neon-bright hover:border-neon hover:bg-sapphire/30 hover:text-white"
+          title="Expand full SpaceX trajectory diagram"
+          className="absolute bottom-1.5 right-1.5 rounded border border-sapphire/55 bg-black/85 px-1.5 py-0.5 font-mono text-[8.5px] font-bold text-neon-bright hover:border-neon hover:bg-sapphire/30 hover:text-white"
         >
           ⤢ Expand
         </button>
+      </div>
+
+      {/* 2. 3-Card Phase Carousel: Previous | ACTIVE (Neon Blue) | Next */}
+      <div className="grid grid-cols-3 gap-1.5">
+        {/* PREVIOUS Phase Card */}
+        {prevItem ? (
+          <button
+            type="button"
+            onClick={() => onSelectPhaseTime(prevItem.startTimeS)}
+            title={`Jump back to ${prevItem.title}`}
+            className="flex flex-col items-center justify-between rounded-lg border border-sapphire/30 bg-[#050a14] px-1.5 py-1.5 text-center opacity-70 transition hover:border-sapphire/70 hover:opacity-100"
+          >
+            <span className="font-mono text-[7.5px] font-bold uppercase tracking-widest text-slate-500">
+              Prev
+            </span>
+            <PhaseCarouselIcon kind={prevItem.spec.icon} active={false} />
+            <span className="mt-0.5 line-clamp-1 text-[9px] font-bold uppercase tracking-wider text-slate-300">
+              {prevItem.spec.keyword}
+            </span>
+            <span className="font-mono text-[8.5px] tabular-nums text-slate-400">
+              {formatShortTime(prevItem.startTimeS)}
+            </span>
+          </button>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-sapphire/20 bg-[#04070f]/60 px-1.5 py-1.5 text-center opacity-45">
+            <span className="font-mono text-[7.5px] font-bold uppercase tracking-widest text-slate-500">
+              Start
+            </span>
+            <span className="mt-1 font-mono text-[8.5px] text-slate-500">T+00:00</span>
+          </div>
+        )}
+
+        {/* ACTIVE Phase Card (Highlighted in Neon Blue) */}
+        {currItem && (
+          <button
+            type="button"
+            onClick={() => onSelectPhaseTime(currItem.startTimeS)}
+            title={currItem.title}
+            className="flex flex-col items-center justify-between rounded-lg border border-neon bg-sapphire/25 px-1.5 py-1.5 text-center shadow-[0_0_16px_rgba(31,81,255,0.4)] transition"
+          >
+            <span className="font-mono text-[7.5px] font-extrabold uppercase tracking-widest text-neon-bright">
+              Now • {currItem.numLabel}
+            </span>
+            <PhaseCarouselIcon kind={currItem.spec.icon} active />
+            <span className="mt-0.5 line-clamp-1 text-[9.5px] font-extrabold uppercase tracking-wider text-white">
+              {currItem.spec.keyword}
+            </span>
+            <span className="font-mono text-[9px] font-bold tabular-nums text-sky-300">
+              {formatShortTime(currItem.startTimeS)}
+            </span>
+          </button>
+        )}
+
+        {/* NEXT Phase Card */}
+        {nextItem ? (
+          <button
+            type="button"
+            onClick={() => onSelectPhaseTime(nextItem.startTimeS)}
+            title={`Jump forward to ${nextItem.title}`}
+            className="flex flex-col items-center justify-between rounded-lg border border-sapphire/30 bg-[#050a14] px-1.5 py-1.5 text-center opacity-70 transition hover:border-sapphire/70 hover:opacity-100"
+          >
+            <span className="font-mono text-[7.5px] font-bold uppercase tracking-widest text-slate-500">
+              Next
+            </span>
+            <PhaseCarouselIcon kind={nextItem.spec.icon} active={false} />
+            <span className="mt-0.5 line-clamp-1 text-[9px] font-bold uppercase tracking-wider text-slate-300">
+              {nextItem.spec.keyword}
+            </span>
+            <span className="font-mono text-[8.5px] tabular-nums text-slate-400">
+              {formatShortTime(nextItem.startTimeS)}
+            </span>
+          </button>
+        ) : (
+          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-emerald-500/30 bg-emerald-950/15 px-1.5 py-1.5 text-center opacity-70">
+            <span className="font-mono text-[7.5px] font-bold uppercase tracking-widest text-emerald-400">
+              Complete
+            </span>
+            <span className="mt-1 font-mono text-[8.5px] text-emerald-300/80">
+              {formatShortTime(totalDurationS)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* 3. Compact Phase Index Dot Scrubber */}
+      <div className="flex items-center justify-center gap-1 pt-0.5">
+        {items.map((item) => {
+          const isActive = item.idx === safeActiveIdx;
+          const isPast = item.idx < safeActiveIdx;
+          return (
+            <button
+              key={`dot-${item.idx}`}
+              type="button"
+              onClick={() => onSelectPhaseTime(item.startTimeS)}
+              title={`${item.numLabel} ${item.spec.keyword} (${formatShortTime(item.startTimeS)})`}
+              className={`h-1.5 rounded-full transition-all ${
+                isActive
+                  ? "w-5 bg-neon shadow-[0_0_8px_rgba(31,81,255,0.8)]"
+                  : isPast
+                    ? "w-2 bg-sapphire/80 hover:bg-neon-bright"
+                    : "w-1.5 bg-slate-700 hover:bg-slate-400"
+              }`}
+            />
+          );
+        })}
       </div>
 
       {/* Fullscreen Mission Control Diagram Modal when expanded */}
@@ -813,12 +797,12 @@ export function FlightPlanDiagram({
           onClick={() => setExpandedModal(false)}
         >
           <div
-            className="relative w-full max-w-5xl rounded-xl border border-neon/60 bg-[#03060e] p-4 shadow-[0_0_40px_rgba(31,81,255,0.35)]"
+            className="relative w-full max-w-4xl rounded-xl border border-neon/60 bg-[#02040a] p-4 shadow-[0_0_40px_rgba(31,81,255,0.35)]"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                Interactive Flight Plan Diagram (Click any phase to seek)
+                Falcon 9 RTLS Flight Profile (Click any phase to seek)
               </span>
               <button
                 type="button"
@@ -828,7 +812,7 @@ export function FlightPlanDiagram({
                 ✕ Close
               </button>
             </div>
-            {renderSvg(true)}
+            {renderTrajectorySvg(true)}
           </div>
         </div>
       )}
