@@ -36,6 +36,14 @@ class LegDeploymentState(StrEnum):
     LOCKED = "LOCKED"
 
 
+class GridFinsDeploymentState(StrEnum):
+    """Mechanical unfolding state of the 4 cast-titanium aerodynamic grid fins."""
+
+    STOWED = "STOWED"
+    DEPLOYING = "DEPLOYING"
+    DEPLOYED = "DEPLOYED"
+
+
 class CameraId(StrEnum):
     """Logical identifiers for onboard rocket booster cameras."""
 
@@ -59,6 +67,8 @@ class EventType(StrEnum):
     CORRIDOR_CLAMPED = "CORRIDOR_CLAMPED"
     LEGS_DEPLOYED = "LEGS_DEPLOYED"
     LEGS_STOWED = "LEGS_STOWED"
+    GRID_FINS_DEPLOYED = "GRID_FINS_DEPLOYED"
+    GRID_FINS_STOWED = "GRID_FINS_STOWED"
     SOFT_LANDING = "SOFT_LANDING"
     HARD_LANDING = "HARD_LANDING"
     TIP_OVER = "TIP_OVER"

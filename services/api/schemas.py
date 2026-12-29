@@ -59,6 +59,12 @@ class LegsRequest(BaseModel):
     deployed: bool = Field(description="True to deploy and lock legs, False to stow upward.")
 
 
+class GridFinsRequest(BaseModel):
+    """Request payload to unfold or stow flat the 4 titanium aerodynamic grid fins."""
+
+    deployed: bool = Field(description="True to unfold grid fins 90 deg, False to stow flat.")
+
+
 class OverrideRequest(BaseModel):
     """Request payload to enable unlimited 360-deg attitude override or restore 20-deg limit."""
 
@@ -149,9 +155,11 @@ class AeroThermalSchema(BaseModel):
 
 
 class ControlSurfacesSchema(BaseModel):
-    """Instantaneous 4 Grid-Fin deflections and 4 Landing-Leg deployment/contact states."""
+    """Instantaneous 4 Grid-Fin deflections/deployment and 4 Landing-Leg states."""
 
     grid_fins_deg: list[float]
+    grid_fins_state: str = "DEPLOYED"
+    grid_fins_deploy_progress: float = 1.0
     legs_state: str
     legs_deploy_progress: float
     leg_contacts: list[bool]

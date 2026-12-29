@@ -20,7 +20,7 @@ from sim_core.domain.entities import (
     PropulsionTelemetry,
     RadarAltimeterSample,
 )
-from sim_core.domain.enums import CameraId, LegDeploymentState
+from sim_core.domain.enums import CameraId, GridFinsDeploymentState, LegDeploymentState
 from sim_core.domain.value_objects import (
     BoosterCommand,
     EulerAngles,
@@ -45,6 +45,8 @@ _DEGREES_TO_RADIANS: Final[float] = math.pi / 180.0
 _MIN_COS_TILT: Final[float] = 0.55
 _MIN_VERT_ACCEL_REF_MPS2: Final[float] = 1.5
 _STEFAN_BOLTZMANN: Final[float] = 5.670374419e-8
+_GRID_FIN_DEPLOY_DURATION_S: Final[float] = 2.2
+_GRID_FIN_STOWED_FOLD_RAD: Final[float] = 0.5 * math.pi
 
 
 class MuJoCoPhysicsEngine:
@@ -116,11 +118,27 @@ class MuJoCoPhysicsEngine:
             )
             for i in range(4)
         )
+        self._fin_deploy_qpos_adrs = tuple(
+            int(
+                self._model.jnt_qposadr[
+                    mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_JOINT, f"fin_{i}_deploy")
+                ]
+            )
+            for i in range(4)
+        )
         self._tvc_pitch_act_id = int(
             mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_ACTUATOR, "tvc_pitch_act")
         )
         self._tvc_yaw_act_id = int(
             mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_ACTUATOR, "tvc_yaw_act")
+        )
+        self._fin_deploy_act_ids = tuple(
+            int(
+                mujoco.mj_name2id(
+                    self._model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"fin_{i}_deploy_act"
+                )
+            )
+            for i in range(4)
         )
         self._fin_act_ids = tuple(
             int(mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_ACTUATOR, f"fin_{i}_act"))
@@ -159,6 +177,8 @@ class MuJoCoPhysicsEngine:
         self._tvc_pitch_rad = 0.0
         self._tvc_yaw_rad = 0.0
         self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
+        self._fins_target_deployed = True
+        self._fins_progress = 1.0
         self._legs_target_deployed = config.mission.initial_legs_deployed
         self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
         self._attitude_override = False
@@ -181,6 +201,8 @@ class MuJoCoPhysicsEngine:
             self._tvc_pitch_rad = 0.0
             self._tvc_yaw_rad = 0.0
             self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
+            self._fins_target_deployed = True
+            self._fins_progress = 1.0
             self._legs_target_deployed = self._config.mission.initial_legs_deployed
             self._legs_progress = 1.0 if self._legs_target_deployed else 0.0
             self._attitude_override = False
@@ -190,6 +212,13 @@ class MuJoCoPhysicsEngine:
             mujoco.mj_resetData(self._model, self._data)
             self._data.xfrc_applied[:] = 0.0
             self._sync_mass_properties_unlocked()
+
+            fin_deploy_angle = self._current_fin_deploy_angle_rad()
+            for q_adr, act_id in zip(
+                self._fin_deploy_qpos_adrs, self._fin_deploy_act_ids, strict=True
+            ):
+                self._data.qpos[q_adr] = fin_deploy_angle
+                self._data.ctrl[act_id] = fin_deploy_angle
 
             leg_angle = self._current_leg_hinge_angle_rad()
             for q_adr, act_id in zip(self._leg_joint_qpos_adrs, self._leg_act_ids, strict=True):
@@ -211,6 +240,11 @@ class MuJoCoPhysicsEngine:
         with self._state_lock:
             self._legs_target_deployed = deployed
 
+    def set_grid_fins_deployed(self, deployed: bool) -> None:
+        """Command the 4 cast-titanium grid fins to unfold (True) or stow flat (False)."""
+        with self._state_lock:
+            self._fins_target_deployed = deployed
+
     def set_attitude_override(self, enabled: bool) -> None:
         """Enable unlimited 360-deg body-rate override or restore 20-deg SAS tilt limit."""
         with self._state_lock:
@@ -228,6 +262,7 @@ class MuJoCoPhysicsEngine:
         pitch_rad: float = 0.0,
         legs_deployed: bool = False,
         propellant_kg: float | None = None,
+        grid_fins_deployed: bool = True,
     ) -> BoosterState:
         """Place booster cleanly into an airborne initial condition (e.g. 75 km stage sep)."""
         with self._state_lock:
@@ -236,6 +271,8 @@ class MuJoCoPhysicsEngine:
                 self._propellant_kg = max(0.0, propellant_kg)
             self._legs_target_deployed = legs_deployed
             self._legs_progress = 1.0 if legs_deployed else 0.0
+            self._fins_target_deployed = grid_fins_deployed
+            self._fins_progress = 1.0 if grid_fins_deployed else 0.0
             self._filtered_thrust_n = 0.0
             self._throttle = 0.0
             self._tvc_pitch_rad = 0.0
@@ -261,6 +298,13 @@ class MuJoCoPhysicsEngine:
             self._data.xfrc_applied[:] = 0.0
 
             self._sync_mass_properties_unlocked()
+            fin_deploy_angle = self._current_fin_deploy_angle_rad()
+            for q_adr, act_id in zip(
+                self._fin_deploy_qpos_adrs, self._fin_deploy_act_ids, strict=True
+            ):
+                self._data.qpos[q_adr] = fin_deploy_angle
+                self._data.ctrl[act_id] = fin_deploy_angle
+
             leg_angle = self._current_leg_hinge_angle_rad()
             for q_adr, act_id in zip(self._leg_joint_qpos_adrs, self._leg_act_ids, strict=True):
                 self._data.qpos[q_adr] = leg_angle
@@ -314,12 +358,22 @@ class MuJoCoPhysicsEngine:
             return self._read_booster_state_unlocked()
 
     def _advance_leg_deployment_unlocked(self, dt: float) -> None:
-        """Ramp 4-leg pneumatic deployment progress smoothly between STOWED and LOCKED."""
+        """Ramp 4-leg pneumatic and 4-grid-fin hydraulic deployment smoothly."""
         rate = dt / self._config.booster.landing_legs.deploy_duration_s
         if self._legs_target_deployed:
             self._legs_progress = min(1.0, self._legs_progress + rate)
         else:
             self._legs_progress = max(0.0, self._legs_progress - rate)
+
+        fin_rate = dt / _GRID_FIN_DEPLOY_DURATION_S
+        if self._fins_target_deployed:
+            self._fins_progress = min(1.0, self._fins_progress + fin_rate)
+        else:
+            self._fins_progress = max(0.0, self._fins_progress - fin_rate)
+
+    def _current_fin_deploy_angle_rad(self) -> float:
+        """Interpolate grid-fin fold angle from stowed (`+pi/2` flat) to deployed (`0.0`)."""
+        return (1.0 - self._fins_progress) * _GRID_FIN_STOWED_FOLD_RAD
 
     def _current_leg_hinge_angle_rad(self) -> float:
         """Interpolate leg hinge angle from `stowed` (upward) to `deployed` (52 deg down)."""
@@ -328,11 +382,15 @@ class MuJoCoPhysicsEngine:
         )
 
     def _apply_joint_actuators_unlocked(self) -> None:
-        """Write TVC nozzle, 4 Grid-Fin, and 4 Landing-Leg target angles into MuJoCo `ctrl`."""
+        """Write TVC nozzle, 4 Grid-Fin deploy/steer, and 4 Landing-Leg angles to MuJoCo."""
         self._data.ctrl[self._tvc_pitch_act_id] = self._tvc_pitch_rad
         self._data.ctrl[self._tvc_yaw_act_id] = self._tvc_yaw_rad
-        for idx, act_id in enumerate(self._fin_act_ids):
-            self._data.ctrl[act_id] = self._grid_fins_rad[idx]
+        fin_deploy_angle = self._current_fin_deploy_angle_rad()
+        for idx, (dep_act_id, act_id) in enumerate(
+            zip(self._fin_deploy_act_ids, self._fin_act_ids, strict=True)
+        ):
+            self._data.ctrl[dep_act_id] = fin_deploy_angle
+            self._data.ctrl[act_id] = self._grid_fins_rad[idx] * self._fins_progress
         leg_angle = self._current_leg_hinge_angle_rad()
         for act_id in self._leg_act_ids:
             self._data.ctrl[act_id] = leg_angle
@@ -661,12 +719,14 @@ class MuJoCoPhysicsEngine:
         self._tvc_yaw_rad += tvc_alpha * (cmd_tvc_yaw - self._tvc_yaw_rad)
 
         # Actuate 4 Grid Fins (+X, +Y, -X, -Y) proportionally to pitch/roll/yaw demands
+        # when unfolded; stowed fins remain locked flat at 0 deg deflection.
         max_fin_rad = surf_cfg.grid_fin_max_deflection_deg * _DEGREES_TO_RADIANS
+        fin_eff = self._fins_progress
         fin_targets = (
-            max(-max_fin_rad, min(max_fin_rad, 0.35 * alpha_roll + 0.25 * alpha_yaw)),
-            max(-max_fin_rad, min(max_fin_rad, 0.35 * alpha_pitch + 0.25 * alpha_yaw)),
-            max(-max_fin_rad, min(max_fin_rad, -0.35 * alpha_roll + 0.25 * alpha_yaw)),
-            max(-max_fin_rad, min(max_fin_rad, -0.35 * alpha_pitch + 0.25 * alpha_yaw)),
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
         )
         fin_alpha = min(1.0, dt / surf_cfg.grid_fin_servo_tau_s)
         for idx, f_tgt in enumerate(fin_targets):
@@ -815,7 +875,7 @@ class MuJoCoPhysicsEngine:
             return self._latest_aero
 
     def read_control_surfaces(self) -> ControlSurfacesTelemetry:
-        """Thread-safely read 4 Grid-Fin angles, 4-leg deployment state, and foot contacts."""
+        """Thread-safely read 4 Grid-Fin angles/deploy state, 4-leg state, and foot contacts."""
         with self._state_lock:
             if self._legs_progress >= 0.995:
                 leg_state = LegDeploymentState.LOCKED
@@ -823,6 +883,14 @@ class MuJoCoPhysicsEngine:
                 leg_state = LegDeploymentState.STOWED
             else:
                 leg_state = LegDeploymentState.DEPLOYING
+
+            if self._fins_progress >= 0.995:
+                fins_state = GridFinsDeploymentState.DEPLOYED
+            elif self._fins_progress <= 0.005:
+                fins_state = GridFinsDeploymentState.STOWED
+            else:
+                fins_state = GridFinsDeploymentState.DEPLOYING
+
             fins_deg = (
                 round(self._grid_fins_rad[0] * _RADIANS_TO_DEGREES, 2),
                 round(self._grid_fins_rad[1] * _RADIANS_TO_DEGREES, 2),
@@ -831,6 +899,8 @@ class MuJoCoPhysicsEngine:
             )
             return ControlSurfacesTelemetry(
                 grid_fins_deg=fins_deg,
+                grid_fins_state=fins_state,
+                grid_fins_deploy_progress=round(self._fins_progress, 4),
                 legs_state=leg_state,
                 legs_deploy_progress=round(self._legs_progress, 4),
                 leg_contacts=self._detect_leg_contacts_unlocked(),
@@ -918,10 +988,30 @@ class MuJoCoPhysicsEngine:
                 renderer = self._belly_renderer
 
             assert renderer is not None
-            renderer.update_scene(
-                self._render_data, camera=spec.name, scene_option=self._scene_option
-            )
-            pixels = renderer.render()
+            # Mute MuJoCo exhaust plume capsule during BELLY optical camera pass so engine
+            # glare never obstructs downward LZ-1 pad vision during active burns.
+            restore_plume = False
+            prev_geom_alpha = 0.0
+            prev_mat_alpha = 0.0
+            plume_mat_id = -1
+            if camera_id is CameraId.BELLY and self._plume_geom_id >= 0:
+                prev_geom_alpha = float(self._model.geom_rgba[self._plume_geom_id, 3])
+                plume_mat_id = int(self._model.geom_matid[self._plume_geom_id])
+                if plume_mat_id >= 0:
+                    prev_mat_alpha = float(self._model.mat_rgba[plume_mat_id, 3])
+                    self._model.mat_rgba[plume_mat_id, 3] = 0.0
+                self._model.geom_rgba[self._plume_geom_id, 3] = 0.0
+                restore_plume = True
+            try:
+                renderer.update_scene(
+                    self._render_data, camera=spec.name, scene_option=self._scene_option
+                )
+                pixels = renderer.render()
+            finally:
+                if restore_plume:
+                    self._model.geom_rgba[self._plume_geom_id, 3] = prev_geom_alpha
+                    if plume_mat_id >= 0:
+                        self._model.mat_rgba[plume_mat_id, 3] = prev_mat_alpha
             return (pixels.tobytes(), spec.width_px, spec.height_px)
 
     def close(self) -> None:

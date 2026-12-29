@@ -23,6 +23,7 @@ from sim_core.domain.enums import (
     CameraId,
     EventType,
     FlightMode,
+    GridFinsDeploymentState,
     LegDeploymentState,
     ReentryPhase,
 )
@@ -66,6 +67,7 @@ __all__ = [
     "EulerAngles",
     "EventType",
     "FlightMode",
+    "GridFinsDeploymentState",
     "ImuSample",
     "LandingQuality",
     "LegDeploymentState",

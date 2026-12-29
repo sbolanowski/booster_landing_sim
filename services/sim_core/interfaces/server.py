@@ -61,6 +61,12 @@ class InternalLegsRequest(BaseModel):
     deployed: bool
 
 
+class InternalGridFinsRequest(BaseModel):
+    """Request payload to unfold (True) or stow flat (False) the 4 titanium grid fins."""
+
+    deployed: bool
+
+
 class InternalOverrideRequest(BaseModel):
     """Request payload to enable (True) or disable (False) 20-deg attitude limit override."""
 
@@ -180,6 +186,12 @@ def create_sim_core_app() -> FastAPI:
         """Command the 4 shock-absorbing landing legs to deploy or stow."""
         state = runtime_holder["runtime"].set_legs_deployed(payload.deployed)
         return {"deployed_requested": payload.deployed, "legs_state": state.value}
+
+    @app.post("/internal/grid-fins")
+    def set_grid_fins_deployed(payload: InternalGridFinsRequest) -> dict[str, object]:
+        """Command the 4 titanium grid fins to deploy (90 deg) or stow flat."""
+        state = runtime_holder["runtime"].set_grid_fins_deployed(payload.deployed)
+        return {"deployed_requested": payload.deployed, "grid_fins_state": state.value}
 
     @app.post("/internal/override")
     def set_attitude_override(payload: InternalOverrideRequest) -> dict[str, object]:

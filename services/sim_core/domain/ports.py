@@ -35,6 +35,10 @@ class PhysicsEnginePort(Protocol):
         """Command the 4 landing-leg actuators toward `LOCKED` (True) or `STOWED` (False)."""
         ...
 
+    def set_grid_fins_deployed(self, deployed: bool) -> None:
+        """Command the 4 titanium grid fins toward `DEPLOYED` (True) or `STOWED` (False)."""
+        ...
+
     def set_attitude_override(self, enabled: bool) -> None:
         """Enable (True) unlimited 360-deg rate override or restore (False) 20-deg SAS limit."""
         ...
@@ -50,6 +54,7 @@ class PhysicsEnginePort(Protocol):
         pitch_rad: float = 0.0,
         legs_deployed: bool = False,
         propellant_kg: float | None = None,
+        grid_fins_deployed: bool = True,
     ) -> BoosterState:
         """Place booster directly into an airborne initial condition (e.g. 1 km approach)."""
         ...

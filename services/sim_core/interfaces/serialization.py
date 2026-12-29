@@ -188,6 +188,8 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
         },
         "surfaces": {
             "grid_fins_deg": list(surf.grid_fins_deg),
+            "grid_fins_state": surf.grid_fins_state.value,
+            "grid_fins_deploy_progress": surf.grid_fins_deploy_progress,
             "legs_state": surf.legs_state.value,
             "legs_deploy_progress": surf.legs_deploy_progress,
             "leg_contacts": list(surf.leg_contacts),

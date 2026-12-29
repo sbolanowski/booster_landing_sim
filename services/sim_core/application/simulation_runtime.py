@@ -25,6 +25,7 @@ from sim_core.domain.enums import (
     CameraId,
     EventType,
     FlightMode,
+    GridFinsDeploymentState,
     LegDeploymentState,
     ReentryPhase,
 )
@@ -320,6 +321,27 @@ class SimulationRuntime:
             )
         )
         return self._physics.read_control_surfaces().legs_state
+
+    def set_grid_fins_deployed(self, deployed: bool) -> GridFinsDeploymentState:
+        """Command the 4 cast-titanium grid fins to unfold (True) or stow flat (False)."""
+        self._physics.set_grid_fins_deployed(deployed)
+        sim_t = self._physics.read_booster_state().sim_time_s
+        self._recorder.record_event(
+            AuditEvent(
+                sim_time_s=sim_t,
+                wall_time_ms=_wall_time_ms(),
+                event_type=(
+                    EventType.GRID_FINS_DEPLOYED if deployed else EventType.GRID_FINS_STOWED
+                ),
+                message=(
+                    "4 titanium grid fins commanded to DEPLOY (90 deg into airflow)."
+                    if deployed
+                    else "4 titanium grid fins commanded to STOW flat against fuselage."
+                ),
+                payload={"deployed": deployed},
+            )
+        )
+        return self._physics.read_control_surfaces().grid_fins_state
 
     def set_attitude_override(self, enabled: bool) -> bool:
         """Enable (True) unlimited 360-deg attitude override or restore (False) 20-deg SAS limit."""

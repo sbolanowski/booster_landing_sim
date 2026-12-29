@@ -8,6 +8,7 @@ from sim_core.domain.enums import (
     CameraId,
     EventType,
     FlightMode,
+    GridFinsDeploymentState,
     LegDeploymentState,
     ReentryPhase,
 )
@@ -86,9 +87,11 @@ class AeroThermalTelemetry:
 
 @dataclass(frozen=True)
 class ControlSurfacesTelemetry:
-    """Instantaneous 4 titanium Grid-Fin deflections and 4 deployable Landing-Leg states."""
+    """Instantaneous 4 titanium Grid-Fin deflections/deployment and 4 Landing-Leg states."""
 
     grid_fins_deg: tuple[float, float, float, float] = (0.0, 0.0, 0.0, 0.0)
+    grid_fins_state: GridFinsDeploymentState = GridFinsDeploymentState.DEPLOYED
+    grid_fins_deploy_progress: float = 1.0
     legs_state: LegDeploymentState = LegDeploymentState.LOCKED
     legs_deploy_progress: float = 1.0
     leg_contacts: tuple[bool, bool, bool, bool] = (False, False, False, False)
@@ -97,6 +100,8 @@ class ControlSurfacesTelemetry:
         """Validate 4-fin, 4-leg tuple lengths and normalized deployment progress."""
         if len(self.grid_fins_deg) != 4 or len(self.leg_contacts) != 4:
             raise DomainValidationError("grid_fins_deg and leg_contacts must contain 4 elements.")
+        if not (0.0 <= self.grid_fins_deploy_progress <= 1.0):
+            raise DomainValidationError("grid_fins_deploy_progress must be within [0, 1].")
         if not (0.0 <= self.legs_deploy_progress <= 1.0):
             raise DomainValidationError("legs_deploy_progress must be within [0, 1].")
 

@@ -27,12 +27,12 @@ def _grid_fin_body_xml(
     chord_m: float,
 ) -> str:
     """Build one articulated open-lattice cast-titanium Grid Fin near the interstage."""
-    mount_r = fuselage_radius_m + 0.05
+    mount_r = fuselage_radius_m + 0.14
     mx = mount_r * math.cos(azimuth_rad)
     my = mount_r * math.sin(azimuth_rad)
     half_span = span_m * 0.5
     half_chord = chord_m * 0.5
-    x0 = 0.14
+    x0 = 0.06
     x1 = x0 + span_m
     xc = 0.5 * (x0 + x1)
     bar_t = 0.032
@@ -63,10 +63,12 @@ def _grid_fin_body_xml(
         f'      <body name="grid_fin_{idx}" pos="{mx:.4f} {my:.4f} {fin_z_m:.4f}" '
         f'euler="0 0 {azimuth_rad:.6f}">\n'
         f'        <inertial pos="{half_span:.3f} 0 0" mass="115.0" diaginertia="28 28 12"/>\n'
+        f'        <joint name="fin_{idx}_deploy" type="hinge" axis="0 1 0" '
+        'range="0.0 1.62" damping="9000" armature="180"/>\n'
         f'        <joint name="fin_{idx}_hinge" type="hinge" axis="1 0 0" '
         'range="-0.65 0.65" damping="4500" armature="90"/>\n'
-        f'        <geom name="fin_{idx}_hub" type="cylinder" pos="0.06 0 0" '
-        'euler="0 1.570796 0" size="0.16 0.11" material="carbon_black_mat" '
+        f'        <geom name="fin_{idx}_hub" type="cylinder" pos="0.02 0 0" '
+        'euler="0 1.570796 0" size="0.15 0.10" material="carbon_black_mat" '
         'contype="0" conaffinity="0"/>\n'
         f'        <geom name="fin_{idx}_rim_l" type="box" '
         f'pos="{xc:.4f} {-half_chord:.4f} 0" '
@@ -228,6 +230,7 @@ def build_booster_mjcf_xml(
     )
 
     fin_actuators_xml = "\n".join(
+        f'    <position name="fin_{i}_deploy_act" joint="fin_{i}_deploy" kp="850000" kv="65000"/>\n'
         f'    <position name="fin_{i}_act" joint="fin_{i}_hinge" kp="350000" kv="28000"/>'
         for i in range(4)
     )

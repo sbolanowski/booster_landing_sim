@@ -25,6 +25,7 @@ from api.schemas import (
     BoosterCommandRequest,
     EpisodeDetailResponse,
     EpisodeSummarySchema,
+    GridFinsRequest,
     HealthResponse,
     LegsRequest,
     OverrideRequest,
@@ -272,6 +273,11 @@ def create_api_app(
     async def set_legs(request: LegsRequest) -> dict[str, object]:
         """Command the 4 shock-absorbing landing legs to deploy or stow."""
         return await _proxy_post("/internal/legs", request.model_dump())
+
+    @app.post("/api/v1/simulation/grid-fins")
+    async def set_grid_fins(request: GridFinsRequest) -> dict[str, object]:
+        """Command the 4 titanium aerodynamic grid fins to deploy or stow flat."""
+        return await _proxy_post("/internal/grid-fins", request.model_dump())
 
     @app.post("/api/v1/simulation/override")
     async def set_override(request: OverrideRequest) -> dict[str, object]:

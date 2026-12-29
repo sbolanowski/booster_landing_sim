@@ -92,6 +92,8 @@ def _snapshot_to_row(snapshot: TelemetrySnapshot) -> dict[str, object]:
         "plasma_blackout": aero.plasma_blackout,
         "g_load_axial": aero.g_load_axial,
         "grid_fins_json": json.dumps(list(surf.grid_fins_deg)),
+        "grid_fins_state": surf.grid_fins_state.value,
+        "grid_fins_deploy_progress": surf.grid_fins_deploy_progress,
         "legs_state": surf.legs_state.value,
         "legs_deploy_progress": surf.legs_deploy_progress,
         "leg_contacts_json": json.dumps(list(surf.leg_contacts)),
