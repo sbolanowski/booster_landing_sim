@@ -1370,44 +1370,6 @@ export function BoosterViewport3D({
     impactRing.renderOrder = 9;
     scene.add(impactRing);
 
-    // Vertical Drop-Line & Ground Target Footprint Ring on LZ-1
-    const dropLineGeometry = new THREE.BufferGeometry();
-    dropLineGeometry.setAttribute(
-      "position",
-      new THREE.BufferAttribute(new Float32Array([0, 10, 0, 0, 0.32, 0]), 3)
-    );
-    const dropLineMaterial = new THREE.LineDashedMaterial({
-      color: THEME_COLORS.neonBlue,
-      dashSize: 0.8,
-      gapSize: 0.5,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const dropLine = new THREE.Line(dropLineGeometry, dropLineMaterial);
-    dropLine.frustumCulled = false;
-    dropLine.renderOrder = 9;
-    dropLine.computeLineDistances();
-    scene.add(dropLine);
-
-    const dropRingGeometry = new THREE.RingGeometry(2.2, 2.65, 48);
-    const dropRingMaterial = new THREE.MeshBasicMaterial({
-      color: THEME_COLORS.neonBlue,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-      depthWrite: false,
-    });
-    const dropRing = new THREE.Mesh(dropRingGeometry, dropRingMaterial);
-    dropRing.rotation.x = -Math.PI / 2;
-    dropRing.position.set(0, 0.34, 0);
-    dropRing.renderOrder = 9;
-    scene.add(dropRing);
-
-    const padCenterX = config?.landing_pad.center_m[0] ?? 0;
-    const padCenterY = config?.landing_pad.center_m[1] ?? 0;
-    const padTolRadius = config?.landing_pad.landing_tolerance_radius_m ?? 4.5;
-
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
@@ -1646,24 +1608,6 @@ export function BoosterViewport3D({
 
         // (Orbital beacon visibility is computed AFTER camera tracking below so high-speed
         //  frame steps in Follow mode never trigger a false blue sphere flash on the booster!)
-
-        // Update vertical drop-line & ground footprint ring onto curved Earth / LZ-1
-        const groundY = Math.max(
-          earthSurfaceYAt(smoothPos.x, smoothPos.z, 0.35),
-          Math.hypot(smoothPos.x, smoothPos.z) <= padRadius ? padThick + 0.04 : -1e9
-        );
-        const dropAttr = dropLineGeometry.getAttribute("position") as THREE.BufferAttribute;
-        dropAttr.setXYZ(0, smoothPos.x, Math.max(groundY, smoothPos.y + baseY), smoothPos.z);
-        dropAttr.setXYZ(1, smoothPos.x, groundY, smoothPos.z);
-        dropAttr.needsUpdate = true;
-        dropLine.computeLineDistances();
-
-        dropRing.position.set(smoothPos.x, groundY, smoothPos.z);
-        const overPad =
-          Math.hypot(latest.pose.x - padCenterX, latest.pose.y - padCenterY) <= padTolRadius;
-        const dropColor = overPad ? THEME_COLORS.neonBlue : "#facc15";
-        dropLineMaterial.color.set(dropColor);
-        dropRingMaterial.color.set(dropColor);
 
         // Oriented Booster Clearance Capsule (~1.8 m clean air gap outside the fuselage skin,
         // interstage top, and Merlin nozzles) so Flown Path & Predicted Arc never overlap the hull.
@@ -2154,16 +2098,12 @@ export function BoosterViewport3D({
         const prevBeacon = orbitalBeacon.visible;
         const prevTrail = trailLine.visible;
         const prevPred = predArcLine.visible;
-        const prevDrop = dropLine.visible;
-        const prevDropRing = dropRing.visible;
         const prevImpact = impactRing.visible;
         const prevApogee = apogeeMarker.visible;
 
         orbitalBeacon.visible = false;
         trailLine.visible = false;
         predArcLine.visible = false;
-        dropLine.visible = false;
-        dropRing.visible = false;
         impactRing.visible = false;
         apogeeMarker.visible = false;
 
@@ -2225,8 +2165,6 @@ export function BoosterViewport3D({
         orbitalBeacon.visible = prevBeacon;
         trailLine.visible = prevTrail;
         predArcLine.visible = prevPred;
-        dropLine.visible = prevDrop;
-        dropRing.visible = prevDropRing;
         impactRing.visible = prevImpact;
         apogeeMarker.visible = prevApogee;
       }
@@ -2293,10 +2231,6 @@ export function BoosterViewport3D({
       sideCoreGeom.dispose();
       sideCoreMat.dispose();
       outerBellGeom.dispose();
-      dropLineGeometry.dispose();
-      dropLineMaterial.dispose();
-      dropRingGeometry.dispose();
-      dropRingMaterial.dispose();
       renderer.dispose();
     };
   }, [config]);
