@@ -78,7 +78,7 @@ export function SpaceXReentryHud({
     -COMPASS_HALF_SPAN_DEG,
     Math.min(COMPASS_HALF_SPAN_DEG, homeNav.relativeDeg)
   );
-  const homeMarkerX = 400 + homeClampedRelDeg * HUD_CONSTANTS.compassPxPerDeg;
+  const compassMarkerX = 170 + homeClampedRelDeg * HUD_CONSTANTS.compassPxPerDeg;
   const homeOffScale = Math.abs(homeNav.relativeDeg) > COMPASS_HALF_SPAN_DEG;
 
   const vx = telemetry?.velocity.vx ?? 0;
@@ -112,7 +112,7 @@ export function SpaceXReentryHud({
     vz < -8.0 ? "#f87171" : vz < -2.2 ? "#facc15" : vz > 0.5 ? "#60a5fa" : "#e2e8f0";
   const hvelColor = horizSpeedMps > 6.0 ? "#facc15" : "#60a5fa";
   const vsiBarClamped = Math.max(-1, Math.min(1, vz / 25));
-  const vsiNeedleY = 245 - vsiBarClamped * 96;
+  const vsiNeedleY = 232 - vsiBarClamped * 96;
 
   const hudColor = ftsActive ? "#f87171" : THEME_COLORS.neonBlue;
   const hudDim = ftsActive ? "rgba(248,113,113,0.45)" : THEME_COLORS.neonBlueDim;
@@ -176,7 +176,95 @@ export function SpaceXReentryHud({
         }}
       />
 
-      {/* Aerospace Vector HUD SVG */}
+      {/* Top-Center Docked Heading Compass Tape (hugs top edge cleanly with zero dead air) */}
+      <div className="pointer-events-none absolute left-1/2 top-2 z-10 w-[340px] -translate-x-1/2">
+        <svg viewBox="0 0 340 66" className="h-[66px] w-full">
+          <defs>
+            <clipPath id="compass-clip-top">
+              <rect x="0" y="0" width="340" height="44" />
+            </clipPath>
+          </defs>
+          <g clipPath="url(#compass-clip-top)">
+            <line x1="0" y1="36" x2="340" y2="36" stroke={hudColor} strokeWidth="1.5" />
+            {compassTicks.map((rawDeg) => {
+              const wrapped = ((rawDeg % FULL_CIRCLE_DEG) + FULL_CIRCLE_DEG) % FULL_CIRCLE_DEG;
+              const x = 170 + (rawDeg - headingDeg) * HUD_CONSTANTS.compassPxPerDeg;
+              const label = CARDINAL_LABELS[wrapped] ?? String(wrapped).padStart(3, "0");
+              const isMajor = wrapped % 30 === 0;
+              return (
+                <g key={rawDeg}>
+                  <line
+                    x1={x}
+                    y1={36}
+                    x2={x}
+                    y2={isMajor ? 26 : 30}
+                    stroke={hudColor}
+                    strokeWidth={isMajor ? 1.8 : 1.1}
+                  />
+                  {isMajor && (
+                    <text
+                      x={x}
+                      y={20}
+                      textAnchor="middle"
+                      fill="#ffffff"
+                      fontSize="11"
+                      fontFamily="monospace"
+                      fontWeight="700"
+                    >
+                      {label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+            {!homeNav.isOverPad && (
+              <g transform={`translate(${compassMarkerX.toFixed(1)}, 36)`}>
+                <polygon
+                  points="0,-9 5,-3 0,3 -5,-3"
+                  fill={homeOffScale ? "rgba(250,204,21,0.35)" : "#facc15"}
+                  stroke="#facc15"
+                  strokeWidth="1.4"
+                />
+                <text
+                  x="0"
+                  y="-12"
+                  textAnchor="middle"
+                  fill="#facc15"
+                  fontSize="8.5"
+                  fontFamily="monospace"
+                  fontWeight="700"
+                >
+                  LZ1
+                </text>
+              </g>
+            )}
+          </g>
+          <polygon points="170,38 165,45 175,45" fill={hudColor} />
+          <rect
+            x="144"
+            y="47"
+            width="52"
+            height="18"
+            rx="2"
+            fill="rgba(4,8,20,0.85)"
+            stroke={hudColor}
+            strokeWidth="1.4"
+          />
+          <text
+            x="170"
+            y="60"
+            textAnchor="middle"
+            fill="#ffffff"
+            fontSize="11.5"
+            fontFamily="monospace"
+            fontWeight="700"
+          >
+            {String(Math.round(headingDeg)).padStart(3, "0")}°
+          </text>
+        </svg>
+      </div>
+
+      {/* Central Aerospace Vector HUD SVG (Elevation Ladder + Velocity & Altitude Tapes) */}
       <svg
         viewBox="0 0 800 500"
         className="pointer-events-none absolute inset-0 h-full w-full"
@@ -184,104 +272,20 @@ export function SpaceXReentryHud({
       >
         <defs>
           <clipPath id="pitch-ladder-clip">
-            <rect x="210" y="92" width="380" height="300" />
-          </clipPath>
-          <clipPath id="compass-clip">
-            <rect x="230" y="14" width="340" height="46" />
+            <rect x="210" y="72" width="380" height="328" />
           </clipPath>
           <clipPath id="speed-tape-clip">
-            <rect x="40" y="110" width="94" height="270" />
+            <rect x="34" y="96" width="98" height="270" />
           </clipPath>
           <clipPath id="alt-tape-clip">
-            <rect x="666" y="110" width="96" height="270" />
+            <rect x="668" y="96" width="98" height="270" />
           </clipPath>
         </defs>
-
-        {/* Top Heading Compass Tape */}
-        <g clipPath="url(#compass-clip)">
-          <line x1="230" y1="48" x2="570" y2="48" stroke={hudColor} strokeWidth="1.5" />
-          {compassTicks.map((rawDeg) => {
-            const wrapped = ((rawDeg % FULL_CIRCLE_DEG) + FULL_CIRCLE_DEG) % FULL_CIRCLE_DEG;
-            const x = 400 + (rawDeg - headingDeg) * HUD_CONSTANTS.compassPxPerDeg;
-            const label = CARDINAL_LABELS[wrapped] ?? String(wrapped).padStart(3, "0");
-            const isMajor = wrapped % 30 === 0;
-            return (
-              <g key={rawDeg}>
-                <line
-                  x1={x}
-                  y1={48}
-                  x2={x}
-                  y2={isMajor ? 38 : 42}
-                  stroke={hudColor}
-                  strokeWidth={isMajor ? 1.8 : 1.1}
-                />
-                {isMajor && (
-                  <text
-                    x={x}
-                    y={32}
-                    textAnchor="middle"
-                    fill="#ffffff"
-                    fontSize="11"
-                    fontFamily="monospace"
-                    fontWeight="700"
-                  >
-                    {label}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-
-          {!homeNav.isOverPad && (
-            <g transform={`translate(${homeMarkerX.toFixed(1)}, 48)`}>
-              <polygon
-                points="0,-9 5,-3 0,3 -5,-3"
-                fill={homeOffScale ? "rgba(250,204,21,0.35)" : "#facc15"}
-                stroke="#facc15"
-                strokeWidth="1.4"
-              />
-              <text
-                x="0"
-                y="-13"
-                textAnchor="middle"
-                fill="#facc15"
-                fontSize="8.5"
-                fontFamily="monospace"
-                fontWeight="700"
-              >
-                LZ1
-              </text>
-            </g>
-          )}
-        </g>
-
-        <polygon points="400,50 395,58 405,58" fill={hudColor} />
-        <rect
-          x="374"
-          y="60"
-          width="52"
-          height="19"
-          rx="2"
-          fill="rgba(4,8,20,0.8)"
-          stroke={hudColor}
-          strokeWidth="1.4"
-        />
-        <text
-          x="400"
-          y="73"
-          textAnchor="middle"
-          fill="#ffffff"
-          fontSize="11.5"
-          fontFamily="monospace"
-          fontWeight="700"
-        >
-          {String(Math.round(headingDeg)).padStart(3, "0")}°
-        </text>
 
         {/* Central Vertical Rocket Elevation Ladder (+90° Zenith when upright on LZ-1) */}
         <g clipPath="url(#pitch-ladder-clip)">
           <g
-            transform={`translate(400, 245) rotate(${-rollDeg.toFixed(2)}) translate(0, ${(
+            transform={`translate(400, 232) rotate(${-rollDeg.toFixed(2)}) translate(0, ${(
               (elevationDeg - 90) * HUD_CONSTANTS.pitchPxPerDeg
             ).toFixed(2)})`}
           >
@@ -317,21 +321,21 @@ export function SpaceXReentryHud({
         </g>
 
         {/* Rocket Elevation & Tilt Badge just below Center Reticle */}
-        <text x="400" y="274" textAnchor="middle" fill="#93c5fd" fontSize="9.5" fontFamily="monospace" fontWeight="700">
+        <text x="400" y="261" textAnchor="middle" fill="#93c5fd" fontSize="9.5" fontFamily="monospace" fontWeight="700">
           ELV {elevationDeg.toFixed(1)}° • TILT {tiltDeg.toFixed(1)}°
         </text>
 
         {/* Booster Centerline Reticle */}
-        <circle cx="400" cy="245" r="9" fill="none" stroke="#facc15" strokeWidth="1.8" />
-        <line x1="378" y1="245" x2="391" y2="245" stroke="#facc15" strokeWidth="1.8" />
-        <line x1="409" y1="245" x2="422" y2="245" stroke="#facc15" strokeWidth="1.8" />
-        <line x1="400" y1="226" x2="400" y2="236" stroke="#facc15" strokeWidth="1.8" />
+        <circle cx="400" cy="232" r="9" fill="none" stroke="#facc15" strokeWidth="1.8" />
+        <line x1="378" y1="232" x2="391" y2="232" stroke="#facc15" strokeWidth="1.8" />
+        <line x1="409" y1="232" x2="422" y2="232" stroke="#facc15" strokeWidth="1.8" />
+        <line x1="400" y1="213" x2="400" y2="223" stroke="#facc15" strokeWidth="1.8" />
 
         {/* Left Total Velocity Tape (m/s) */}
         <g clipPath="url(#speed-tape-clip)">
-          <line x1="126" y1="110" x2="126" y2="380" stroke={hudColor} strokeWidth="1.5" />
+          <line x1="126" y1="96" x2="126" y2="366" stroke={hudColor} strokeWidth="1.5" />
           {speedTicks.map((spd) => {
-            const y = 245 - (spd - totalSpeedMps) * HUD_CONSTANTS.speedPxPerMps;
+            const y = 232 - (spd - totalSpeedMps) * HUD_CONSTANTS.speedPxPerMps;
             return (
               <g key={spd}>
                 <line x1="116" y1={y} x2="126" y2={y} stroke={hudColor} strokeWidth="1.5" />
@@ -342,54 +346,54 @@ export function SpaceXReentryHud({
             );
           })}
         </g>
-        <text x="86" y="102" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
+        <text x="86" y="88" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
           VEL m/s
         </text>
         <rect
-          x="48"
-          y="233"
-          width="70"
+          x="46"
+          y="220"
+          width="72"
           height="24"
           rx="2"
-          fill="rgba(4,8,20,0.85)"
+          fill="rgba(4,8,20,0.88)"
           stroke={hudColor}
           strokeWidth="1.6"
         />
-        <text x="83" y="249" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
+        <text x="82" y="236" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
           {totalSpeedMps.toFixed(1)}
         </text>
 
-        {/* KSP-Style Split Horizontal (H-VEL) & Vertical (V-VEL) Speed Readouts below Left Tape */}
+        {/* Split H-VEL & V-VEL Box docked cleanly BELOW the Left Tape (zero tick overlap) */}
         <rect
-          x="18"
-          y="266"
-          width="102"
-          height="46"
+          x="22"
+          y="374"
+          width="106"
+          height="42"
           rx="4"
           fill="rgba(4,8,20,0.9)"
           stroke={THEME_COLORS.sapphireBorder}
           strokeWidth="1.2"
         />
-        <text x="25" y="280" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+        <text x="29" y="388" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
           H-VEL
         </text>
-        <text x="114" y="281" textAnchor="end" fill={hvelColor} fontSize="11" fontFamily="monospace" fontWeight="800">
+        <text x="122" y="389" textAnchor="end" fill={hvelColor} fontSize="10.5" fontFamily="monospace" fontWeight="800">
           {horizSpeedMps.toFixed(1)} m/s
         </text>
-        <line x1="24" y1="289" x2="114" y2="289" stroke="rgba(15,82,186,0.35)" strokeWidth="1" />
-        <text x="25" y="303" fill="#94a3b8" fontSize="8.5" fontFamily="monospace" fontWeight="700">
+        <line x1="28" y1="396" x2="122" y2="396" stroke="rgba(15,82,186,0.35)" strokeWidth="1" />
+        <text x="29" y="409" fill="#94a3b8" fontSize="8.2" fontFamily="monospace" fontWeight="700">
           V-VEL
         </text>
-        <text x="114" y="304" textAnchor="end" fill={vsiColor} fontSize="11" fontFamily="monospace" fontWeight="800">
+        <text x="122" y="410" textAnchor="end" fill={vsiColor} fontSize="10.5" fontFamily="monospace" fontWeight="800">
           {vz >= 0 ? "+" : ""}
           {vz.toFixed(1)} m/s
         </text>
 
         {/* Right AGL Altitude Tape (m) */}
         <g clipPath="url(#alt-tape-clip)">
-          <line x1="674" y1="110" x2="674" y2="380" stroke={hudColor} strokeWidth="1.5" />
+          <line x1="674" y1="96" x2="674" y2="366" stroke={hudColor} strokeWidth="1.5" />
           {altTicks.map((alt) => {
-            const y = 245 - (alt - aglM) * HUD_CONSTANTS.altitudePxPerM;
+            const y = 232 - (alt - aglM) * HUD_CONSTANTS.altitudePxPerM;
             return (
               <g key={alt}>
                 <line x1="674" y1={y} x2="684" y2={y} stroke={hudColor} strokeWidth="1.5" />
@@ -400,28 +404,28 @@ export function SpaceXReentryHud({
             );
           })}
         </g>
-        <text x="716" y="102" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
+        <text x="716" y="88" textAnchor="middle" fill="#ffffff" fontSize="10" fontWeight="700">
           AGL m
         </text>
         <rect
           x="682"
-          y="233"
+          y="220"
           width="72"
           height="24"
           rx="2"
-          fill="rgba(4,8,20,0.85)"
+          fill="rgba(4,8,20,0.88)"
           stroke={hudColor}
           strokeWidth="1.6"
         />
-        <text x="718" y="249" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
+        <text x="718" y="236" textAnchor="middle" fill="#ffffff" fontSize="12.5" fontWeight="700">
           {aglM.toFixed(1)}
         </text>
 
-        {/* KSP-Style Vertical Speed Gauge Bar (Right of AGL Tape) + TWR / TTI */}
+        {/* Vertical Speed Gauge Bar (Right of AGL Tape) + TWR / TTI cleanly below tape */}
         <g>
           <rect
-            x="764"
-            y="149"
+            x="766"
+            y="136"
             width="10"
             height="192"
             rx="3"
@@ -429,118 +433,39 @@ export function SpaceXReentryHud({
             stroke={THEME_COLORS.sapphireBorder}
             strokeWidth="1"
           />
-          <rect x="765" y="150" width="8" height="95" fill="rgba(31,81,255,0.22)" />
-          <rect x="765" y="245" width="8" height="95" fill="rgba(239,68,68,0.22)" />
-          <line x1="762" y1="245" x2="776" y2="245" stroke="#ffffff" strokeWidth="1.4" />
+          <rect x="767" y="137" width="8" height="95" fill="rgba(31,81,255,0.22)" />
+          <rect x="767" y="232" width="8" height="95" fill="rgba(239,68,68,0.22)" />
+          <line x1="764" y1="232" x2="778" y2="232" stroke="#ffffff" strokeWidth="1.4" />
           <polygon
-            points={`763,${vsiNeedleY.toFixed(1)} 756,${(vsiNeedleY - 4).toFixed(1)} 756,${(vsiNeedleY + 4).toFixed(1)}`}
+            points={`765,${vsiNeedleY.toFixed(1)} 758,${(vsiNeedleY - 4).toFixed(1)} 758,${(vsiNeedleY + 4).toFixed(1)}`}
             fill={vsiColor}
           />
-          <text x="769" y="143" textAnchor="middle" fill="#93c5fd" fontSize="8" fontFamily="monospace" fontWeight="700">
+          <text x="771" y="130" textAnchor="middle" fill="#93c5fd" fontSize="8" fontFamily="monospace" fontWeight="700">
             VSI
           </text>
         </g>
 
         <rect
-          x="676"
-          y="266"
-          width="80"
+          x="674"
+          y="374"
+          width="88"
           height="38"
           rx="4"
           fill="rgba(4,8,20,0.9)"
           stroke={THEME_COLORS.sapphireBorder}
           strokeWidth="1.2"
         />
-        <text x="682" y="279" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
+        <text x="681" y="387" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
           TWR
         </text>
-        <text x="750" y="280" textAnchor="end" fill={THEME_COLORS.neonBlueBright} fontSize="10" fontFamily="monospace" fontWeight="800">
+        <text x="756" y="388" textAnchor="end" fill={THEME_COLORS.neonBlueBright} fontSize="10" fontFamily="monospace" fontWeight="800">
           {kin.twr.toFixed(2)}
         </text>
-        <text x="682" y="297" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
+        <text x="681" y="405" fill="#94a3b8" fontSize="8" fontFamily="monospace" fontWeight="700">
           TTI
         </text>
-        <text x="750" y="298" textAnchor="end" fill={kin.timeToImpactS !== null && kin.timeToImpactS < 4 ? "#f87171" : "#facc15"} fontSize="10" fontFamily="monospace" fontWeight="800">
+        <text x="756" y="406" textAnchor="end" fill={kin.timeToImpactS !== null && kin.timeToImpactS < 4 ? "#f87171" : "#facc15"} fontSize="10" fontFamily="monospace" fontWeight="800">
           {kin.timeToImpactS !== null ? `${kin.timeToImpactS.toFixed(1)}s` : "--"}
-        </text>
-
-        {/* 2D TVC Gimbal Vector Bullseye (Bottom-Left above hint) */}
-        <g transform="translate(70, 424)">
-          <circle
-            cx="0"
-            cy="0"
-            r="22"
-            fill="rgba(4,8,20,0.85)"
-            stroke={THEME_COLORS.sapphireBlue}
-            strokeWidth="1.5"
-          />
-          <line x1="-22" y1="0" x2="22" y2="0" stroke={THEME_COLORS.sapphireBorder} strokeWidth="1" />
-          <line x1="0" y1="-22" x2="0" y2="22" stroke={THEME_COLORS.sapphireBorder} strokeWidth="1" />
-          <circle cx={tvcDx} cy={tvcDy} r="4.5" fill={THEME_COLORS.neonBlue} stroke="#ffffff" strokeWidth="1.2" />
-          <text x="0" y="-27" textAnchor="middle" fill="#94a3b8" fontSize="8.5" fontWeight="700">
-            TVC GIMBAL
-          </text>
-        </g>
-
-        {/* SpaceX Bottom-Center Reentry, Velocity & Propulsion Telemetry Bar */}
-        <rect
-          x="130"
-          y="410"
-          width="498"
-          height="40"
-          rx="5"
-          fill="rgba(4,8,20,0.92)"
-          stroke={THEME_COLORS.sapphireBorder}
-          strokeWidth="1.3"
-        />
-        <text x="168" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          H-VEL
-        </text>
-        <text x="168" y="441" textAnchor="middle" fill={hvelColor} fontSize="11" fontWeight="800">
-          {horizSpeedMps.toFixed(1)}
-        </text>
-
-        <text x="234" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          V-VEL
-        </text>
-        <text x="234" y="441" textAnchor="middle" fill={vsiColor} fontSize="11" fontWeight="800">
-          {vz >= 0 ? "+" : ""}
-          {vz.toFixed(1)}
-        </text>
-
-        <text x="298" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          MACH
-        </text>
-        <text x="298" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {(aero?.mach ?? 0).toFixed(2)}
-        </text>
-
-        <text x="364" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          DYN-Q
-        </text>
-        <text x="364" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {(aero?.dynamic_pressure_kpa ?? 0).toFixed(1)}kPa
-        </text>
-
-        <text x="444" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          THRUST
-        </text>
-        <text x="444" y="441" textAnchor="middle" fill={THEME_COLORS.neonBlueBright} fontSize="11" fontWeight="800">
-          {Math.round((prop?.throttle ?? 0) * 100)}% • {(prop?.thrust_kn ?? 0).toFixed(0)}kN
-        </text>
-
-        <text x="528" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          TWR
-        </text>
-        <text x="528" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {kin.twr.toFixed(2)}
-        </text>
-
-        <text x="590" y="425" textAnchor="middle" fill="#94a3b8" fontSize="7.8" fontWeight="700">
-          G-LOAD
-        </text>
-        <text x="590" y="441" textAnchor="middle" fill="#ffffff" fontSize="11" fontWeight="700">
-          {(aero?.g_load_axial ?? 1.0).toFixed(2)}g
         </text>
       </svg>
 
@@ -624,9 +549,95 @@ export function SpaceXReentryHud({
         </div>
       )}
 
-      {/* Bottom-Left Controls Hint */}
-      <div className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/85 px-2.5 py-1 font-mono text-[9.5px] text-slate-200 ring-1 ring-sapphire/55">
-        [SPACE] Burn 70% • [SHIFT/CTRL] Throttle ±5% • [Z/X] 100%/CUT • [WASD] TVC/RCS • [L] Legs • [ESC] FTS
+      {/* Bottom-Docked TVC Gimbal + Telemetry Strip + Hotkey Hint (zero dead air!) */}
+      <div
+        className={`pointer-events-none absolute bottom-2.5 left-3 z-10 flex flex-col gap-1.5 ${
+          showBellyPip ? "right-[248px]" : "right-3"
+        }`}
+      >
+        <div className="flex items-end gap-2.5">
+          {/* 2D TVC Gimbal Vector Bullseye */}
+          <div className="flex shrink-0 flex-col items-center rounded-md bg-slate-950/88 px-2 py-1 ring-1 ring-sapphire/60">
+            <span className="font-mono text-[8px] font-bold tracking-wider text-slate-400">
+              TVC GIMBAL
+            </span>
+            <svg viewBox="-26 -26 52 52" className="mt-0.5 h-11 w-11">
+              <circle
+                cx="0"
+                cy="0"
+                r="22"
+                fill="rgba(4,8,20,0.9)"
+                stroke={THEME_COLORS.sapphireBlue}
+                strokeWidth="1.5"
+              />
+              <line x1="-22" y1="0" x2="22" y2="0" stroke={THEME_COLORS.sapphireBorder} strokeWidth="1" />
+              <line x1="0" y1="-22" x2="0" y2="22" stroke={THEME_COLORS.sapphireBorder} strokeWidth="1" />
+              <circle
+                cx={tvcDx}
+                cy={tvcDy}
+                r="4.5"
+                fill={THEME_COLORS.neonBlue}
+                stroke="#ffffff"
+                strokeWidth="1.2"
+              />
+            </svg>
+          </div>
+
+          {/* SpaceX Bottom-Docked Reentry, Velocity & Propulsion Telemetry Bar */}
+          <div className="grid flex-1 grid-cols-7 divide-x divide-sapphire/35 rounded-md bg-slate-950/90 px-1.5 py-2 font-mono ring-1 ring-sapphire/65">
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">H-VEL</span>
+              <span className="mt-0.5 text-[13px] font-extrabold" style={{ color: hvelColor }}>
+                {horizSpeedMps.toFixed(1)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">V-VEL</span>
+              <span className="mt-0.5 text-[13px] font-extrabold" style={{ color: vsiColor }}>
+                {vz >= 0 ? "+" : ""}
+                {vz.toFixed(1)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">MACH</span>
+              <span className="mt-0.5 text-[13px] font-bold text-white">
+                {(aero?.mach ?? 0).toFixed(2)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">DYN-Q</span>
+              <span className="mt-0.5 text-[13px] font-bold text-white">
+                {(aero?.dynamic_pressure_kpa ?? 0).toFixed(1)}kPa
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">THRUST</span>
+              <span
+                className="mt-0.5 whitespace-nowrap text-[12px] font-extrabold"
+                style={{ color: THEME_COLORS.neonBlueBright }}
+              >
+                {Math.round((prop?.throttle ?? 0) * 100)}% • {(prop?.thrust_kn ?? 0).toFixed(0)}kN
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">TWR</span>
+              <span className="mt-0.5 text-[13px] font-bold text-white">
+                {kin.twr.toFixed(2)}
+              </span>
+            </div>
+            <div className="flex flex-col items-center px-1">
+              <span className="text-[8.5px] font-bold tracking-wider text-slate-400">G-LOAD</span>
+              <span className="mt-0.5 text-[13px] font-bold text-white">
+                {(aero?.g_load_axial ?? 1.0).toFixed(2)}g
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Compact Bottom Controls Hint */}
+        <div className="w-fit rounded bg-slate-950/85 px-2.5 py-0.5 font-mono text-[9.5px] text-slate-200 ring-1 ring-sapphire/50">
+          [SPACE] Burn 70% • [SHIFT/CTRL] Throttle ±5% • [Z/X] 100%/CUT • [WASD] TVC/RCS • [L] Legs • [ESC] FTS
+        </div>
       </div>
 
       {/* Bottom-Right Downward Belly LZ-1 Camera PiP */}
