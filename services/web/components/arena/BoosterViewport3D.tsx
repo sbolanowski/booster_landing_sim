@@ -315,14 +315,26 @@ export function BoosterViewport3D({
     if (!telemetry) return;
 
     const acc = persistentTrailRef.current;
-    if (
+    const jumpedOrReset =
       telemetry.run_id !== acc.runId ||
       telemetry.sim_time_s < acc.lastSimTime - 0.5 ||
-      (telemetry.sim_time_s < 0.15 && acc.points.length > 5)
-    ) {
+      telemetry.sim_time_s > acc.lastSimTime + 1.5 ||
+      (telemetry.sim_time_s < 0.15 && acc.points.length > 5);
+
+    if (jumpedOrReset) {
       acc.runId = telemetry.run_id;
       acc.lastSimTime = telemetry.sim_time_s;
-      acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]];
+      const incomingTrail = trailRef.current;
+      if (
+        incomingTrail.length > 1 &&
+        incomingTrail[incomingTrail.length - 1]?.run_id === telemetry.run_id
+      ) {
+        acc.points = incomingTrail
+          .slice(-TRAIL_MAX_POINTS)
+          .map((f) => [f.pose.x, f.pose.y, f.pose.z] as [number, number, number]);
+      } else {
+        acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z]];
+      }
       return;
     }
 
@@ -343,12 +355,18 @@ export function BoosterViewport3D({
 
   useEffect(() => {
     trailRef.current = trail;
-    // Seed persistent trail when switching into Replay tab or after remount
-    if (trail.length > 1 && persistentTrailRef.current.points.length <= 1) {
-      const first = trail[0];
+    if (trail.length === 0) return;
+    const lastFrame = trail[trail.length - 1];
+    const acc = persistentTrailRef.current;
+    // Sync replay scrub jumps cleanly when ReplayView updates trailSlice
+    if (
+      lastFrame.run_id !== acc.runId ||
+      Math.abs(lastFrame.sim_time_s - acc.lastSimTime) > 0.6 ||
+      acc.points.length <= 1
+    ) {
       persistentTrailRef.current = {
-        runId: first.run_id,
-        lastSimTime: trail[trail.length - 1].sim_time_s,
+        runId: lastFrame.run_id,
+        lastSimTime: lastFrame.sim_time_s,
         points: trail
           .slice(-TRAIL_MAX_POINTS)
           .map((f) => [f.pose.x, f.pose.y, f.pose.z] as [number, number, number]),
