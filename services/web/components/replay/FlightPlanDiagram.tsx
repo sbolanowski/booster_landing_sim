@@ -248,7 +248,7 @@ const F9_ASDS_OCEAN_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     isBurn: true,
   },
   {
-    keyword: "OCISLY SHIP",
+    keyword: "ASDS-01 PAD",
     icon: "droneship",
     arcPath: "M 352 186 L 352 200",
     nodeXY: [352, 196],
@@ -927,7 +927,7 @@ export function FlightPlanDiagram({
             <div className="mb-2 flex items-center justify-between">
               <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
                 {isAsds
-                  ? "Falcon 9 ASDS Ocean Landing Profile — OCISLY (Click any phase to seek)"
+                  ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
                   : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
               </span>
               <button
