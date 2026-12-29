@@ -427,7 +427,8 @@ export function BoosterViewport3D({
     scene.add(sun);
 
     // -------------------------------------------------------------------------
-    // Full 3D Spherical Earth (`R = 6,371 km`) + Seamless 3-Tier KSC LOD Patches
+    // Full 3D Spherical Earth (`R = 6,371 km`) + 8K Bump Relief + Fresnel Limb
+    // + Seamless 5-Tier Curvature-Conformed Satellite LOD Patches
     // -------------------------------------------------------------------------
     const originLat = config?.earth_map?.origin_lat_deg ?? 28.4857;
     const originLon = config?.earth_map?.origin_lon_deg ?? -80.5428;
@@ -435,36 +436,124 @@ export function BoosterViewport3D({
     const midExtentM = config?.earth_map?.mid_extent_m ?? 11000;
     const regionalExtentM = config?.earth_map?.regional_extent_m ?? 64000;
     const peninsulaExtentM = config?.earth_map?.peninsula_extent_m ?? 420000;
-    const cacheBust = config?.config_hash?.slice(0, 12) ?? "v2";
+    const continentalExtentM = config?.earth_map?.continental_extent_m ?? 2600000;
+    const cacheBust = config?.config_hash?.slice(0, 12) ?? "v3";
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const texLoader = new THREE.TextureLoader();
     texLoader.setCrossOrigin("anonymous");
     const featherAlphaTex = createRadialFeatherAlphaTexture();
 
-    // 1. 3D Planet Earth Globe (`R = 6,371,000 m`) tangent at `(0, 0, 0)` LZ-1
-    const earthGeom = new THREE.SphereGeometry(EARTH_RADIUS_M, 128, 96);
-    const earthMat = new THREE.MeshBasicMaterial({ color: "#040914" });
+    // 1. High-resolution 3D Planet Earth Globe (`R = 6,371 km`, 192×128 segments)
+    //    Uses 8K satellite color + topographic bump map + balanced orbital emissive
+    //    so Florida matches the unlit continental patch seamlessly while mountains
+    //    show crisp 3D relief and the night hemisphere remains readable.
+    const earthGeom = new THREE.SphereGeometry(EARTH_RADIUS_M, 192, 128);
+    const earthMat = new THREE.MeshPhongMaterial({
+      color: "#040914",
+      emissive: "#000000",
+      emissiveIntensity: 0.0,
+      specular: new THREE.Color("#1d4ed8"),
+      shininess: 20,
+      bumpScale: 24000,
+    });
     const earthMesh = new THREE.Mesh(earthGeom, earthMat);
-    earthMesh.position.set(0, -EARTH_RADIUS_M - 14.0, 0);
+    earthMesh.position.set(0, -EARTH_RADIUS_M - 24.0, 0);
     earthMesh.quaternion.copy(buildEarthGlobeOrientation(originLat, originLon));
     scene.add(earthMesh);
 
-    // Subtle Sapphire/Neon Blue planetary atmosphere limb halo
-    const atmoGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.014, 96, 64);
-    const atmoMat = new THREE.MeshBasicMaterial({
-      color: THEME_COLORS.sapphireBlue,
+    // Custom GLSL Fresnel Atmospheric Limb Halo (outer BackSide + inner FrontSide)
+    const atmoUniforms = {
+      uInnerColor: { value: new THREE.Color(THEME_COLORS.neonBlue) },
+      uOuterColor: { value: new THREE.Color(THEME_COLORS.sapphireBlue) },
+      uFade: { value: 0.0 },
+    };
+
+    const atmoGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.024, 128, 96);
+    const atmoMat = new THREE.ShaderMaterial({
+      uniforms: atmoUniforms,
+      vertexShader: `
+        varying vec3 vNormalWorld;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = worldPos.xyz;
+          vNormalWorld = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vNormalWorld;
+        varying vec3 vWorldPos;
+        uniform vec3 uInnerColor;
+        uniform vec3 uOuterColor;
+        uniform float uFade;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float d = clamp(-dot(vNormalWorld, viewDir), 0.0, 1.0);
+          float glow = pow(smoothstep(0.0, 0.25, d), 2.1) * 0.92 * uFade;
+          vec3 col = mix(uOuterColor, uInnerColor, smoothstep(0.02, 0.22, d));
+          gl_FragColor = vec4(col, clamp(glow, 0.0, 0.85));
+        }
+      `,
       side: THREE.BackSide,
+      blending: THREE.AdditiveBlending,
       transparent: true,
-      opacity: 0.20,
       depthWrite: false,
     });
     const atmoMesh = new THREE.Mesh(atmoGeom, atmoMat);
     atmoMesh.position.copy(earthMesh.position);
     scene.add(atmoMesh);
 
-    // 2. Seamless 4-Tier Curvature-Conformed, Alpha-Feathered Satellite Patches
-    //    (Peninsula 420km -> Regional 64km -> Mid 11km -> Local 1.8km)
+    const atmoInnerGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.0014, 128, 96);
+    const atmoInnerMat = new THREE.ShaderMaterial({
+      uniforms: atmoUniforms,
+      vertexShader: `
+        varying vec3 vNormalWorld;
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 worldPos = modelMatrix * vec4(position, 1.0);
+          vWorldPos = worldPos.xyz;
+          vNormalWorld = normalize(mat3(modelMatrix) * normal);
+          gl_Position = projectionMatrix * viewMatrix * worldPos;
+        }
+      `,
+      fragmentShader: `
+        varying vec3 vNormalWorld;
+        varying vec3 vWorldPos;
+        uniform vec3 uInnerColor;
+        uniform vec3 uOuterColor;
+        uniform float uFade;
+        void main() {
+          vec3 viewDir = normalize(cameraPosition - vWorldPos);
+          float ndv = clamp(dot(vNormalWorld, viewDir), 0.0, 1.0);
+          float rim = pow(1.0 - ndv, 4.4) * 0.62 * uFade;
+          vec3 col = mix(uOuterColor, uInnerColor, pow(1.0 - ndv, 2.0));
+          gl_FragColor = vec4(col, clamp(rim, 0.0, 0.65));
+        }
+      `,
+      side: THREE.FrontSide,
+      blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+    });
+    const atmoInnerMesh = new THREE.Mesh(atmoInnerGeom, atmoInnerMat);
+    atmoInnerMesh.position.copy(earthMesh.position);
+    scene.add(atmoInnerMesh);
+
+    // 2. Seamless 5-Tier Curvature-Conformed, Alpha-Feathered Satellite Patches
+    //    (Continental 2600km -> Peninsula 420km -> Regional 64km -> Mid 11km -> Local 1.8km)
+    const continentalGeom = createCurvedEarthPatchGeometry(continentalExtentM, 72, -11.0);
+    const continentalMat = new THREE.MeshBasicMaterial({
+      color: "#040914",
+      alphaMap: featherAlphaTex,
+      transparent: true,
+      depthWrite: false,
+    });
+    const continentalMesh = new THREE.Mesh(continentalGeom, continentalMat);
+    continentalMesh.renderOrder = 1;
+    scene.add(continentalMesh);
+
     const peninsulaGeom = createCurvedEarthPatchGeometry(peninsulaExtentM, 64, -5.5);
     const peninsulaMat = new THREE.MeshBasicMaterial({
       color: "#040914",
@@ -473,7 +562,7 @@ export function BoosterViewport3D({
       depthWrite: false,
     });
     const peninsulaMesh = new THREE.Mesh(peninsulaGeom, peninsulaMat);
-    peninsulaMesh.renderOrder = 1;
+    peninsulaMesh.renderOrder = 2;
     scene.add(peninsulaMesh);
 
     const regionalGeom = createCurvedEarthPatchGeometry(regionalExtentM, 48, -2.2);
@@ -484,7 +573,7 @@ export function BoosterViewport3D({
       depthWrite: false,
     });
     const regionalMesh = new THREE.Mesh(regionalGeom, regionalMat);
-    regionalMesh.renderOrder = 2;
+    regionalMesh.renderOrder = 3;
     scene.add(regionalMesh);
 
     const midGeom = createCurvedEarthPatchGeometry(midExtentM, 36, -0.6);
@@ -495,7 +584,7 @@ export function BoosterViewport3D({
       depthWrite: false,
     });
     const midMesh = new THREE.Mesh(midGeom, midMat);
-    midMesh.renderOrder = 3;
+    midMesh.renderOrder = 4;
     scene.add(midMesh);
 
     const localGeom = createCurvedEarthPatchGeometry(localExtentM, 24, -0.06);
@@ -506,19 +595,50 @@ export function BoosterViewport3D({
       depthWrite: false,
     });
     const localMesh = new THREE.Mesh(localGeom, localMat);
-    localMesh.renderOrder = 4;
+    localMesh.renderOrder = 5;
     scene.add(localMesh);
+
+    const configureCrispTexture = (tex: THREE.Texture, isColor: boolean) => {
+      if (isColor) {
+        tex.colorSpace = THREE.SRGBColorSpace;
+      }
+      tex.anisotropy = maxAniso;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.generateMipmaps = true;
+    };
 
     const bindMapTexture = (layer: string, mat: THREE.MeshBasicMaterial) =>
       texLoader.load(`${DEFAULT_API_BASE_URL}/api/v1/maps/${layer}?v=${cacheBust}`, (tex) => {
-        tex.colorSpace = THREE.SRGBColorSpace;
-        tex.anisotropy = maxAniso;
+        configureCrispTexture(tex, true);
         mat.color.set("#ffffff");
         mat.map = tex;
         mat.needsUpdate = true;
       });
 
-    const globeTex = bindMapTexture("globe", earthMat);
+    const globeTex = texLoader.load(
+      `${DEFAULT_API_BASE_URL}/api/v1/maps/globe?v=${cacheBust}`,
+      (tex) => {
+        configureCrispTexture(tex, true);
+        earthMat.color.set("#747e90");
+        earthMat.emissive.set("#c8d0dc");
+        earthMat.emissiveIntensity = 0.9;
+        earthMat.map = tex;
+        earthMat.emissiveMap = tex;
+        earthMat.needsUpdate = true;
+      }
+    );
+
+    const globeBumpTex = texLoader.load(
+      `${DEFAULT_API_BASE_URL}/api/v1/maps/globe_bump?v=${cacheBust}`,
+      (tex) => {
+        configureCrispTexture(tex, false);
+        earthMat.bumpMap = tex;
+        earthMat.needsUpdate = true;
+      }
+    );
+
+    const continentalTex = bindMapTexture("continental", continentalMat);
     const peninsulaTex = bindMapTexture("peninsula", peninsulaMat);
     const regionalTex = bindMapTexture("regional", regionalMat);
     const midTex = bindMapTexture("mid", midMat);
@@ -532,7 +652,7 @@ export function BoosterViewport3D({
         idx === 0 ? THEME_COLORS.neonBlue : THEME_COLORS.sapphireBlue,
         idx === 0 ? 0.72 : 0.42
       );
-      ring.renderOrder = 4;
+      ring.renderOrder = 6;
       rangeRingsGroup.add(ring);
     });
     scene.add(rangeRingsGroup);
@@ -548,7 +668,7 @@ export function BoosterViewport3D({
       [padSideMat, padTopMat, padSideMat]
     );
     padMesh.position.set(0, padThick / 2, 0);
-    padMesh.renderOrder = 5;
+    padMesh.renderOrder = 7;
     scene.add(padMesh);
 
     // -------------------------------------------------------------------------
@@ -1046,6 +1166,13 @@ export function BoosterViewport3D({
       attr.needsUpdate = true;
       trailGeometry.setDrawRange(0, count);
 
+      // Smoothly bloom the orbital Fresnel atmospheric limb as camera ascends > 40 km
+      const camAltAboveEarth = Math.max(
+        0,
+        camera.position.distanceTo(earthMesh.position) - EARTH_RADIUS_M
+      );
+      atmoUniforms.uFade.value = Math.min(1, Math.max(0, (camAltAboveEarth - 40_000) / 420_000));
+
       controls.update();
       renderer.render(scene, camera);
     };
@@ -1062,6 +1189,10 @@ export function BoosterViewport3D({
       earthMat.dispose();
       atmoGeom.dispose();
       atmoMat.dispose();
+      atmoInnerGeom.dispose();
+      atmoInnerMat.dispose();
+      continentalGeom.dispose();
+      continentalMat.dispose();
       peninsulaGeom.dispose();
       peninsulaMat.dispose();
       regionalGeom.dispose();
@@ -1072,6 +1203,8 @@ export function BoosterViewport3D({
       localMat.dispose();
       featherAlphaTex.dispose();
       globeTex.dispose();
+      globeBumpTex.dispose();
+      continentalTex.dispose();
       peninsulaTex.dispose();
       regionalTex.dispose();
       midTex.dispose();
