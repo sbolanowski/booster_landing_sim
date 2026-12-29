@@ -372,6 +372,7 @@ export function BoosterViewport3D({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
   const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
+  const followSnapNonceRef = useRef<number>(0);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
   const trailRef = useRef<TelemetryFrame[]>([]);
 
@@ -483,11 +484,38 @@ export function BoosterViewport3D({
     controls.zoomSpeed = 1.55;
     controls.target.set(0, 18, 0);
 
-    // Release preset camera lerp when operator manually orbits or scrolls the wheel
+    // Release preset camera lerp when operator manually orbits or scrolls the wheel.
+    // In Follow mode, dragging with mouse button releases auto-tilt/azimuth so manual orbit
+    // stays 100% responsive, while clicking "Follow" again re-engages adaptive landing framing.
+    let pointerDownOnCanvas = false;
+    let pointerDraggedOnCanvas = false;
+    let followAutoOrient = true;
+    const onPointerDown = () => {
+      pointerDownOnCanvas = true;
+      pointerDraggedOnCanvas = false;
+    };
+    const onPointerMove = () => {
+      if (pointerDownOnCanvas) {
+        pointerDraggedOnCanvas = true;
+        if (cameraModeRef.current === "follow") {
+          followAutoOrient = false;
+        }
+      }
+    };
+    const onPointerUp = () => {
+      pointerDownOnCanvas = false;
+      pointerDraggedOnCanvas = false;
+    };
+    renderer.domElement.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+
     const onUserControlStart = () => {
       if (cameraModeRef.current !== "follow" && cameraModeRef.current !== "orbit") {
         cameraModeRef.current = "orbit";
         setCameraMode("orbit");
+      } else if (cameraModeRef.current === "follow" && pointerDraggedOnCanvas) {
+        followAutoOrient = false;
       }
     };
     controls.addEventListener("start", onUserControlStart);
@@ -1222,10 +1250,17 @@ export function BoosterViewport3D({
     let activeTrailGeom = trailGeometry;
     let activePredGeom = predArcGeometry;
 
-    // Free-orbit & free-zoom delta-tracking state for Follow camera mode
+    // Free-orbit & free-zoom delta-tracking + altitude-adaptive pad-oriented Follow state
     let followInitialized = false;
+    let lastFollowSnapNonce = followSnapNonceRef.current;
     const prevFollowPos = new THREE.Vector3();
     const followDelta = new THREE.Vector3();
+    const followDesiredDir = new THREE.Vector3();
+    const followCurrentOffset = new THREE.Vector3();
+    const followHorizDir = new THREE.Vector3();
+    const followBaseHorizDir = new THREE.Vector3(0.45, 0, 0.893).normalize();
+    const followAwayDir = new THREE.Vector3();
+    const followSideDir = new THREE.Vector3();
     let lastPredSeq = -1;
     let lastRunId = "";
     let lastTrailCount = -1;
@@ -1365,16 +1400,8 @@ export function BoosterViewport3D({
           legFootMats[idx].emissive.set(contacted ? THEME_COLORS.neonBlue : "#000000");
         });
 
-        // Scale orbital beacon smoothly when camera zooms far out (> 800 m)
-        const camDistToBooster = camera.position.distanceTo(smoothPos);
-        if (camDistToBooster > 800) {
-          orbitalBeacon.visible = true;
-          orbitalBeacon.position.copy(smoothPos);
-          const bScale = Math.min(180_000, camDistToBooster * 0.009);
-          orbitalBeacon.scale.setScalar(bScale);
-        } else {
-          orbitalBeacon.visible = false;
-        }
+        // (Orbital beacon visibility is computed AFTER camera tracking below so high-speed
+        //  frame steps in Follow mode never trigger a false blue sphere flash on the booster!)
 
         // Update vertical drop-line & ground footprint ring onto curved Earth / LZ-1
         const groundY = Math.max(
@@ -1518,20 +1545,68 @@ export function BoosterViewport3D({
           impactRing.scale.setScalar(impScale);
         }
 
-        // Camera Modes: Follow uses exact delta-tracking so user can freely orbit & zoom!
+        // Camera Modes: Follow uses exact delta-tracking + altitude-adaptive surface tilt
+        // oriented toward LZ-1 (24 deg looking down at 75 km -> 40 deg at 2.5 km -> 54 deg
+        // near touchdown), while preserving free zoom and manual drag orbit override!
         if (cameraModeRef.current === "follow") {
-          if (!followInitialized) {
-            const distFromTarget = controls.target.distanceTo(smoothPos);
-            const camDist = camera.position.distanceTo(smoothPos);
-            if (distFromTarget > 250 || camDist > 1200) {
-              camera.position
-                .copy(smoothPos)
-                .add(new THREE.Vector3(...VIEWPORT_DEFAULTS.followOffset));
+          if (followSnapNonceRef.current !== lastFollowSnapNonce) {
+            lastFollowSnapNonce = followSnapNonceRef.current;
+            followAutoOrient = true;
+          }
+          // Compute altitude-adaptive viewing direction:
+          // - High altitude (>= 60 km): ~24 deg downward tilt, lateral-oblique over curved Earth
+          // - Mid altitude (~2.5 km):   ~40 deg downward tilt looking past booster toward LZ-1
+          // - Low altitude (< 200 m):   ~54 deg steeper downward tilt for clear ground & pad view
+          const aglM = Math.max(0, latest.pose.agl_m);
+          const logLow =
+            1.0 -
+            Math.min(
+              1.0,
+              Math.max(0.0, Math.log10(Math.max(35.0, aglM) / 35.0) / Math.log10(65000.0 / 35.0))
+            );
+          const elevDeg = 24.0 + logLow * 31.0; // 24° (high) -> 40° (2.5 km) -> 55° (touchdown)
+          const elevRad = elevDeg * DEG_TO_RAD;
+
+          // Orient horizontal azimuth behind-and-side of booster looking toward LZ-1 (0, 0, 0)
+          const horizDist = Math.hypot(smoothPos.x, smoothPos.z);
+          if (horizDist > 5.0) {
+            followAwayDir.set(smoothPos.x / horizDist, 0, smoothPos.z / horizDist);
+            // Keep lateral side consistently on the South (+Z) hemisphere so azimuth never flips
+            if (followAwayDir.x >= 0) {
+              followSideDir.set(-followAwayDir.z, 0, followAwayDir.x);
             } else {
-              // Preserve the operator's current viewing angle and zoom distance
-              followDelta.copy(smoothPos).sub(controls.target);
-              camera.position.add(followDelta);
+              followSideDir.set(followAwayDir.z, 0, -followAwayDir.x);
             }
+            // Shift progressively from lateral (0.30) at 75 km toward pad-aligned (0.62) at low alt
+            const padBias = 0.30 + logLow * 0.34;
+            followHorizDir
+              .copy(followSideDir)
+              .lerp(followAwayDir, padBias)
+              .normalize();
+            // Smoothly blend to stable ESE-South angle inside 180 m of pad so camera never spins
+            const padWeight = Math.min(1.0, Math.max(0.0, (horizDist - 15.0) / 165.0));
+            followHorizDir
+              .copy(followBaseHorizDir)
+              .lerp(followHorizDir, padWeight)
+              .normalize();
+          } else {
+            followHorizDir.copy(followBaseHorizDir);
+          }
+
+          const cosElev = Math.cos(elevRad);
+          const sinElev = Math.sin(elevRad);
+          followDesiredDir.set(
+            followHorizDir.x * cosElev,
+            sinElev,
+            followHorizDir.z * cosElev
+          );
+
+          const defaultFollowDist = 82.0;
+          if (!followInitialized) {
+            followAutoOrient = true;
+            camera.position
+              .copy(smoothPos)
+              .addScaledVector(followDesiredDir, defaultFollowDist);
             controls.target.copy(smoothPos);
             prevFollowPos.copy(smoothPos);
             followInitialized = true;
@@ -1540,9 +1615,19 @@ export function BoosterViewport3D({
             camera.position.add(followDelta);
             controls.target.copy(smoothPos);
             prevFollowPos.copy(smoothPos);
+
+            if (followAutoOrient) {
+              followCurrentOffset.copy(camera.position).sub(smoothPos);
+              const currentRadius = Math.max(18.0, Math.min(5000.0, followCurrentOffset.length()));
+              const currentDir = followCurrentOffset.normalize();
+              const orientAlpha = 1.0 - Math.exp(-2.8 * frameDt);
+              currentDir.lerp(followDesiredDir, orientAlpha).normalize();
+              camera.position.copy(smoothPos).addScaledVector(currentDir, currentRadius);
+            }
           }
         } else {
           followInitialized = false;
+          followAutoOrient = true;
           if (cameraModeRef.current === "pad") {
             camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.snapPadCameraPos), 0.08);
             controls.target.lerp(new THREE.Vector3(0, 14, 0), 0.12);
@@ -1556,6 +1641,17 @@ export function BoosterViewport3D({
             camera.position.lerp(new THREE.Vector3(...VIEWPORT_DEFAULTS.globeCameraPos), 0.06);
             controls.target.lerp(new THREE.Vector3(0, -EARTH_RADIUS_M, 0), 0.08);
           }
+        }
+
+        // Scale orbital beacon AFTER camera tracking so high-speed Follow never flashes a blue orb
+        const camDistToBooster = camera.position.distanceTo(smoothPos);
+        if (camDistToBooster > 1400 && cameraModeRef.current !== "follow") {
+          orbitalBeacon.visible = true;
+          orbitalBeacon.position.copy(smoothPos);
+          const bScale = Math.min(180_000, camDistToBooster * 0.009);
+          orbitalBeacon.scale.setScalar(bScale);
+        } else {
+          orbitalBeacon.visible = false;
         }
       }
 
@@ -1662,6 +1758,9 @@ export function BoosterViewport3D({
     return () => {
       window.cancelAnimationFrame(animId);
       controls.removeEventListener("start", onUserControlStart);
+      renderer.domElement.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
       resizeObserver.disconnect();
       controls.dispose();
       starGeom.dispose();
@@ -1776,7 +1875,12 @@ export function BoosterViewport3D({
             <button
               key={m.id}
               type="button"
-              onClick={() => setCameraMode(m.id)}
+              onClick={() => {
+                if (m.id === "follow") {
+                  followSnapNonceRef.current += 1;
+                }
+                setCameraMode(m.id);
+              }}
               className={`rounded border px-2 py-0.5 font-mono text-[10px] font-semibold transition ${
                 cameraMode === m.id
                   ? "border-neon bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.45)]"
