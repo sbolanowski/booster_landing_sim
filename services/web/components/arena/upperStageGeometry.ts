@@ -1,6 +1,10 @@
 import * as THREE from "three";
 
 import type { FalconPbrTextureBundle } from "@/components/arena/falconPbrMaterials";
+import {
+  createJellyfishPlumeGeometry,
+  createMvacHeatGradientTexture,
+} from "@/components/arena/plumeShaders";
 import { THEME_COLORS } from "@/lib/constants";
 
 export interface UpperStageAssembly {
@@ -56,14 +60,19 @@ function createMvacPlumeMaterial(): {
         #include <logdepthbuf_fragment>
         if (uThrottle <= 0.01) discard;
         // vUv.y = 1.0 at MVac nozzle exit, 0.0 far downstream in vacuum expansion
-        float axial = pow(clamp(vUv.y, 0.0, 1.0), 1.35);
+        float nearNozzle = clamp(vUv.y, 0.0, 1.0);
+        float dist = 1.0 - nearNozzle;
         float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float edge = pow(ndv, 0.55);
-        float shimmer = 0.88 + 0.12 * sin(vUv.x * 18.85 + uTime * 28.0) * cos(vUv.y * 12.0 + uTime * 22.0);
-        vec3 coreCol = vec3(1.0, 0.72, 0.34);
-        vec3 vacCol = vec3(0.55, 0.42, 1.0);
-        vec3 col = mix(vacCol, coreCol, smoothstep(0.38, 0.92, vUv.y));
-        float alpha = clamp(axial * edge * shimmer * uThrottle * 0.78, 0.0, 0.85);
+        float rimGlow = pow(1.0 - ndv, 1.1) * pow(ndv, 0.45) * 2.1;
+        float body = pow(ndv, 0.72) * 0.65;
+        float axial = pow(nearNozzle, 1.2) * smoothstep(0.0, 0.06, dist);
+        float ripples = 0.86 + 0.14 * sin(dist * 24.0 - uTime * 22.0) * cos(vUv.x * 15.7 + uTime * 8.0);
+        vec3 throatCol = vec3(2.1, 1.35, 0.55); // HDR incandescent MVac exit glow
+        vec3 midCyan = vec3(0.55, 0.85, 1.55);
+        vec3 vacViolet = vec3(0.58, 0.42, 1.42);
+        vec3 col = mix(throatCol, midCyan, smoothstep(0.05, 0.42, dist));
+        col = mix(col, vacViolet, smoothstep(0.42, 0.90, dist));
+        float alpha = clamp((rimGlow + body) * axial * ripples * uThrottle * 0.78, 0.0, 0.88);
         gl_FragColor = vec4(col, alpha);
       }
     `,
@@ -140,13 +149,18 @@ export function buildUpperStageAssembly(
       opacity: 1.0,
     })
   );
+  const mvacHeatTex = createMvacHeatGradientTexture();
   const mvacBellMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: "#3f4652",
-      emissive: "#ff4d00",
+      color: "#47505e",
+      bumpMap: pbr?.metalBump ?? null,
+      bumpScale: 0.04,
+      roughnessMap: pbr?.metalRoughness ?? null,
+      emissive: "#ff6414",
+      emissiveMap: mvacHeatTex,
       emissiveIntensity: 0.0,
-      roughness: 0.35,
-      metalness: 0.82,
+      roughness: 0.32,
+      metalness: 0.86,
       side: THREE.DoubleSide,
     })
   );
@@ -209,15 +223,15 @@ export function buildUpperStageAssembly(
   mvacBell.position.y = -mvacLen * 0.5;
   group.add(mvacBell);
 
-  // Wide translucent Vacuum Expansion Plume (ignites right after Stage Separation!)
-  const plumeLen = 24.0;
+  // Wide translucent Vacuum Expansion "Jellyfish" Plume (ignites right after Stage Separation!)
+  const plumeLen = 28.0;
   const plumeShader = createMvacPlumeMaterial();
   trackMat(plumeShader.material);
   const mvacPlume = new THREE.Mesh(
-    trackGeom(new THREE.CylinderGeometry(1.42, 7.6, plumeLen, 32, 1, true)),
+    trackGeom(createJellyfishPlumeGeometry(1.42, plumeLen, 9.2)),
     plumeShader.material
   );
-  mvacPlume.position.y = -mvacLen - plumeLen * 0.5 + 0.12;
+  mvacPlume.position.y = -mvacLen + 0.12;
   mvacPlume.renderOrder = 15;
   mvacPlume.frustumCulled = false;
   mvacPlume.visible = false;
@@ -298,8 +312,9 @@ export function buildUpperStageAssembly(
     group,
     update: ({ mvacThrottle, fairingSepProgress, timeS }) => {
       const th = Math.max(0, Math.min(1, mvacThrottle));
-      // Radiative niobium bell heats up cleanly to cherry-orange glow during MVac burn
-      mvacBellMat.emissiveIntensity = th > 0.05 ? 0.35 + 1.45 * th : 0.0;
+      // Radiative niobium bell heats up to HDR cherry-orange-gold glow during MVac space burn
+      const thermalPulse = 0.96 + 0.04 * Math.sin(timeS * 14.0);
+      mvacBellMat.emissiveIntensity = th > 0.03 ? (0.65 + 1.95 * th) * thermalPulse : 0.0;
       plumeShader.uniforms.uThrottle.value = th;
       plumeShader.uniforms.uTime.value = timeS;
       mvacPlume.visible = th > 0.02;
@@ -325,6 +340,7 @@ export function buildUpperStageAssembly(
       }
     },
     dispose: () => {
+      mvacHeatTex.dispose();
       geometries.forEach((g) => g.dispose());
       materials.forEach((m) => m.dispose());
     },

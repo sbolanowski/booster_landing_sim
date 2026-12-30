@@ -20,6 +20,12 @@ import {
 } from "@/components/arena/falconGeometry";
 import { createFalconPbrTextures } from "@/components/arena/falconPbrMaterials";
 import {
+  createJellyfishPlumeGeometry,
+  createMerlinCorePlumeShader,
+  createMerlinOuterPlumeShader,
+  createVacuumJellyfishShader,
+} from "@/components/arena/plumeShaders";
+import {
   buildLaunchPadComplex,
   FULL_LAUNCH_RTLS_RUN_ID,
   LAUNCH_PAD_X_M,
@@ -1271,22 +1277,10 @@ export function BoosterViewport3D({
     sideCoreGeom.rotateX(Math.PI);
     sideCoreGeom.translate(0, -sideCoreLen / 2, 0);
 
-    const sidePlumeMat = new THREE.MeshBasicMaterial({
-      color: "#fb923c",
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
-    const sideCoreMat = new THREE.MeshBasicMaterial({
-      color: "#fef08a",
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    const sidePlumeShader = createMerlinOuterPlumeShader();
+    const sideCoreShader = createMerlinCorePlumeShader();
+    const sidePlumeMat = sidePlumeShader.material;
+    const sideCoreMat = sideCoreShader.material;
 
     const outerEnginePlumes: Array<{ outer: THREE.Mesh; core: THREE.Mesh }> = [];
     const outerBellRingR = radius * 0.68;
@@ -1321,14 +1315,8 @@ export function BoosterViewport3D({
     // so throttle scaling never detaches the plume or clips into the octaweb!
     outerPlumeGeom.rotateX(Math.PI);
     outerPlumeGeom.translate(0, -outerPlumeLen / 2, 0);
-    const outerPlumeMat = new THREE.MeshBasicMaterial({
-      color: "#fb923c",
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    const outerPlumeShader = createMerlinOuterPlumeShader();
+    const outerPlumeMat = outerPlumeShader.material;
     const outerPlume = new THREE.Mesh(outerPlumeGeom, outerPlumeMat);
     outerPlume.position.y = -nozzleLen + 0.08;
     // Render AFTER all transparent Earth LOD patches (1..5), atmosphere (8), and lines (10..11)
@@ -1337,38 +1325,24 @@ export function BoosterViewport3D({
     outerPlume.frustumCulled = false;
     tvcPivot.add(outerPlume);
 
-    const corePlumeLen = 4.8;
-    const corePlumeGeom = new THREE.ConeGeometry(nozzleR * 0.80, corePlumeLen, 24);
+    const corePlumeLen = 5.4;
+    const corePlumeGeom = new THREE.ConeGeometry(nozzleR * 0.84, corePlumeLen, 24, 1, true);
     corePlumeGeom.rotateX(Math.PI);
     corePlumeGeom.translate(0, -corePlumeLen / 2, 0);
-    const corePlumeMat = new THREE.MeshBasicMaterial({
-      color: "#fef08a",
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    const corePlumeShader = createMerlinCorePlumeShader();
+    const corePlumeMat = corePlumeShader.material;
     const corePlume = new THREE.Mesh(corePlumeGeom, corePlumeMat);
     corePlume.position.y = -nozzleLen + 0.06;
     corePlume.renderOrder = 16;
     corePlume.frustumCulled = false;
     tvcPivot.add(corePlume);
 
-    const vacGlowLen = 11.8;
-    const vacGlowGeom = new THREE.ConeGeometry(nozzleR * 1.65, vacGlowLen, 28, 1, true);
-    vacGlowGeom.rotateX(Math.PI);
-    vacGlowGeom.translate(0, -vacGlowLen / 2, 0);
-    const vacGlowMat = new THREE.MeshBasicMaterial({
-      color: "#f97316",
-      transparent: true,
-      opacity: 0.0,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
+    // High-altitude "SpaceX Jellyfish" parabolic vacuum expansion veil (35-70+ km AGL)
+    const vacGlowGeom = createJellyfishPlumeGeometry(nozzleR * 1.35, 22.0, 7.4);
+    const vacGlowShader = createVacuumJellyfishShader();
+    const vacGlowMat = vacGlowShader.material;
     const vacGlowPlume = new THREE.Mesh(vacGlowGeom, vacGlowMat);
-    vacGlowPlume.position.y = -nozzleLen + 0.1;
+    vacGlowPlume.position.y = -nozzleLen + 0.12;
     vacGlowPlume.renderOrder = 14;
     vacGlowPlume.frustumCulled = false;
     tvcPivot.add(vacGlowPlume);
@@ -1958,50 +1932,77 @@ export function BoosterViewport3D({
           latest.propulsion.engine_out_index
         );
 
+        const altM = Math.max(0, latest.pose.agl_m);
+        // Smooth sea-level -> upper-stratosphere vacuum transition (starts ~22 km, full jellyfish 35-70 km)
+        const vacBlend = Math.max(0, Math.min(1, (altM - 18_000) / 48_000));
+        const plumeTimeS = nowMs * 0.001;
+
         outerPlume.visible = burn.centerLit;
         corePlume.visible = burn.centerLit;
-        vacGlowPlume.visible = burn.centerLit;
+        vacGlowPlume.visible = burn.centerLit && vacBlend > 0.025;
         if (burn.centerLit) {
-          const jitter = 0.95 + 0.10 * Math.sin(nowMs * 0.045);
+          const jitter = 0.96 + 0.08 * Math.sin(nowMs * 0.045);
           const thVis = burn.perEngineThrottle;
-          const vacFactor = 1.0 - Math.exp(-Math.max(0, latest.pose.agl_m) / 18000.0);
-          const widthScale = 0.82 + 0.24 * thVis + 0.16 * vacFactor;
-          const plumeScale = (0.36 + 0.68 * thVis) * (1.0 + 0.14 * vacFactor) * jitter;
+          const vacFactor = 1.0 - Math.exp(-altM / 20000.0);
+          const widthScale = 0.84 + 0.24 * thVis + 0.22 * vacBlend;
+          const plumeScale = (0.38 + 0.68 * thVis) * (1.0 + 0.18 * vacFactor) * jitter;
           outerPlume.scale.set(widthScale, plumeScale, widthScale);
           corePlume.scale.set(
-            0.84 + 0.18 * thVis,
-            plumeScale * 0.92,
-            0.84 + 0.18 * thVis
+            0.86 + 0.20 * thVis,
+            plumeScale * 0.94,
+            0.86 + 0.20 * thVis
           );
-          vacGlowPlume.scale.set(
-            widthScale * (1.05 + 0.18 * vacFactor),
-            plumeScale * (1.05 + 0.10 * vacFactor),
-            widthScale * (1.05 + 0.18 * vacFactor)
-          );
-          outerPlumeMat.opacity = Math.min(0.84, 0.34 + 0.48 * thVis);
-          corePlumeMat.opacity = Math.min(0.95, 0.56 + 0.36 * thVis);
-          vacGlowMat.opacity = Math.min(0.24, (0.08 + 0.14 * vacFactor) * Math.min(1.0, thVis));
+          const jellyWidth = (0.65 + 0.95 * vacBlend) * (0.8 + 0.35 * thVis) * (burn.activeCount >= 7 ? 1.55 : burn.activeCount >= 3 ? 1.22 : 1.0);
+          const jellyLen = (0.55 + 0.95 * vacBlend) * (0.75 + 0.4 * thVis) * jitter;
+          vacGlowPlume.scale.set(jellyWidth, jellyLen, jellyWidth);
+
+          const outerAlpha = Math.min(0.88, 0.36 + 0.50 * thVis);
+          const coreAlpha = Math.min(0.96, 0.58 + 0.38 * thVis);
+          const jellyAlpha = Math.min(0.68, (0.28 + 0.40 * vacBlend) * Math.min(1.0, thVis));
+
+          outerPlumeShader.uniforms.uTime.value = plumeTimeS;
+          outerPlumeShader.uniforms.uThrottle.value = thVis;
+          outerPlumeShader.uniforms.uVacBlend.value = vacBlend;
+          outerPlumeShader.uniforms.uOpacity.value = outerAlpha;
+
+          corePlumeShader.uniforms.uTime.value = plumeTimeS;
+          corePlumeShader.uniforms.uThrottle.value = thVis;
+          corePlumeShader.uniforms.uVacBlend.value = vacBlend;
+          corePlumeShader.uniforms.uOpacity.value = coreAlpha;
+
+          vacGlowShader.uniforms.uTime.value = plumeTimeS;
+          vacGlowShader.uniforms.uThrottle.value = thVis;
+          vacGlowShader.uniforms.uVacBlend.value = vacBlend;
+          vacGlowShader.uniforms.uOpacity.value = jellyAlpha;
 
           // Illuminate only the active outer Merlin 1D engines (2 opposing on 3-eng burn, all 8 on 9-eng)
-          sidePlumeMat.opacity = Math.min(0.82, 0.32 + 0.46 * thVis);
-          sideCoreMat.opacity = Math.min(0.94, 0.54 + 0.36 * thVis);
+          sidePlumeShader.uniforms.uTime.value = plumeTimeS;
+          sidePlumeShader.uniforms.uThrottle.value = thVis;
+          sidePlumeShader.uniforms.uVacBlend.value = vacBlend;
+          sidePlumeShader.uniforms.uOpacity.value = Math.min(0.86, 0.34 + 0.48 * thVis);
+
+          sideCoreShader.uniforms.uTime.value = plumeTimeS;
+          sideCoreShader.uniforms.uThrottle.value = thVis;
+          sideCoreShader.uniforms.uVacBlend.value = vacBlend;
+          sideCoreShader.uniforms.uOpacity.value = Math.min(0.95, 0.56 + 0.36 * thVis);
+
           outerEnginePlumes.forEach((ep, idx) => {
             const lit = burn.outerLit[idx];
             ep.outer.visible = lit;
             ep.core.visible = lit;
             if (lit) {
-              const sJit = 0.94 + 0.11 * Math.sin(nowMs * 0.048 + idx * 1.3);
-              const sLen = (0.36 + 0.66 * thVis) * (1.0 + 0.14 * vacFactor) * sJit;
-              ep.outer.scale.set(widthScale * 0.95, sLen, widthScale * 0.95);
-              ep.core.scale.set(0.82 + 0.18 * thVis, sLen * 0.90, 0.82 + 0.18 * thVis);
+              const sJit = 0.95 + 0.09 * Math.sin(nowMs * 0.048 + idx * 1.3);
+              const sLen = (0.38 + 0.66 * thVis) * (1.0 + 0.16 * vacFactor) * sJit;
+              ep.outer.scale.set(widthScale * 0.96, sLen, widthScale * 0.96);
+              ep.core.scale.set(0.84 + 0.18 * thVis, sLen * 0.92, 0.84 + 0.18 * thVis);
             }
           });
         } else {
-          outerPlumeMat.opacity = 0;
-          corePlumeMat.opacity = 0;
-          vacGlowMat.opacity = 0;
-          sidePlumeMat.opacity = 0;
-          sideCoreMat.opacity = 0;
+          outerPlumeShader.uniforms.uOpacity.value = 0;
+          corePlumeShader.uniforms.uOpacity.value = 0;
+          vacGlowShader.uniforms.uOpacity.value = 0;
+          sidePlumeShader.uniforms.uOpacity.value = 0;
+          sideCoreShader.uniforms.uOpacity.value = 0;
           outerEnginePlumes.forEach((ep) => {
             ep.outer.visible = false;
             ep.core.visible = false;
