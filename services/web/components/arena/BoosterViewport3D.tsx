@@ -695,9 +695,9 @@ export function BoosterViewport3D({
         composer.addPass(new RenderPass(scene, camera));
         bloomPass = new UnrealBloomPass(
           new THREE.Vector2(Math.max(1, Math.floor(bw / 2)), Math.max(1, Math.floor(bh / 2))),
-          0.42, // subtle cinematic strength
-          0.34, // tight optical halo radius
-          1.05 // HDR threshold: white fuselage & Earth stay 100% bloom-free
+          0.38, // subtle cinematic strength
+          0.32, // tight optical halo radius
+          1.22 // strict HDR threshold: white Falcon tank specular & Earth stay 100% bloom-free
         );
         // Guard against any NaN/Inf pixel in HalfFloat HDR target poisoning the Gaussian blur pyramid
         bloomPass.materialHighPassFilter.fragmentShader =
@@ -873,14 +873,17 @@ export function BoosterViewport3D({
     starPoints.frustumCulled = false;
     scene.add(starPoints);
 
-    // Subtle altitude-dependent atmospheric sky dome: renders a tenue dark-sapphire horizon
-    // haze at low altitude (hiding stars near Earth's surface) and fades cleanly into pitch
-    // black starry space as altitude climbs through the stratosphere (10 km -> 42 km).
+    // Physically inspired Rayleigh atmospheric sky dome & curved orbital horizon limb:
+    // - Pitch-black deep space (#000104) above the atmosphere at all high altitudes
+    // - Crisp multi-layered luminous ice-cyan -> cobalt -> sapphire -> indigo curved limb
+    //   hugging Earth's exact geometric horizon depression angle (like real SpaceX / ISS footage)
     const skyUniforms = {
       uLocalUp: { value: new THREE.Vector3(0, 1, 0) },
       uSkyStrength: { value: 1.0 },
+      uHorizonElev: { value: 0.0 },
+      uLimbStrength: { value: 0.0 },
     };
-    const skyDomeGeom = new THREE.SphereGeometry(2000, 48, 32);
+    const skyDomeGeom = new THREE.SphereGeometry(2000, 64, 40);
     const skyDomeMat = new THREE.ShaderMaterial({
       uniforms: skyUniforms,
       vertexShader: `
@@ -893,20 +896,47 @@ export function BoosterViewport3D({
       fragmentShader: `
         uniform vec3 uLocalUp;
         uniform float uSkyStrength;
+        uniform float uHorizonElev;
+        uniform float uLimbStrength;
         varying vec3 vDir;
         void main() {
           vec3 ray = normalize(vDir);
           float elev = dot(ray, normalize(uLocalUp));
+
+          // True obsidian pitch-black deep space
+          vec3 spaceCol = vec3(0.0005, 0.0010, 0.0024);
+
+          // 1. Low-altitude atmospheric sky dome (0 km -> 34 km), fading cleanly to black space
           float above = clamp(elev, 0.0, 1.0);
-          float horizonBand = pow(max(1.0 - above, 1e-4), 3.2);
-          vec3 spaceCol = vec3(0.004, 0.015, 0.038);
-          vec3 zenithCol = vec3(0.024, 0.055, 0.135);
-          vec3 horizonCol = vec3(0.105, 0.215, 0.405);
-          vec3 atmoCol = mix(zenithCol, horizonCol, horizonBand);
-          // Softly darken below the mathematical horizon plane
-          float belowMask = smoothstep(-0.18, 0.02, elev);
-          vec3 finalCol = mix(spaceCol, atmoCol, uSkyStrength * belowMask);
-          gl_FragColor = vec4(finalCol, 1.0);
+          float lowHorizon = pow(max(1.0 - above, 1e-4), 4.2);
+          float midSky = pow(max(1.0 - above, 1e-4), 1.65);
+          vec3 zenithCol = vec3(0.006, 0.020, 0.062);
+          vec3 midAtmoCol = vec3(0.028, 0.095, 0.245);
+          vec3 lowHorCol = vec3(0.24, 0.54, 0.86);
+          vec3 lowSkyCol = mix(zenithCol, midAtmoCol, midSky);
+          lowSkyCol = mix(lowSkyCol, lowHorCol, lowHorizon * 0.85);
+          float belowLowMask = smoothstep(-0.14, 0.015, elev);
+          vec3 col = mix(spaceCol, lowSkyCol, uSkyStrength * belowLowMask);
+
+          // 2. High-altitude thin curved Rayleigh Earth limb (15 km -> 220 km):
+          //    Sits strictly along Earth's exact geometric horizon depression angle (uHorizonElev),
+          //    leaving the rest of the sky pure pitch-black starry space!
+          float hAng = elev - uHorizonElev;
+          if (uLimbStrength > 0.005 && hAng > -0.04 && hAng < 0.28) {
+            float belowFade = smoothstep(-0.022, 0.004, hAng);
+            float hPos = max(0.0, hAng);
+            // Razor-thin luminous troposphere cyan-white band + sapphire stratosphere + deep indigo fade
+            float innerRazor = exp(-hPos * 72.0);
+            float midBlue = exp(-hPos * 24.0);
+            float outerViolet = exp(-hPos * 10.5);
+            vec3 limbCol =
+              vec3(0.58, 0.88, 1.00) * innerRazor * 0.92 +
+              vec3(0.11, 0.42, 0.98) * midBlue * 0.58 +
+              vec3(0.04, 0.14, 0.48) * outerViolet * 0.24;
+            col += limbCol * belowFade * uLimbStrength;
+          }
+
+          gl_FragColor = vec4(col, 1.0);
         }
       `,
       side: THREE.BackSide,
@@ -918,9 +948,9 @@ export function BoosterViewport3D({
     skyDomeMesh.frustumCulled = false;
     scene.add(skyDomeMesh);
 
-    // Launch-range + orbital sunlight
-    scene.add(new THREE.HemisphereLight("#b8d4fe", "#0a1326", 1.15));
-    const sun = new THREE.DirectionalLight("#f8fafc", 1.45);
+    // Launch-range + orbital sunlight (balanced so white Falcon tank stays crisp & bloom-free)
+    scene.add(new THREE.HemisphereLight("#b8d4fe", "#081020", 1.0));
+    const sun = new THREE.DirectionalLight("#f8fafc", 1.22);
     sun.position.set(1_200_000, 2_400_000, 950_000);
     scene.add(sun);
 
@@ -960,14 +990,15 @@ export function BoosterViewport3D({
     earthMesh.quaternion.copy(buildEarthGlobeOrientation(originLat, originLon));
     scene.add(earthMesh);
 
-    // Custom GLSL Fresnel Atmospheric Limb Halo (outer BackSide + inner FrontSide)
+    // Custom GLSL Rayleigh Orbital Atmospheric Limb Halo (active only outside 160 km in Full-Earth orbit)
     const atmoUniforms = {
-      uInnerColor: { value: new THREE.Color(THEME_COLORS.neonBlue) },
+      uInnerColor: { value: new THREE.Color("#67d6ff") },
+      uMidColor: { value: new THREE.Color(THEME_COLORS.neonBlue) },
       uOuterColor: { value: new THREE.Color(THEME_COLORS.sapphireBlue) },
       uFade: { value: 0.0 },
     };
 
-    const atmoGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.024, 128, 96);
+    const atmoGeom = new THREE.SphereGeometry(EARTH_RADIUS_M * 1.018, 128, 96);
     const atmoMat = new THREE.ShaderMaterial({
       uniforms: atmoUniforms,
       vertexShader: `
@@ -984,13 +1015,18 @@ export function BoosterViewport3D({
         varying vec3 vNormalWorld;
         varying vec3 vWorldPos;
         uniform vec3 uInnerColor;
+        uniform vec3 uMidColor;
         uniform vec3 uOuterColor;
         uniform float uFade;
         void main() {
+          if (uFade <= 0.004) discard;
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
           float d = clamp(-dot(vNormalWorld, viewDir), 0.0, 1.0);
-          float glow = pow(max(smoothstep(0.0, 0.25, d), 1e-4), 2.1) * 0.92 * uFade * smoothstep(0.0, 0.02, d);
-          vec3 col = mix(uOuterColor, uInnerColor, smoothstep(0.02, 0.22, d));
+          // Tight orbital limb bell curve: bright right outside Earth's silhouette, 0 toward deep space
+          float limb = smoothstep(0.0, 0.22, d) * smoothstep(0.75, 0.16, d);
+          float glow = pow(max(limb, 1e-4), 1.8) * 0.92 * uFade * smoothstep(0.0, 0.02, d);
+          vec3 col = mix(uOuterColor, uMidColor, smoothstep(0.02, 0.16, d));
+          col = mix(col, uInnerColor, smoothstep(0.14, 0.34, d));
           gl_FragColor = vec4(col, clamp(glow, 0.0, 0.85));
         }
       `,
@@ -1021,15 +1057,18 @@ export function BoosterViewport3D({
         varying vec3 vNormalWorld;
         varying vec3 vWorldPos;
         uniform vec3 uInnerColor;
+        uniform vec3 uMidColor;
         uniform vec3 uOuterColor;
         uniform float uFade;
         void main() {
+          if (uFade <= 0.004) discard;
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
           float ndv = clamp(dot(vNormalWorld, viewDir), 0.0, 1.0);
           float oneMinus = max(1.0 - ndv, 1e-4);
-          float rim = pow(oneMinus, 4.4) * 0.62 * uFade;
-          vec3 col = mix(uOuterColor, uInnerColor, pow(oneMinus, 2.0));
-          gl_FragColor = vec4(col, clamp(rim, 0.0, 0.65));
+          float rim = pow(oneMinus, 4.6) * 0.68 * uFade;
+          vec3 col = mix(uOuterColor, uMidColor, pow(oneMinus, 1.8));
+          col = mix(col, uInnerColor, pow(oneMinus, 4.5));
+          gl_FragColor = vec4(col, clamp(rim, 0.0, 0.72));
         }
       `,
       side: THREE.FrontSide,
@@ -2900,16 +2939,34 @@ export function BoosterViewport3D({
       };
 
       const applyAtmosphereForCamPos = (camPos: THREE.Vector3) => {
-        const altM = Math.max(0, camPos.distanceTo(earthMesh.position) - EARTH_RADIUS_M);
+        const distCenter = camPos.distanceTo(earthMesh.position);
+        const altM = Math.max(0, distCenter - EARTH_RADIUS_M);
         skyDomeMesh.position.copy(camPos);
         skyLocalUpTmp.copy(camPos).sub(earthMesh.position).normalize();
         skyUniforms.uLocalUp.value.copy(skyLocalUpTmp);
-        // Tenue daytime sky haze at low altitude (0-4 km), fading cleanly to space by 40 km
-        skyUniforms.uSkyStrength.value = 1.0 - smoothstep(3_000, 40_000, altM);
-        // Hide stars completely below 8 km; smoothly fade stars in from 8 km -> 36 km
-        starUniforms.uStarVisibility.value = smoothstep(8_000, 36_000, altM);
-        // Bloom orbital Fresnel atmospheric limb above 40 km
-        atmoUniforms.uFade.value = Math.min(1, Math.max(0, (altM - 40_000) / 420_000));
+
+        // Exact spherical Earth geometric horizon depression angle (-sin(theta_hor))
+        const ratio = Math.min(1.0, EARTH_RADIUS_M / Math.max(EARTH_RADIUS_M, distCenter));
+        const sinHorDip = Math.sqrt(Math.max(0, 1.0 - ratio * ratio));
+        skyUniforms.uHorizonElev.value = -sinHorDip;
+
+        // Low-altitude blue daytime sky (0-4 km) fading completely to obsidian space by 32 km
+        skyUniforms.uSkyStrength.value = 1.0 - smoothstep(2_500, 32_000, altM);
+        // Thin glowing Rayleigh Earth horizon limb active from 12 km -> 320 km, handing off cleanly
+        // to the full 3D orbital globe halo (`atmoMesh`) once outside the 115 km Kármán shell!
+        const limbIn = smoothstep(10_000, 32_000, altM);
+        const limbOut = 1.0 - smoothstep(220_000, 520_000, altM);
+        skyUniforms.uLimbStrength.value = limbIn * limbOut;
+
+        // Hide stars near ground; smoothly reveal crisp stars from 8 km -> 30 km
+        starUniforms.uStarVisibility.value = smoothstep(8_000, 30_000, altM);
+
+        // Only engage the 3D orbital atmospheric shell when camera is well OUTSIDE its 115 km radius
+        // so it NEVER paints deep space blue from the inside!
+        const orbitalAtmoFade = smoothstep(175_000, 520_000, altM);
+        atmoUniforms.uFade.value = orbitalAtmoFade;
+        atmoMesh.visible = orbitalAtmoFade > 0.004;
+        atmoInnerMesh.visible = orbitalAtmoFade > 0.004;
       };
 
       controls.update();
