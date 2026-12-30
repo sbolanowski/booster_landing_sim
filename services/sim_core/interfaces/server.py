@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ProcessPoolExecutor
 import math
+import multiprocessing
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,7 +20,7 @@ from sim_core.application.mission_builder import (
     MissionScenarioSpec,
     run_headless_mission_scenario,
 )
-from sim_core.config import load_app_config
+from sim_core.config import AppConfig, load_app_config
 from sim_core.config.constants import DEFAULT_ARTIFACTS_DIR_ENV
 from sim_core.domain import BoosterCommand
 from sim_core.infrastructure.mujoco import MuJoCoPhysicsEngine
@@ -155,11 +157,51 @@ def _resolve_artifacts_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "artifacts"
 
 
+_WORKER_CACHE: dict[str, tuple[AppConfig, MuJoCoPhysicsEngine, ParquetEpisodeStore]] = {}
+
+
+def _run_headless_mission_worker(
+    artifacts_dir_str: str, spec: MissionScenarioSpec
+) -> dict[str, object]:
+    """Execute a headless 6-DoF Mission Builder run inside an isolated worker process.
+
+    Caches the compiled `MuJoCoPhysicsEngine` per worker so subsequent simulations skip
+    MJCF compilation and avoid competing for the GIL with the live 200 Hz runtime.
+    """
+    cached = _WORKER_CACHE.get(artifacts_dir_str)
+    if cached is None:
+        cfg = load_app_config()
+        art_dir = Path(artifacts_dir_str)
+        phys = MuJoCoPhysicsEngine(config=cfg, artifacts_dir=art_dir)
+        store = ParquetEpisodeStore(artifacts_dir=art_dir, async_flush=False)
+        cached = (cfg, phys, store)
+        _WORKER_CACHE[artifacts_dir_str] = cached
+    cfg, phys, store = cached
+    summary = run_headless_mission_scenario(
+        config=cfg,
+        physics=phys,
+        store=store,
+        spec=spec,
+    )
+    return serialize_episode_summary(summary)
+
+
 def create_sim_core_app() -> FastAPI:
     """Build the internal `sim_core` FastAPI application with managed runtime lifecycle."""
     config = load_app_config()
     artifacts_dir = _resolve_artifacts_dir()
     runtime_holder: dict[str, SimulationRuntime] = {}
+    pool_holder: dict[str, ProcessPoolExecutor | None] = {"pool": None}
+
+    def _get_headless_pool() -> ProcessPoolExecutor:
+        pool = pool_holder["pool"]
+        if pool is None:
+            pool = ProcessPoolExecutor(
+                max_workers=2,
+                mp_context=multiprocessing.get_context("spawn"),
+            )
+            pool_holder["pool"] = pool
+        return pool
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -183,6 +225,10 @@ def create_sim_core_app() -> FastAPI:
         finally:
             runtime.stop()
             recorder.close()
+            pool = pool_holder["pool"]
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)
+                pool_holder["pool"] = None
 
     app = FastAPI(title="booster_landing_sim Core Runtime", version="0.1.0", lifespan=lifespan)
 
@@ -345,18 +391,13 @@ def create_sim_core_app() -> FastAPI:
             grid_fins_deployed=payload.grid_fins_deployed,
             seed=payload.seed,
         )
-        def _execute_headless() -> object:
-            sim_physics = MuJoCoPhysicsEngine(config=config, artifacts_dir=artifacts_dir)
-            sim_store = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
-            summary = run_headless_mission_scenario(
-                config=config,
-                physics=sim_physics,
-                store=sim_store,
-                spec=spec,
-            )
-            return serialize_episode_summary(summary)
-
-        summary_dict = await asyncio.to_thread(_execute_headless)
+        loop = asyncio.get_running_loop()
+        summary_dict = await loop.run_in_executor(
+            _get_headless_pool(),
+            _run_headless_mission_worker,
+            str(artifacts_dir),
+            spec,
+        )
         return {"simulated": True, "summary": summary_dict}
 
     @app.post("/internal/reset")
