@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
-import { BoosterViewport3D } from "@/components/arena/BoosterViewport3D";
+import { BoosterViewport3D, type MissionStreamMode } from "@/components/arena/BoosterViewport3D";
+import { FULL_LAUNCH_RTLS_RUN_ID } from "@/components/arena/launchPadGeometry";
 import { ReplayPanel } from "@/components/replay/ReplayPanel";
 import { SpaceXBroadcastOverlay } from "@/components/replay/SpaceXBroadcastOverlay";
 import type { PublicConfig } from "@/lib/contracts";
@@ -19,7 +20,19 @@ interface ReplayViewProps {
  */
 export function ReplayView({ config, replay }: ReplayViewProps) {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
+  const [activeStream, setActiveStream] = useState<MissionStreamMode>("stage1");
 
+  const hasUpperStage =
+    replay.selectedRunId === FULL_LAUNCH_RTLS_RUN_ID ||
+    Boolean(replay.currentFrame?.upper_stage?.present);
+
+  useEffect(() => {
+    if (!hasUpperStage && activeStream !== "stage1") {
+      setActiveStream("stage1");
+    }
+  }, [hasUpperStage, activeStream]);
+
+  const effectiveStream: MissionStreamMode = hasUpperStage ? activeStream : "stage1";
   const selectedEp = replay.episodes.find((ep) => ep.run_id === replay.selectedRunId);
   const currentSimTimeS = replay.currentFrame?.sim_time_s ?? 0;
   const totalDurationS = selectedEp?.duration_s ?? 0;
@@ -47,6 +60,8 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
             speedMultiplier={replay.speedMultiplier}
             events={replay.events}
             loading={replay.loading}
+            activeStream={effectiveStream}
+            onSelectStream={hasUpperStage ? setActiveStream : undefined}
             onRefresh={() => void replay.refreshEpisodes()}
             onSelectEpisode={replay.selectEpisode}
             onTogglePlay={replay.togglePlay}
@@ -69,6 +84,8 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
           history={replay.historyWindow}
           showCameraPipControls
           defaultCameraMode="follow"
+          activeStream={effectiveStream}
+          onSelectStream={hasUpperStage ? setActiveStream : undefined}
           hideBottomLegend
           className="h-full"
           leftHeaderControl={
@@ -133,6 +150,8 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
               events={replay.events}
               currentSimTimeS={currentSimTimeS}
               totalDurationS={totalDurationS}
+              activeStream={effectiveStream}
+              onSelectStream={hasUpperStage ? setActiveStream : undefined}
             />
           }
         />

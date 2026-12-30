@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { createPortal } from "react-dom";
 
+import type { MissionStreamMode } from "@/components/arena/BoosterViewport3D";
 import { THEME_COLORS } from "@/lib/constants";
 
 export interface DiagramPhaseItem {
@@ -11,6 +12,7 @@ export interface DiagramPhaseItem {
   summary: string;
   startTimeS: number;
   overrideActive: boolean;
+  stage?: number;
 }
 
 interface FlightPlanDiagramProps {
@@ -19,6 +21,7 @@ interface FlightPlanDiagramProps {
   activePhaseIdx: number;
   currentSimTimeS: number;
   totalDurationS: number;
+  activeStream?: MissionStreamMode;
   onSelectPhaseTime: (simTimeS: number) => void;
 }
 
@@ -33,7 +36,12 @@ type PhaseIconKind =
   | "aero_glide"
   | "landing_burn"
   | "landing_zone"
-  | "droneship";
+  | "droneship"
+  | "mvac_burn"
+  | "fairing_sep"
+  | "seco_orbit"
+  | "sat_deploy"
+  | "solar_deploy";
 
 interface PhaseVisualSpec {
   /** Concise 1–2 word SpaceX phase label shown under carousel icon & callout */
@@ -204,6 +212,89 @@ const FULL_LAUNCH_RTLS_SPECS: ReadonlyArray<PhaseVisualSpec> = [
     calloutSide: "right",
     calloutXY: [272, 194],
     isBurn: true,
+  },
+];
+
+const FULL_LAUNCH_STAGE2_SPECS: ReadonlyArray<PhaseVisualSpec> = [
+  {
+    keyword: "LC-39A LIFTOFF",
+    icon: "launch",
+    arcPath: "M 42 198 C 44 166, 52 136, 70 112",
+    nodeXY: [42, 186],
+    angleDeg: 0,
+    calloutSide: "right",
+    calloutXY: [76, 188],
+    isBurn: true,
+  },
+  {
+    keyword: "MAX-Q ASCENT",
+    icon: "ascent",
+    arcPath: "M 70 112 C 94 86, 126 68, 160 58",
+    nodeXY: [94, 92],
+    angleDeg: 48,
+    calloutSide: "left",
+    calloutXY: [62, 90],
+    isBurn: true,
+  },
+  {
+    keyword: "STAGE SEP",
+    icon: "stage_sep",
+    arcPath: "M 160 58 C 186 50, 210 45, 232 42",
+    nodeXY: [176, 54],
+    angleDeg: 68,
+    calloutSide: "left",
+    calloutXY: [132, 34],
+    isBurn: false,
+  },
+  {
+    keyword: "MVAC IGNITION",
+    icon: "mvac_burn",
+    arcPath: "M 232 42 C 254 39, 274 37, 294 36",
+    nodeXY: [252, 40],
+    angleDeg: 78,
+    calloutSide: "right",
+    calloutXY: [288, 18],
+    isBurn: true,
+  },
+  {
+    keyword: "FAIRING SEP",
+    icon: "fairing_sep",
+    arcPath: "M 294 36 C 314 35, 334 35, 352 36",
+    nodeXY: [314, 36],
+    angleDeg: 84,
+    calloutSide: "left",
+    calloutXY: [282, 74],
+    isBurn: true,
+  },
+  {
+    keyword: "SECO-1 · 300 KM",
+    icon: "seco_orbit",
+    arcPath: "M 352 36 C 370 37, 386 40, 400 44",
+    nodeXY: [370, 39],
+    angleDeg: 92,
+    calloutSide: "right",
+    calloutXY: [404, 18],
+    isBurn: false,
+  },
+  {
+    keyword: "SAT DEPLOY",
+    icon: "sat_deploy",
+    arcPath: "M 400 44 C 414 48, 424 54, 434 62",
+    nodeXY: [414, 52],
+    angleDeg: 98,
+    calloutSide: "left",
+    calloutXY: [360, 92],
+    isBurn: false,
+  },
+  {
+    keyword: "SOLAR ARRAYS",
+    icon: "solar_deploy",
+    arcPath: "M 434 62 C 442 70, 446 80, 448 92",
+    nodeXY: [442, 78],
+    angleDeg: 102,
+    calloutSide: "left",
+    calloutXY: [370, 122],
+    isBurn: false,
   },
 ];
 
@@ -491,7 +582,60 @@ function PhaseCarouselIcon({
         />
       )}
 
-      {/* Booster silhouette */}
+      {/* Stage 2 Orbital Milestones: MVac, Fairing Split, SECO-1 300 km, Satellite & Solar Arrays */}
+      {(kind === "fairing_sep" || kind === "sat_deploy" || kind === "solar_deploy") ? (
+        <g transform="translate(32, 28)">
+          {kind === "fairing_sep" && (
+            <g>
+              {/* Two composite fairing clamshell halves peeling away */}
+              <path
+                d="M -18,-10 Q -22,-22 -10,-24 L -10,-4 Z"
+                fill="none"
+                stroke={active ? "#e879f9" : "#cbd5e1"}
+                strokeWidth="1.4"
+              />
+              <path
+                d="M 18,-10 Q 22,-22 10,-24 L 10,-4 Z"
+                fill="none"
+                stroke={active ? "#e879f9" : "#cbd5e1"}
+                strokeWidth="1.4"
+              />
+              {/* Exposed satellite bus atop Stage 2 */}
+              <rect x="-3.5" y="-12" width="7" height="10" rx="1.2" fill={bodyFill} stroke={bodyStroke} strokeWidth="0.8" />
+              <rect x="-4" y="0" width="8" height="14" rx="0.8" fill={bodyFill} stroke={bodyStroke} strokeWidth="0.8" />
+              <path d="M -3,15 Q 0,24 3,15 Z" fill={flame} opacity="0.85" />
+            </g>
+          )}
+          {(kind === "sat_deploy" || kind === "solar_deploy") && (
+            <g>
+              {/* Twin cyan 3x5 solar array wings (folded vs unfolded!) */}
+              {kind === "solar_deploy" ? (
+                <>
+                  <rect x="-26" y="-5" width="14" height="10" rx="1.2" fill="#06b6d4" stroke="#ffffff" strokeWidth="1.1" />
+                  <rect x="12" y="-5" width="14" height="10" rx="1.2" fill="#06b6d4" stroke="#ffffff" strokeWidth="1.1" />
+                  <line x1="-12" y1="-2" x2="-6" y2="-2" stroke="#cbd5e1" strokeWidth="1.1" />
+                  <line x1="-12" y1="2" x2="-6" y2="2" stroke="#cbd5e1" strokeWidth="1.1" />
+                  <line x1="6" y1="-2" x2="12" y2="-2" stroke="#cbd5e1" strokeWidth="1.1" />
+                  <line x1="6" y1="2" x2="12" y2="2" stroke="#cbd5e1" strokeWidth="1.1" />
+                </>
+              ) : (
+                <>
+                  <rect x="-9" y="-6" width="3" height="12" rx="0.8" fill="#06b6d4" stroke="#ffffff" strokeWidth="0.8" />
+                  <rect x="6" y="-6" width="3" height="12" rx="0.8" fill="#06b6d4" stroke="#ffffff" strokeWidth="0.8" />
+                  {/* Forward separation motion arrow */}
+                  <path d="M 0,14 L 0,22" stroke={accent} strokeWidth="1.2" strokeDasharray="2 2" />
+                </>
+              )}
+              {/* White/Black octagonal bus + parabolic tripod dish */}
+              <rect x="-5.5" y="-7" width="11" height="13" rx="2" fill={bodyFill} stroke={bodyStroke} strokeWidth="1" />
+              <rect x="-5" y="4" width="10" height="4" rx="1" fill="#1e293b" />
+              <path d="M -7,-9 Q 0,-18 7,-9" fill="none" stroke={active ? "#ffffff" : "#cbd5e1"} strokeWidth="1.6" />
+              <circle cx="0" cy="-14" r="1.4" fill={active ? "#22d3ee" : "#94a3b8"} />
+            </g>
+          )}
+        </g>
+      ) : (
+      /* Booster silhouette */
       <g transform={`translate(32, ${kind === "launch" ? 24 : 27}) rotate(${rotDeg})`}>
         {/* White main propellant tank */}
         <rect
@@ -530,15 +674,16 @@ function PhaseCarouselIcon({
           </g>
         )}
 
-        {/* Merlin exhaust plume */}
-        {showPlume && (
+        {/* Merlin / MVac exhaust plume */}
+        {(showPlume || kind === "mvac_burn") && (
           <path
-            d="M -1.8,12.5 Q 0,24 1.8,12.5 Z"
-            fill={flame}
+            d={kind === "mvac_burn" ? "M -2.6,12.5 Q 0,27 2.6,12.5 Z" : "M -1.8,12.5 Q 0,24 1.8,12.5 Z"}
+            fill={kind === "mvac_burn" ? "#fb923c" : flame}
             opacity={active ? "0.95" : "0.65"}
           />
         )}
       </g>
+      )}
     </svg>
   );
 }
@@ -589,9 +734,27 @@ function TrajectoryMiniRocket({
         </g>
       )}
 
+      {(icon === "sat_deploy" || icon === "solar_deploy") ? (
+        <g>
+          {icon === "solar_deploy" && (
+            <>
+              <rect x="-11" y="-2.2" width="6.5" height="4.4" rx="0.6" fill="#06b6d4" stroke={hullFill} strokeWidth="0.6" />
+              <rect x="4.5" y="-2.2" width="6.5" height="4.4" rx="0.6" fill="#06b6d4" stroke={hullFill} strokeWidth="0.6" />
+            </>
+          )}
+          <rect x="-3.2" y="-3.8" width="6.4" height="7.6" rx="1.2" fill={hullFill} />
+          <path d="M -4,-5 Q 0,-9 4,-5" fill="none" stroke={isActive ? "#22d3ee" : hullFill} strokeWidth="1" />
+        </g>
+      ) : (
       <g transform={`rotate(${angleDeg})`}>
         <rect x="-1.7" y="-9.5" width="3.4" height="17" rx="0.6" fill={hullFill} />
         <rect x="-1.8" y="-9.5" width="3.6" height="3.2" fill={accentFill} />
+        {icon === "fairing_sep" && (
+          <g fill="none" stroke={isActive ? "#e879f9" : hullFill} strokeWidth="1">
+            <path d="M -7,-13 Q -10,-6 -6,-2" />
+            <path d="M 7,-13 Q 10,-6 6,-2" />
+          </g>
+        )}
         {showFins && (
           <g stroke={isActive ? "#60a5fa" : hullFill} strokeWidth="1.1">
             <line x1="-1.8" y1="-6.6" x2="-4.6" y2="-6.6" />
@@ -607,10 +770,11 @@ function TrajectoryMiniRocket({
         {isBurn && (
           <path
             d="M -1.3,7.8 Q 0,15.5 1.3,7.8 Z"
-            fill={isActive ? "#38bdf8" : "#94a3b8"}
+            fill={icon === "mvac_burn" ? "#fb923c" : isActive ? "#38bdf8" : "#94a3b8"}
           />
         )}
       </g>
+      )}
     </g>
   );
 }
@@ -625,6 +789,7 @@ export function FlightPlanDiagram({
   activePhaseIdx,
   currentSimTimeS,
   totalDurationS,
+  activeStream = "stage1",
   onSelectPhaseTime,
 }: FlightPlanDiagramProps) {
   const [expandedModal, setExpandedModal] = useState(false);
@@ -632,13 +797,16 @@ export function FlightPlanDiagram({
   const isAsds = runId === "demo_f9_asds_ocean_70km";
   const is75km = runId === "demo_f9_reentry_75km";
   const isFullLaunch = runId === "demo_f9_full_launch_rtls";
-  const baseSpecs = isFullLaunch
-    ? FULL_LAUNCH_RTLS_SPECS
-    : isAsds
-      ? F9_ASDS_OCEAN_SPECS
-      : is75km
-        ? F9_REENTRY_75KM_SPECS
-        : ASCENT_RTLS_SPECS;
+  const isStage2OrbitalView = isFullLaunch && activeStream === "stage2";
+  const baseSpecs = isStage2OrbitalView
+    ? FULL_LAUNCH_STAGE2_SPECS
+    : isFullLaunch
+      ? FULL_LAUNCH_RTLS_SPECS
+      : isAsds
+        ? F9_ASDS_OCEAN_SPECS
+        : is75km
+          ? F9_REENTRY_75KM_SPECS
+          : ASCENT_RTLS_SPECS;
 
   const count = Math.min(baseSpecs.length, Math.max(phases.length, baseSpecs.length));
   const items = Array.from({ length: count }).map((_, idx) => {
@@ -680,7 +848,7 @@ export function FlightPlanDiagram({
 
       {/* Launch Pad dotted ellipse & exhaust cloud (centered under launch column) */}
       <g
-        transform={`translate(${isFullLaunch ? -8 : 0}, 0)`}
+        transform={`translate(${isStage2OrbitalView ? -24 : isFullLaunch ? -8 : 0}, 0)`}
         opacity={is75km || isAsds ? 0.35 : 0.9}
       >
         <ellipse
@@ -699,10 +867,29 @@ export function FlightPlanDiagram({
         />
       </g>
 
-      {/* For Full Orbital Launch: subtle dashed Stage 2 + Payload orbital branch */}
-      {isFullLaunch && (
-        <g fill="none" stroke="rgba(147, 197, 253, 0.34)" strokeWidth="0.95" strokeDasharray="2.5 3">
-          <path d="M 224 57 C 288 49, 360 48, 434 54" />
+      {/* For Full Orbital Launch: subtle dashed secondary branch (Stage 2 orbit OR Stage 1 RTLS return) */}
+      {isFullLaunch && !isStage2OrbitalView && (
+        <g fill="none" stroke="rgba(232, 121, 249, 0.38)" strokeWidth="1.0" strokeDasharray="2.5 3">
+          <path d="M 224 57 C 288 46, 360 44, 440 58" />
+        </g>
+      )}
+      {isStage2OrbitalView && (
+        <g>
+          {/* Faint curved Earth horizon below the 300 km LEO orbital arc */}
+          <path
+            d="M 10 218 Q 230 164 452 218"
+            fill="none"
+            stroke="rgba(56, 189, 248, 0.38)"
+            strokeWidth="1.4"
+          />
+          {/* Faint ghosted Stage 1 RTLS return path dropping back to LZ-1 */}
+          <path
+            d="M 176 54 C 218 46, 206 24, 178 36 C 154 50, 142 118, 140 200"
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.28)"
+            strokeWidth="0.95"
+            strokeDasharray="2.5 3"
+          />
         </g>
       )}
 
@@ -745,6 +932,31 @@ export function FlightPlanDiagram({
             stroke={safeActiveIdx === items.length - 1 ? "#38bdf8" : "#94a3b8"}
             strokeWidth={safeActiveIdx === items.length - 1 ? "1.4" : "1"}
           />
+        </g>
+      ) : isStage2OrbitalView ? (
+        /* Subtle ghosted LZ-1 marker beneath Stage 1 RTLS return + 300 km LEO orbit annotation */
+        <g>
+          <ellipse
+            cx="140"
+            cy="201"
+            rx="15"
+            ry="2.6"
+            fill="none"
+            stroke="rgba(148, 163, 184, 0.35)"
+            strokeWidth="0.85"
+            strokeDasharray="2 2"
+          />
+          <text
+            x="446"
+            y="194"
+            textAnchor="end"
+            fill="rgba(56, 189, 248, 0.55)"
+            fontSize="7"
+            fontFamily="monospace"
+            fontWeight="700"
+          >
+            300 KM LEO
+          </text>
         </g>
       ) : (
         /* Subtle dotted LZ-1 Landing Zone ellipse (center-bottom) */
@@ -1025,11 +1237,13 @@ export function FlightPlanDiagram({
             >
               <div className="mb-2 flex items-center justify-between">
                 <span className="font-mono text-xs font-bold uppercase tracking-widest text-neon-bright">
-                  {isFullLaunch
-                    ? "Falcon 9 Full Orbital Launch & RTLS — LC-39A to LZ-1 (Click any phase to seek)"
-                    : isAsds
-                      ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
-                      : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
+                  {isStage2OrbitalView
+                    ? "Falcon 9 Stage 2 · 300 km LEO Orbital Insertion & Satellite Deployment (Click any phase to seek)"
+                    : isFullLaunch
+                      ? "Falcon 9 Full Orbital Launch & RTLS — LC-39A to LZ-1 (Click any phase to seek)"
+                      : isAsds
+                        ? "Autonomous Ocean Recovery Profile — ASDS-01 (Click any phase to seek)"
+                        : "Falcon 9 RTLS Flight Profile (Click any phase to seek)"}
                 </span>
                 <button
                   type="button"

@@ -2,6 +2,7 @@
 
 import { useMemo } from "react";
 
+import type { MissionStreamMode } from "@/components/arena/BoosterViewport3D";
 import { THEME_COLORS } from "@/lib/constants";
 import type { AuditEvent, EpisodeSummary, TelemetryFrame } from "@/lib/contracts";
 import {
@@ -17,6 +18,8 @@ interface SpaceXBroadcastOverlayProps {
   events: AuditEvent[];
   currentSimTimeS: number;
   totalDurationS: number;
+  activeStream?: MissionStreamMode;
+  onSelectStream?: (stream: MissionStreamMode) => void;
 }
 
 interface TimelineNode {
@@ -32,6 +35,11 @@ function toShortMilestoneLabel(rawTitle: string): string {
   if (upper.includes("STAGE SEP")) return "STAGE SEP";
   if (upper.includes("LIFTOFF")) return "LIFTOFF";
   if (upper.includes("GRAVITY TURN") || upper.includes("ASCENT")) return "MAX-Q";
+  if (upper.includes("MVAC") || upper.includes("SES-1")) return "MVAC IGN";
+  if (upper.includes("FAIRING")) return "FAIRING SEP";
+  if (upper.includes("SECO")) return "SECO-1 300K";
+  if (upper.includes("SOLAR")) return "SOLAR WINGS";
+  if (upper.includes("SATELLITE")) return "SAT DEPLOY";
   if (upper.includes("BOOSTBACK")) return "BOOSTBACK";
   if (upper.includes("EXOATMOSPHERIC") || upper.includes("COAST")) return "APOGEE COAST";
   if (upper.includes("ENTRY BURN")) return "ENTRY BURN";
@@ -48,9 +56,16 @@ function toShortMilestoneLabel(rawTitle: string): string {
     .join(" ");
 }
 
-function getMissionSubtitle(runId: string | undefined): string {
+function getMissionSubtitle(
+  runId: string | undefined,
+  activeStream: MissionStreamMode
+): string {
   if (!runId) return "FALCON 9 • LZ-1 RTLS";
-  if (runId.includes("full_launch")) return "LC-39A ORBITAL LAUNCH • STAGE 2 + LZ-1 RTLS";
+  if (runId.includes("full_launch")) {
+    return activeStream === "stage2"
+      ? "STAGE 2 ORBITAL INSERTION • 300 KM LEO SAT DEPLOY"
+      : "LC-39A ORBITAL LAUNCH • STAGE 1 LZ-1 RTLS";
+  }
   if (runId.includes("asds_ocean")) return "BOOSTER ASDS-01 • ATLANTIC OCEAN";
   if (runId.includes("75km")) return "FALCON 9 RTLS • 75 KM";
   if (runId.includes("10km")) return "SUPERSONIC RTLS • 10 KM";
@@ -198,11 +213,84 @@ function OctawebEngineRing({
   );
 }
 
+/** SpaceX Falcon 9 Stage 2 Single-Engine Merlin Vacuum (MVac) & Payload status ring. */
+function MvacEngineRing({
+  mvacThrottle,
+  satDeploy,
+  solarDeploy,
+}: {
+  mvacThrottle: number;
+  satDeploy: number;
+  solarDeploy: number;
+}) {
+  const lit = mvacThrottle > 0.02;
+  const ringFrac = lit ? Math.max(0.1, Math.min(1, mvacThrottle)) : solarDeploy > 0.05 ? solarDeploy : satDeploy;
+  const ringColor = lit ? "#fb923c" : satDeploy > 0.05 ? "#22d3ee" : "#a855f7";
+
+  return (
+    <div className="relative h-[86px] w-[86px] shrink-0 select-none">
+      <svg viewBox="0 0 100 100" className="h-full w-full">
+        <circle cx="50" cy="50" r="44" fill="rgba(4, 9, 20, 0.58)" />
+        <circle
+          cx="50"
+          cy="50"
+          r="42"
+          fill="none"
+          stroke="rgba(148, 163, 184, 0.26)"
+          strokeWidth="3.2"
+        />
+        {ringFrac > 0.01 && (
+          <path
+            d={circularArcPath(50, 50, 42, -90, -90 + ringFrac * 359.5)}
+            fill="none"
+            stroke={ringColor}
+            strokeWidth="3.6"
+            strokeLinecap="round"
+          />
+        )}
+        {satDeploy > 0.05 ? (
+          /* Deployed Satellite + 3x5 Cyan Solar Wings icon */
+          <g transform="translate(50, 50)">
+            <rect x="-32" y="-7" width="19" height="14" rx="2" fill="#06b6d4" stroke="#ffffff" strokeWidth="1.4" />
+            <rect x="13" y="-7" width="19" height="14" rx="2" fill="#06b6d4" stroke="#ffffff" strokeWidth="1.4" />
+            <line x1="-13" y1="-3" x2="-7" y2="-3" stroke="#cbd5e1" strokeWidth="1.4" />
+            <line x1="-13" y1="3" x2="-7" y2="3" stroke="#cbd5e1" strokeWidth="1.4" />
+            <line x1="7" y1="-3" x2="13" y2="-3" stroke="#cbd5e1" strokeWidth="1.4" />
+            <line x1="7" y1="3" x2="13" y2="3" stroke="#cbd5e1" strokeWidth="1.4" />
+            <rect x="-7" y="-10" width="14" height="20" rx="3" fill="#f1f5f9" stroke="#334155" strokeWidth="1.2" />
+            <path d="M -9,-12 Q 0,-21 9,-12" fill="none" stroke="#ffffff" strokeWidth="2" />
+          </g>
+        ) : (
+          /* Glowing oversized single MVac niobium bell */
+          <g>
+            <circle
+              cx="50"
+              cy="50"
+              r="21"
+              fill={lit ? "rgba(251, 146, 60, 0.35)" : "rgba(148, 163, 184, 0.12)"}
+              stroke={lit ? "#fb923c" : "rgba(148, 163, 184, 0.45)"}
+              strokeWidth={lit ? "2.6" : "1.4"}
+            />
+            <circle
+              cx="50"
+              cy="50"
+              r="11"
+              fill={lit ? "#fef08a" : "rgba(148, 163, 184, 0.18)"}
+              stroke={lit ? "#ffffff" : "rgba(148, 163, 184, 0.4)"}
+              strokeWidth="1.4"
+            />
+          </g>
+        )}
+      </svg>
+    </div>
+  );
+}
+
 /**
  * SpaceX Falcon 9 Live Webcast Bottom Broadcast Overlay for the Replay & Flight Plans screen.
  * Displays circular SPEED (`M/S` -> `KM/S`), ALTITUDE (`M` -> `KM`), a straight horizontal
  * mission-phase timeline with all phase labels cleanly above the line, `T+ HH:MM:SS` clock,
- * G-FORCE dial, and synchronized 9-engine Merlin Octaweb indicator.
+ * G-FORCE dial, and synchronized 9-engine Merlin Octaweb / Stage 2 MVac indicator.
  */
 export function SpaceXBroadcastOverlay({
   telemetry,
@@ -210,15 +298,23 @@ export function SpaceXBroadcastOverlay({
   events,
   currentSimTimeS,
   totalDurationS,
+  activeStream = "stage1",
+  onSelectStream,
 }: SpaceXBroadcastOverlayProps) {
-  const vx = telemetry?.velocity.vx ?? 0;
-  const vy = telemetry?.velocity.vy ?? 0;
-  const vz = telemetry?.velocity.vz ?? 0;
+  const uStage = telemetry?.upper_stage;
+  const isStage2 = activeStream === "stage2" && Boolean(uStage?.present);
+
+  const vx = isStage2 && uStage ? uStage.vx : (telemetry?.velocity.vx ?? 0);
+  const vy = isStage2 && uStage ? uStage.vy : (telemetry?.velocity.vy ?? 0);
+  const vz = isStage2 && uStage ? uStage.vz : (telemetry?.velocity.vz ?? 0);
   const totalSpeedMps = Math.hypot(vx, vy, vz);
-  const aglM = Math.max(0, telemetry?.pose.agl_m ?? 0);
-  const gLoad = Math.max(0, telemetry?.aerothermal.g_load_axial ?? 1.0);
-  const thrustKn = telemetry?.propulsion.thrust_kn ?? 0;
-  const throttle = telemetry?.propulsion.throttle ?? 0;
+  const aglM = Math.max(0, isStage2 && uStage ? uStage.altitude_m : (telemetry?.pose.agl_m ?? 0));
+  const gLoad = Math.max(
+    0,
+    isStage2 && uStage ? uStage.g_load : (telemetry?.aerothermal.g_load_axial ?? 1.0)
+  );
+  const thrustKn = isStage2 && uStage ? 981 * uStage.mvac_throttle : (telemetry?.propulsion.thrust_kn ?? 0);
+  const throttle = isStage2 && uStage ? uStage.mvac_throttle : (telemetry?.propulsion.throttle ?? 0);
   const armed =
     (telemetry?.safety.propulsion_armed ?? false) && !(telemetry?.safety.fts_active ?? false);
   const burn = getActiveMerlinEngines(
@@ -232,16 +328,21 @@ export function SpaceXBroadcastOverlay({
   const speedDial = formatSpeedDial(totalSpeedMps);
   const altDial = formatAltitudeDial(aglM);
 
-  const maxAltRef = Math.max(2500, (episode?.max_altitude_m ?? 3000) * 1.08);
+  const maxAltRef = isStage2 ? 310_000 : Math.max(2500, (episode?.max_altitude_m ?? 3000) * 1.08);
   const peakMach = episode?.peak_mach ?? 0.6;
-  const maxSpdRef = peakMach > 3.0 ? 2500 : peakMach > 0.9 ? 450 : 220;
+  const maxSpdRef = isStage2 ? 7800 : peakMach > 3.0 ? 2500 : peakMach > 0.9 ? 450 : 220;
 
   const duration = Math.max(1, totalDurationS || episode?.duration_s || 1);
   const progress = Math.max(0, Math.min(1, currentSimTimeS / duration));
 
   const timelineNodes = useMemo<TimelineNode[]>(() => {
     const rawPhases = events
-      .filter((ev) => ev.event_type === "PHASE_TRANSITION")
+      .filter((ev) => {
+        if (ev.event_type !== "PHASE_TRANSITION") return false;
+        const stg = Number(ev.payload.stage ?? 1);
+        if (isStage2) return stg === 0 || stg === 2;
+        return stg === 0 || stg === 1;
+      })
       .map((ev, idx) => ({
         index: Number(ev.payload.phase_index ?? idx + 1),
         shortLabel: toShortMilestoneLabel(String(ev.payload.phase_title ?? ev.message)),
@@ -254,7 +355,7 @@ export function SpaceXBroadcastOverlay({
       ...p,
       tNorm: 0.05 + (i / denom) * 0.90,
     }));
-  }, [events]);
+  }, [events, isStage2]);
 
   const activePhaseIdx = useMemo(() => {
     if (timelineNodes.length === 0) return -1;
@@ -316,7 +417,7 @@ export function SpaceXBroadcastOverlay({
           />
         </svg>
 
-        {/* LEFT WING: SPEED & ALTITUDE Circular Gauges + STAGE 1 */}
+        {/* LEFT WING: SPEED & ALTITUDE Circular Gauges + STAGE 1 / STAGE 2 Toggle */}
         <div className="relative z-10 flex shrink-0 flex-col items-center">
           <div className="flex items-center gap-2">
             <BroadcastDial
@@ -331,12 +432,27 @@ export function SpaceXBroadcastOverlay({
               value={altDial.value}
               unit={altDial.unit}
               fraction={aglM / maxAltRef}
-              accentColor={THEME_COLORS.neonBlueBright}
+              accentColor={isStage2 ? "#e879f9" : THEME_COLORS.neonBlueBright}
             />
           </div>
-          <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.26em] text-slate-300/85">
-            STAGE 1
-          </span>
+          <div className="-mt-1 flex items-center gap-2">
+            <span
+              className={`font-mono text-[8.5px] font-bold uppercase tracking-[0.24em] ${
+                isStage2 ? "text-fuchsia-300" : "text-slate-300/85"
+              }`}
+            >
+              {isStage2 ? "STAGE 2 · LEO" : "STAGE 1"}
+            </span>
+            {onSelectStream && uStage?.present && (
+              <button
+                type="button"
+                onClick={() => onSelectStream(isStage2 ? "stage1" : "stage2")}
+                className="pointer-events-auto rounded border border-sapphire/65 bg-black/80 px-1.5 py-0.2 font-mono text-[7.5px] font-bold uppercase tracking-wider text-sky-300 transition hover:border-neon hover:bg-neon/30 hover:text-white"
+              >
+                {isStage2 ? "⇄ STAGE 1" : "⇄ STAGE 2"}
+              </button>
+            )}
+          </div>
         </div>
 
         {/* CENTER: Straight Horizontal Mission Timeline (All Phases Above) + T+ HH:MM:SS */}
@@ -456,12 +572,12 @@ export function SpaceXBroadcastOverlay({
               fontWeight="700"
               letterSpacing="2.2"
             >
-              {getMissionSubtitle(episode?.run_id)}
+              {getMissionSubtitle(episode?.run_id, activeStream)}
             </text>
           </svg>
         </div>
 
-        {/* RIGHT WING: G-FORCE Dial + Iconic 9-Engine Falcon 9 Octaweb Ring */}
+        {/* RIGHT WING: G-FORCE Dial + Iconic 9-Engine Octaweb OR Stage 2 MVac/Satellite Ring */}
         <div className="relative z-10 flex shrink-0 flex-col items-center">
           <div className="flex items-center gap-2">
             <BroadcastDial
@@ -471,16 +587,34 @@ export function SpaceXBroadcastOverlay({
               fraction={gLoad / 6.0}
               accentColor="#ffffff"
             />
-            <OctawebEngineRing
-              thrustKn={thrustKn}
-              throttle={throttle}
-              armed={armed}
-              engineConfig={telemetry?.propulsion.engine_config}
-              engineOutIndex={telemetry?.propulsion.engine_out_index}
-            />
+            {isStage2 && uStage ? (
+              <MvacEngineRing
+                mvacThrottle={uStage.mvac_throttle}
+                satDeploy={uStage.sat_deploy_progress}
+                solarDeploy={uStage.solar_deploy_progress}
+              />
+            ) : (
+              <OctawebEngineRing
+                thrustKn={thrustKn}
+                throttle={throttle}
+                armed={armed}
+                engineConfig={telemetry?.propulsion.engine_config}
+                engineOutIndex={telemetry?.propulsion.engine_out_index}
+              />
+            )}
           </div>
-          <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.20em] text-slate-300/85 tabular-nums">
-            {burn.activeCount}/9 MERLIN • {thrustKn.toFixed(0)} kN
+          <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.18em] text-slate-300/85 tabular-nums">
+            {isStage2 && uStage
+              ? uStage.solar_deploy_progress > 0.05
+                ? `SOLAR ARRAYS ${(uStage.solar_deploy_progress * 100).toFixed(0)}%`
+                : uStage.sat_deploy_progress > 0.05
+                  ? `SAT DEPLOY ${(uStage.sat_deploy_progress * 100).toFixed(0)}%`
+                  : uStage.mvac_throttle > 0.02
+                    ? `1/1 MVAC • ${thrustKn.toFixed(0)} kN`
+                    : uStage.altitude_m > 290_000
+                      ? "SECO-1 • 300 KM LEO"
+                      : "MVAC STANDBY"
+              : `${burn.activeCount}/9 MERLIN • ${thrustKn.toFixed(0)} kN`}
           </span>
         </div>
       </div>

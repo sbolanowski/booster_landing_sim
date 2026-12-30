@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 
+import type { MissionStreamMode } from "@/components/arena/BoosterViewport3D";
 import { FlightPlanDiagram } from "@/components/replay/FlightPlanDiagram";
 import { REPLAY_SPEED_OPTIONS } from "@/lib/constants";
 import type { AuditEvent, EpisodeSummary } from "@/lib/contracts";
@@ -17,6 +18,8 @@ interface ReplayPanelProps {
   speedMultiplier: number;
   events: AuditEvent[];
   loading: boolean;
+  activeStream?: MissionStreamMode;
+  onSelectStream?: (stream: MissionStreamMode) => void;
   onRefresh: () => void;
   onSelectEpisode: (runId: string) => void;
   onTogglePlay: () => void;
@@ -103,20 +106,19 @@ const FLIGHT_PLAN_CATALOG: Readonly<Record<string, FlightPlanMeta>> = {
   },
   demo_f9_full_launch_rtls: {
     code: "05",
-    title: "Full Orbital Launch & RTLS — LC-39A to LZ-1",
-    badge: "LC-39A • 70 KM MECO",
+    title: "Full Orbital Launch & 300 km Sat Deploy",
+    badge: "LC-39A • 300 KM LEO",
     subtitle:
-      "573 t full-stack 9-Merlin liftoff from LC-39A clamps, 70 km / 8,000 km/h MECO & Stage 2 separation (MVac ignition + fairing sep + 12.4 t satellite), 3-engine RTLS boostback & LZ-1 landing.",
+      "573 t LC-39A liftoff, 70 km Stage Sep, dual-stream Stage 1 LZ-1 RTLS & Stage 2 300 km orbit (MVac + split fairing + satellite & solar array deploy).",
     accentClass: "border-fuchsia-400/80 bg-fuchsia-500/20 text-fuchsia-200",
     previewPhases: [
       "1. 9-Merlin Liftoff & LC-39A Tower Clear",
       "2. Supersonic Gravity Turn & Max-Q",
-      "3. MECO (70 km · 8,000 km/h), Stage Sep & Flip",
-      "4. 3-Engine RTLS Boostback Burn",
-      "5. Apogee Coast (165 km) & Grid-Fin Deploy",
-      "6. 3-Engine Entry Burn & Thermal Soot",
-      "7. Aerodynamic Grid-Fin Glide",
-      "8. Hoverslam & Soft Touchdown on LZ-1",
+      "3. MECO (70 km · 8,000 km/h) & Stage Sep",
+      "4. Stage 1 RTLS Boostback & LZ-1 Landing",
+      "5. Stage 2 MVac Ignition & Fairing Split",
+      "6. SECO-1 (300 km LEO · 7.72 km/s)",
+      "7. Satellite Separation & Solar Array Unfold",
     ],
   },
 };
@@ -127,6 +129,7 @@ interface ParsedPhase {
   summary: string;
   startTimeS: number;
   overrideActive: boolean;
+  stage: number;
 }
 
 function formatAlt(altM: number): string {
@@ -148,6 +151,8 @@ export function ReplayPanel({
   speedMultiplier,
   events,
   loading,
+  activeStream = "stage1",
+  onSelectStream,
   onRefresh,
   onSelectEpisode,
   onTogglePlay,
@@ -169,19 +174,29 @@ export function ReplayPanel({
         summary: String(ev.payload.phase_summary ?? ""),
         startTimeS: ev.sim_time_s,
         overrideActive: Boolean(ev.payload.override_active),
+        stage: Number(ev.payload.stage ?? 1),
       }));
   }, [events]);
 
+  // Filter diagram & carousel milestones to the active stream (Stage 1 RTLS vs Stage 2 300 km LEO)
+  const streamPhases = useMemo<ParsedPhase[]>(() => {
+    const hasStage2Phases = phases.some((p) => p.stage === 2);
+    if (!hasStage2Phases) return phases;
+    return phases.filter((p) =>
+      activeStream === "stage2" ? p.stage === 0 || p.stage === 2 : p.stage === 0 || p.stage === 1
+    );
+  }, [phases, activeStream]);
+
   const activePhaseIdx = useMemo(() => {
-    if (phases.length === 0) return -1;
+    if (streamPhases.length === 0) return -1;
     let active = 0;
-    for (let i = 0; i < phases.length; i++) {
-      if (currentSimTimeS + 0.05 >= phases[i].startTimeS) {
+    for (let i = 0; i < streamPhases.length; i++) {
+      if (currentSimTimeS + 0.05 >= streamPhases[i].startTimeS) {
         active = i;
       }
     }
     return active;
-  }, [phases, currentSimTimeS]);
+  }, [streamPhases, currentSimTimeS]);
 
   const auditEvents = useMemo(
     () => events.filter((ev) => ev.event_type !== "PHASE_TRANSITION"),
@@ -362,9 +377,10 @@ export function ReplayPanel({
                     <span>
                       {diagramOpen ? "▾" : "▸"} Flight Plan Diagram
                     </span>
-                    {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
+                    {activePhaseIdx >= 0 && streamPhases[activePhaseIdx] && (
                       <span className="rounded bg-neon/20 px-1.5 py-0.5 text-[8.5px] font-extrabold text-sky-300 ring-1 ring-neon/50">
-                        PHASE #{String(phases[activePhaseIdx].index).padStart(2, "0")} ACTIVE
+                        {activeStream === "stage2" ? "S2 " : ""}PHASE #
+                        {String(streamPhases[activePhaseIdx].index).padStart(2, "0")} ACTIVE
                       </span>
                     )}
                   </button>
@@ -373,10 +389,11 @@ export function ReplayPanel({
                     <div className="p-1.5">
                       <FlightPlanDiagram
                         runId={selectedRunId}
-                        phases={phases}
+                        phases={streamPhases}
                         activePhaseIdx={activePhaseIdx}
                         currentSimTimeS={currentSimTimeS}
                         totalDurationS={totalDurationS}
+                        activeStream={activeStream}
                         onSelectPhaseTime={onSeekToTime}
                       />
                     </div>
@@ -393,9 +410,9 @@ export function ReplayPanel({
                     <span>
                       {phasesOpen ? "▾" : "▸"} Flight Plan Phases ({phases.length})
                     </span>
-                    {activePhaseIdx >= 0 && phases[activePhaseIdx] && (
+                    {activePhaseIdx >= 0 && streamPhases[activePhaseIdx] && (
                       <span className="max-w-[52%] truncate text-[9px] text-sky-300">
-                        #{phases[activePhaseIdx].index} {phases[activePhaseIdx].title}
+                        #{streamPhases[activePhaseIdx].index} {streamPhases[activePhaseIdx].title}
                       </span>
                     )}
                   </button>
@@ -403,13 +420,23 @@ export function ReplayPanel({
                   {phasesOpen && (
                     <div className="max-h-56 space-y-1 overflow-y-auto p-1.5 font-mono text-[10px]">
                       {phases.length > 0 ? (
-                        phases.map((ph, idx) => {
-                          const isActive = idx === activePhaseIdx;
+                        phases.map((ph) => {
+                          const activeStreamPhase = streamPhases[activePhaseIdx];
+                          const isActive =
+                            activeStreamPhase !== undefined &&
+                            activeStreamPhase.index === ph.index &&
+                            activeStreamPhase.startTimeS === ph.startTimeS;
                           return (
                             <button
                               key={`${ph.index}-${ph.startTimeS}`}
                               type="button"
-                              onClick={() => onSeekToTime(ph.startTimeS)}
+                              onClick={() => {
+                                if (onSelectStream) {
+                                  if (ph.stage === 2) onSelectStream("stage2");
+                                  else if (ph.stage === 1) onSelectStream("stage1");
+                                }
+                                onSeekToTime(ph.startTimeS);
+                              }}
                               className={`flex w-full flex-col gap-0.5 rounded border px-2 py-1.5 text-left transition ${
                                 isActive
                                   ? "border-neon bg-sapphire/30 text-white shadow-[0_0_8px_rgba(31,81,255,0.3)]"
@@ -421,6 +448,11 @@ export function ReplayPanel({
                                   <span className="text-neon-bright">#{ph.index}</span> {ph.title}
                                 </span>
                                 <div className="flex shrink-0 items-center gap-1">
+                                  {ph.stage === 2 && (
+                                    <span className="rounded bg-fuchsia-500/25 px-1 py-0.2 text-[8px] font-extrabold text-fuchsia-200 ring-1 ring-fuchsia-400/60">
+                                      S2
+                                    </span>
+                                  )}
                                   {ph.overrideActive && (
                                     <span className="rounded bg-amber-500/25 px-1 py-0.2 text-[8px] font-extrabold text-amber-300 ring-1 ring-amber-400/60">
                                       OVR
