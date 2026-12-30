@@ -252,6 +252,14 @@ class UpperStageSchema(BaseModel):
     stage2_mass_kg: float = 0.0
     payload_mass_kg: float = 0.0
     separation_dist_m: float = 0.0
+    vx: float = 0.0
+    vy: float = 0.0
+    vz: float = 0.0
+    altitude_m: float = 0.0
+    g_load: float = 0.0
+    propellant_pct: float = 100.0
+    sat_deploy_progress: float = 0.0
+    solar_deploy_progress: float = 0.0
 
 
 class ImuSchema(BaseModel):
