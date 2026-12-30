@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import threading
 import time
 from datetime import UTC, datetime
@@ -85,6 +86,9 @@ class SimulationRuntime:
         self._stop_event = threading.Event()
         self._physics_thread: threading.Thread | None = None
         self._camera_thread: threading.Thread | None = None
+        self._vision_pool = ThreadPoolExecutor(
+            max_workers=2, thread_name_prefix="booster-vision"
+        )
 
         self._seed: int = config.mission.default_seed
         self._run_id: str = _generate_run_id(config.mission.name, self._seed)
@@ -230,6 +234,7 @@ class SimulationRuntime:
         if self._camera_thread is not None:
             self._camera_thread.join(timeout=3.0)
             self._camera_thread = None
+        self._vision_pool.shutdown(wait=False, cancel_futures=True)
         if self._recorder.is_recording:
             self._last_saved_summary = self._recorder.finalize_episode()
         self._physics.close()
@@ -761,8 +766,8 @@ class SimulationRuntime:
         target_q = self._config.simulation.transport.jpeg_quality
         while not self._stop_event.is_set():
             tick_start = time.monotonic()
-            sim_time_s = self._physics.read_booster_state().sim_time_s
-            self._capture_cameras_internal(sim_time_s)
+            state_now = self._physics.read_booster_state()
+            self._capture_cameras_internal(state_now.sim_time_s, agl_m=state_now.agl_m)
             elapsed = time.monotonic() - tick_start
 
             # Adaptive JPEG quality controller: dial down quality smoothly if OSMesa saturates
@@ -887,32 +892,64 @@ class SimulationRuntime:
             )
         )
 
-    def _capture_cameras_internal(self, sim_time_s: float) -> CameraBundle:
+    def _capture_cameras_internal(
+        self, sim_time_s: float, agl_m: float | None = None
+    ) -> CameraBundle:
         """Render `interstage_cam` every tick and `belly_cam` pad vision at configured stride."""
-        inter_rgb, iw, ih = self._physics.render_camera_rgb(CameraId.INTERSTAGE)
-        inter_jpeg = self._vision.encode_jpeg(inter_rgb, iw, ih)
-
         stride = self._config.simulation.timing.belly_camera_stride
         should_render_belly = (
             self._cached_belly_frame is None or self._camera_seq % stride == 0
         )
+        # ArUco markers on LZ-1 are physically sub-pixel above 2.5 km AGL; skip CV work
+        in_optical_range = agl_m is None or agl_m <= 2500.0
 
-        if should_render_belly:
-            belly_rgb, bw, bh = self._physics.render_camera_rgb(CameraId.BELLY)
-            detections, belly_jpeg = self._vision.detect_and_encode_jpeg(belly_rgb, bw, bh)
-            belly_frame = CameraFrame(
-                camera_id=CameraId.BELLY,
-                width_px=bw,
-                height_px=bh,
-                jpeg_bytes=belly_jpeg,
-                sim_time_s=sim_time_s,
-            )
-            self._cached_belly_frame = belly_frame
+        render_batch = getattr(self._physics, "render_cameras_batch", None)
+        encode_arr = getattr(self._vision, "encode_jpeg_array", None)
+        detect_arr = getattr(self._vision, "detect_and_encode_jpeg_array", None)
+
+        if callable(render_batch) and callable(encode_arr) and callable(detect_arr):
+            (inter_rgb, iw, ih), belly_pack = render_batch(include_belly=should_render_belly)
+            if should_render_belly and belly_pack is not None:
+                belly_rgb, bw, bh = belly_pack
+                # OpenCV JPEG encoding & ArUco detection release the GIL -> run in parallel
+                inter_fut = self._vision_pool.submit(encode_arr, inter_rgb)
+                detections, belly_jpeg = detect_arr(belly_rgb, in_optical_range)
+                inter_jpeg = inter_fut.result()
+                belly_frame = CameraFrame(
+                    camera_id=CameraId.BELLY,
+                    width_px=bw,
+                    height_px=bh,
+                    jpeg_bytes=belly_jpeg,
+                    sim_time_s=sim_time_s,
+                )
+                self._cached_belly_frame = belly_frame
+            else:
+                inter_jpeg = encode_arr(inter_rgb)
+                assert self._cached_belly_frame is not None
+                belly_frame = self._cached_belly_frame
+                with self._mailbox_lock:
+                    detections = self._latest_fiducials
         else:
-            assert self._cached_belly_frame is not None
-            belly_frame = self._cached_belly_frame
-            with self._mailbox_lock:
-                detections = self._latest_fiducials
+            inter_rgb_bytes, iw, ih = self._physics.render_camera_rgb(CameraId.INTERSTAGE)
+            inter_jpeg = self._vision.encode_jpeg(inter_rgb_bytes, iw, ih)
+            if should_render_belly:
+                belly_rgb_bytes, bw, bh = self._physics.render_camera_rgb(CameraId.BELLY)
+                detections, belly_jpeg = self._vision.detect_and_encode_jpeg(
+                    belly_rgb_bytes, bw, bh
+                )
+                belly_frame = CameraFrame(
+                    camera_id=CameraId.BELLY,
+                    width_px=bw,
+                    height_px=bh,
+                    jpeg_bytes=belly_jpeg,
+                    sim_time_s=sim_time_s,
+                )
+                self._cached_belly_frame = belly_frame
+            else:
+                assert self._cached_belly_frame is not None
+                belly_frame = self._cached_belly_frame
+                with self._mailbox_lock:
+                    detections = self._latest_fiducials
 
         self._camera_seq += 1
         self._perf_monitor.record_camera_frame(time.monotonic())

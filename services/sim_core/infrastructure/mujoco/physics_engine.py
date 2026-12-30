@@ -1374,6 +1374,56 @@ class MuJoCoPhysicsEngine:
         flags[mujoco.mjtRndFlag.mjRND_REFLECTION] = 0
         flags[mujoco.mjtRndFlag.mjRND_HAZE] = 0
 
+    def render_cameras_batch(
+        self, include_belly: bool = True
+    ) -> tuple[tuple[np.ndarray, int, int], tuple[np.ndarray, int, int] | None]:
+        """Render INTERSTAGE (and optionally BELLY) using one shared `mj_forward` pass."""
+        with self._render_lock:
+            self._ensure_renderers_unlocked()
+            with self._state_lock:
+                self._render_data.qpos[:] = self._data.qpos
+                self._render_data.qvel[:] = self._data.qvel
+                self._render_data.time = self._data.time
+
+            mujoco.mj_forward(self._model, self._render_data)
+
+            inter_spec = self._config.sensors.interstage_camera
+            assert self._interstage_renderer is not None
+            self._interstage_renderer.update_scene(
+                self._render_data, camera=inter_spec.name, scene_option=self._scene_option
+            )
+            inter_pixels = self._interstage_renderer.render()
+            inter_out = (inter_pixels, inter_spec.width_px, inter_spec.height_px)
+
+            if not include_belly:
+                return (inter_out, None)
+
+            belly_spec = self._config.sensors.belly_camera
+            assert self._belly_renderer is not None
+            restore_plume = False
+            prev_geom_alpha = 0.0
+            prev_mat_alpha = 0.0
+            plume_mat_id = self._plume_mat_id
+            if self._plume_geom_id >= 0:
+                prev_geom_alpha = float(self._model.geom_rgba[self._plume_geom_id, 3])
+                if plume_mat_id >= 0:
+                    prev_mat_alpha = float(self._model.mat_rgba[plume_mat_id, 3])
+                    self._model.mat_rgba[plume_mat_id, 3] = 0.0
+                self._model.geom_rgba[self._plume_geom_id, 3] = 0.0
+                restore_plume = True
+            try:
+                self._belly_renderer.update_scene(
+                    self._render_data, camera=belly_spec.name, scene_option=self._scene_option
+                )
+                belly_pixels = self._belly_renderer.render()
+            finally:
+                if restore_plume:
+                    self._model.geom_rgba[self._plume_geom_id, 3] = prev_geom_alpha
+                    if plume_mat_id >= 0:
+                        self._model.mat_rgba[plume_mat_id, 3] = prev_mat_alpha
+
+            return (inter_out, (belly_pixels, belly_spec.width_px, belly_spec.height_px))
+
     def render_camera_rgb(self, camera_id: CameraId) -> tuple[bytes, int, int]:
         """Render an RGB24 frame from `INTERSTAGE` or `BELLY` using a dedicated `MjData` copy."""
         with self._render_lock:
