@@ -477,7 +477,8 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   );
   const beaconMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: THEME_COLORS.neonBlueBright,
+      color: new THREE.Color(THEME_COLORS.neonBlueBright).multiplyScalar(1.85),
+      toneMapped: false,
     })
   );
 

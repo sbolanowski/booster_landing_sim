@@ -82,12 +82,14 @@ export function buildLaunchPadComplex(): LaunchPadAssembly {
   );
   const beaconRedMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: "#f43f5e",
+      color: new THREE.Color("#f43f5e").multiplyScalar(1.95),
+      toneMapped: false,
     })
   );
   const beaconBlueMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: THEME_COLORS.neonBlueBright,
+      color: new THREE.Color(THEME_COLORS.neonBlueBright).multiplyScalar(1.85),
+      toneMapped: false,
     })
   );
 

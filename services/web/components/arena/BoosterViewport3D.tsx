@@ -6,6 +6,10 @@ import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
 import { LineGeometry } from "three/examples/jsm/lines/LineGeometry.js";
 import { LineMaterial } from "three/examples/jsm/lines/LineMaterial.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import {
   ASDS_OCISLY_RUN_ID,
@@ -661,11 +665,49 @@ export function BoosterViewport3D({
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       logarithmicDepthBuffer: true,
+      powerPreference: "high-performance",
     });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    const clampedDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    renderer.setPixelRatio(clampedDpr);
     renderer.setSize(container.clientWidth, container.clientHeight);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
+
+    // Lightweight HDR selective bloom pipeline (half-resolution bloom pass, threshold > 1.04)
+    // so ONLY HDR flames, Mach shock diamonds, plasma, MVac & beacons bloom — zero white blowout.
+    let composer: EffectComposer | null = null;
+    let composerTarget: THREE.WebGLRenderTarget | null = null;
+    let bloomPass: UnrealBloomPass | null = null;
+    try {
+      if (renderer.capabilities.isWebGL2) {
+        const bw = Math.max(1, container.clientWidth);
+        const bh = Math.max(1, container.clientHeight);
+        composerTarget = new THREE.WebGLRenderTarget(bw, bh, {
+          type: THREE.HalfFloatType,
+          samples: 4,
+        });
+        composer = new EffectComposer(renderer, composerTarget);
+        composer.setPixelRatio(clampedDpr);
+        composer.setSize(bw, bh);
+        composer.addPass(new RenderPass(scene, camera));
+        bloomPass = new UnrealBloomPass(
+          new THREE.Vector2(Math.max(1, Math.floor(bw / 2)), Math.max(1, Math.floor(bh / 2))),
+          0.42, // subtle cinematic strength
+          0.34, // tight optical halo radius
+          1.05 // HDR threshold: white fuselage & Earth stay 100% bloom-free
+        );
+        composer.addPass(bloomPass);
+        composer.addPass(new OutputPass());
+      }
+    } catch {
+      composer = null;
+      composerTarget?.dispose();
+      composerTarget = null;
+      bloomPass = null;
+    }
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
@@ -1350,12 +1392,13 @@ export function BoosterViewport3D({
     boosterGroup.add(tvcPivot);
 
     const plasmaMat = new THREE.MeshBasicMaterial({
-      color: "#ff2a1a",
+      color: new THREE.Color("#ff2a1a").multiplyScalar(1.65),
       transparent: true,
       opacity: 0.0,
       side: THREE.DoubleSide,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
+      toneMapped: false,
     });
     const plasmaSheath = new THREE.Mesh(
       new THREE.SphereGeometry(
@@ -1644,6 +1687,12 @@ export function BoosterViewport3D({
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
+      if (composer) {
+        composer.setSize(w, h);
+      }
+      if (bloomPass) {
+        bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
+      }
       trailMaterial.resolution.set(w, h);
       predArcMaterial.resolution.set(w, h);
       plannedTrajMaterial.resolution.set(w, h);
@@ -2858,7 +2907,11 @@ export function BoosterViewport3D({
       const fullH = cachedFullH;
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, fullW, fullH);
-      renderer.render(scene, camera);
+      if (composer) {
+        composer.render();
+      } else {
+        renderer.render(scene, camera);
+      }
 
       // Render live 60 FPS 3D onboard Interstage / Belly / Upper Stage PiP cameras via WebGL scissor
       const needReplayPip =
@@ -2918,10 +2971,15 @@ export function BoosterViewport3D({
           pipCam.updateProjectionMatrix();
           pipCam.getWorldPosition(pipWorldPos);
           applyAtmosphereForCamPos(pipWorldPos);
+          renderer.setRenderTarget(null);
           renderer.setScissorTest(true);
           renderer.setViewport(vpX, vpY, vpW, vpH);
           renderer.setScissor(vpX, vpY, vpW, vpH);
+          const prevAutoClear = renderer.autoClear;
+          renderer.autoClear = false;
+          renderer.clear(true, true, false);
           renderer.render(scene, pipCam);
+          renderer.autoClear = prevAutoClear;
         };
 
         if (!camerasRef.current && showInterstageRef.current) {
@@ -3046,6 +3104,9 @@ export function BoosterViewport3D({
       launchPadAssembly.dispose();
       upperStageAssembly.dispose();
       volumetricVfx.dispose();
+      bloomPass?.dispose();
+      composer?.dispose();
+      composerTarget?.dispose();
       renderer.dispose();
     };
   }, [config]);
