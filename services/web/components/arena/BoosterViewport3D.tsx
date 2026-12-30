@@ -64,6 +64,7 @@ import {
 import { formatDistanceParts, getActiveMerlinEngines } from "@/lib/units";
 
 export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
+export type MissionStreamMode = "stage1" | "stage2";
 
 interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
@@ -81,11 +82,28 @@ interface BoosterViewport3DProps {
   expectedMarkerIds?: number[];
   showCameraPipControls?: boolean;
   defaultCameraMode?: CameraMode;
+  /** Active mission broadcast stream (`stage1` Booster RTLS vs `stage2` 300 km Orbital Deploy). */
+  activeStream?: MissionStreamMode;
+  onSelectStream?: (stream: MissionStreamMode) => void;
   hideBottomLegend?: boolean;
   bottomOverlay?: ReactNode;
   /** Optional compact control rendered at the far left of the 3D viewport header bar. */
   leftHeaderControl?: ReactNode;
   className?: string;
+}
+
+/**
+ * Convert Stage 2 coordinates into Three.js Y-Up scene coordinates.
+ * Detached Stage 2 trajectories are already computed in exact spherical-Earth tangent-frame
+ * coordinates `(x = r*sin(theta), z = r*cos(theta) - R_E)`, so no flat-to-curved offset is added.
+ */
+function upperStageToThreeCoords(
+  u: NonNullable<TelemetryFrame["upper_stage"]>
+): [number, number, number] {
+  if (!u.attached && u.altitude_m > 0) {
+    return [u.x, u.z, -u.y];
+  }
+  return enuToThreeCurvedCoords(u.x, u.y, u.z);
 }
 
 /**
@@ -499,6 +517,8 @@ export function BoosterViewport3D({
   expectedMarkerIds = [0, 1, 2, 3, 4, 5, 6, 7],
   showCameraPipControls = true,
   defaultCameraMode = "orbit",
+  activeStream = "stage1",
+  onSelectStream,
   hideBottomLegend = false,
   bottomOverlay = null,
   leftHeaderControl = null,
@@ -530,6 +550,7 @@ export function BoosterViewport3D({
   const showInterstageRef = useRef<boolean>(false);
   const showBellyRef = useRef<boolean>(false);
   const showUpperStageRef = useRef<boolean>(false);
+  const activeStreamRef = useRef<MissionStreamMode>(activeStream);
 
   camerasRef.current = cameras;
   plannedTrajectoryRef.current = plannedTrajectory ?? [];
@@ -538,6 +559,7 @@ export function BoosterViewport3D({
   showInterstageRef.current = showInterstageCam;
   showBellyRef.current = showBellyCam;
   showUpperStageRef.current = showUpperStageCam;
+  activeStreamRef.current = activeStream;
 
   // Persistent episode trajectory accumulator (strictly monotonic, deduplicated >= 1.5 m)
   const persistentTrailRef = useRef<{
@@ -1786,6 +1808,18 @@ export function BoosterViewport3D({
     let s2FromFairing = 0;
     let s2ToFairing = 0;
     let s2SmoothFairing = 0;
+    let s2FromSat = 0;
+    let s2ToSat = 0;
+    let s2SmoothSat = 0;
+    let s2FromSolar = 0;
+    let s2ToSolar = 0;
+    let s2SmoothSolar = 0;
+    const s2FocusPos = new THREE.Vector3();
+    const s2SatWorldTmp = new THREE.Vector3();
+    const s2LocalUpTmp = new THREE.Vector3();
+    const s2LocalEastTmp = new THREE.Vector3();
+    const s2LocalSideTmp = new THREE.Vector3();
+    let lastActiveStream: MissionStreamMode = activeStreamRef.current;
 
     // Smoothly damped 60/120 FPS Apogee target & exact Predicted-Arc tip lock for Impact Ring
     const apogeeTargetPos = new THREE.Vector3();
@@ -1894,7 +1928,7 @@ export function BoosterViewport3D({
             // Snap Stage 2 relative interpolation state cleanly on seek/reset
             const uReset = latest.upper_stage;
             if (uReset?.present && !uReset.attached) {
-              const [ux, uy, uz] = enuToThreeCurvedCoords(uReset.x, uReset.y, uReset.z);
+              const [ux, uy, uz] = upperStageToThreeCoords(uReset);
               s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
               s2FromRel.copy(s2RawPosTmp);
               s2ToRel.copy(s2RawPosTmp);
@@ -1914,6 +1948,12 @@ export function BoosterViewport3D({
               s2FromFairing = uReset.fairing_sep_progress;
               s2ToFairing = uReset.fairing_sep_progress;
               s2SmoothFairing = uReset.fairing_sep_progress;
+              s2FromSat = uReset.sat_deploy_progress ?? 0;
+              s2ToSat = s2FromSat;
+              s2SmoothSat = s2FromSat;
+              s2FromSolar = uReset.solar_deploy_progress ?? 0;
+              s2ToSolar = s2FromSolar;
+              s2SmoothSolar = s2FromSolar;
               s2InterpInit = true;
             } else {
               s2InterpInit = false;
@@ -1940,6 +1980,8 @@ export function BoosterViewport3D({
               s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, tPrev);
               s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * tPrev;
               s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * tPrev;
+              s2SmoothSat = s2FromSat + (s2ToSat - s2FromSat) * tPrev;
+              s2SmoothSolar = s2FromSolar + (s2ToSolar - s2FromSolar) * tPrev;
             }
 
             // C^1-continuous Cubic Hermite spline using real physical velocity tangents!
@@ -1965,7 +2007,7 @@ export function BoosterViewport3D({
             // Synchronize Stage 2 separation offset to the EXACT same 60 FPS window `t`!
             const uNext = latest.upper_stage;
             if (uNext?.present && !uNext.attached) {
-              const [ux, uy, uz] = enuToThreeCurvedCoords(uNext.x, uNext.y, uNext.z);
+              const [ux, uy, uz] = upperStageToThreeCoords(uNext);
               s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
               const [uqx, uqy, uqz, uqw] = enuQuaternionToThree(
                 uNext.qw,
@@ -1982,17 +2024,23 @@ export function BoosterViewport3D({
                 s2FromQuat.copy(smoothQuat);
                 s2FromMvac = 0;
                 s2FromFairing = 0;
+                s2FromSat = 0;
+                s2FromSolar = 0;
                 s2InterpInit = true;
               } else {
                 s2FromRel.copy(s2SmoothRel);
                 s2FromQuat.copy(s2SmoothQuat);
                 s2FromMvac = s2SmoothMvac;
                 s2FromFairing = s2SmoothFairing;
+                s2FromSat = s2SmoothSat;
+                s2FromSolar = s2SmoothSolar;
               }
               s2ToRel.copy(s2RawPosTmp);
               s2ToQuat.copy(s2RawQuatTmp);
               s2ToMvac = uNext.mvac_throttle;
               s2ToFairing = uNext.fairing_sep_progress;
+              s2ToSat = uNext.sat_deploy_progress ?? 0;
+              s2ToSolar = uNext.solar_deploy_progress ?? 0;
             } else {
               s2InterpInit = false;
             }
@@ -2409,90 +2457,194 @@ export function BoosterViewport3D({
           impactRing.visible = false;
         }
 
+        // Update Full-Stack Upper Stage BEFORE Camera Follow so Stage 2 & Satellite tracking
+        // have zero 1-frame lag when `activeStream === "stage2"`.
+        const uStageNow = latest.upper_stage;
+        let stage2Ready = false;
+        if (uStageNow?.present && smoothInitialized) {
+          upperStageAssembly.group.visible = true;
+          s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+          if (uStageNow.attached) {
+            s2SmoothRel.copy(s1UpWorld).multiplyScalar(topY);
+            s2PosTmp.copy(smoothPos).add(s2SmoothRel);
+            s2SmoothQuat.copy(smoothQuat);
+            s2QuatTmp.copy(smoothQuat);
+            s2SmoothMvac = 0;
+            s2SmoothFairing = 0;
+            s2SmoothSat = 0;
+            s2SmoothSolar = 0;
+          } else if (s2InterpInit) {
+            s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, t);
+            s2PosTmp.copy(smoothPos).add(s2SmoothRel);
+            s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, t);
+            s2QuatTmp.copy(s2SmoothQuat);
+            s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * t;
+            s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * t;
+            s2SmoothSat = s2FromSat + (s2ToSat - s2FromSat) * t;
+            s2SmoothSolar = s2FromSolar + (s2ToSolar - s2FromSolar) * t;
+          } else {
+            const [sx, sy, sz] = upperStageToThreeCoords(uStageNow);
+            s2PosTmp.set(sx, sy, sz);
+            const [qtx, qty, qtz, qtw] = enuQuaternionToThree(
+              uStageNow.qw,
+              uStageNow.qx,
+              uStageNow.qy,
+              uStageNow.qz
+            );
+            s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
+            s2SmoothMvac = uStageNow.mvac_throttle;
+            s2SmoothFairing = uStageNow.fairing_sep_progress;
+            s2SmoothSat = uStageNow.sat_deploy_progress ?? 0;
+            s2SmoothSolar = uStageNow.solar_deploy_progress ?? 0;
+          }
+          upperStageAssembly.group.position.copy(s2PosTmp);
+          upperStageAssembly.group.quaternion.copy(s2QuatTmp);
+          upperStageAssembly.update({
+            mvacThrottle: s2SmoothMvac,
+            fairingSepProgress: s2SmoothFairing,
+            satDeployProgress: s2SmoothSat,
+            solarDeployProgress: s2SmoothSolar,
+            timeS: latest.sim_time_s ?? nowMs * 0.001,
+          });
+          s2UpTmp.set(0, 1, 0).applyQuaternion(s2QuatTmp).normalize();
+          s2FocusPos.copy(s2PosTmp).addScaledVector(s2UpTmp, 8.2);
+          if (s2SmoothSat > 0.02) {
+            upperStageAssembly.getSatelliteWorldPosition(s2SatWorldTmp);
+            const satBlend = Math.min(1, s2SmoothSat * 1.45);
+            s2FocusPos.lerp(s2SatWorldTmp, satBlend);
+          }
+          stage2Ready = true;
+        } else {
+          upperStageAssembly.group.visible = false;
+        }
+
+        const isTrackingStage2 = activeStreamRef.current === "stage2" && stage2Ready;
+        if (activeStreamRef.current !== lastActiveStream) {
+          lastActiveStream = activeStreamRef.current;
+          followInitialized = false;
+          followAutoOrient = true;
+        }
+        if (isTrackingStage2) {
+          predArcLine.visible = false;
+          impactRing.visible = false;
+          apogeeMarker.visible = false;
+        }
+
         // Camera Modes: Follow uses exact delta-tracking + altitude-adaptive surface tilt
-        // oriented toward LZ-1 (24 deg looking down at 75 km -> 40 deg at 2.5 km -> 54 deg
-        // near touchdown), while preserving free zoom and manual drag orbit override!
+        // (Stage 1: LZ-1/ASDS landing orientation; Stage 2: curved Earth-radial orbital & sat framing)
         if (cameraModeRef.current === "follow") {
           if (followSnapNonceRef.current !== lastFollowSnapNonce) {
             lastFollowSnapNonce = followSnapNonceRef.current;
             followAutoOrient = true;
           }
-          // Compute altitude-adaptive viewing direction:
-          // - High altitude (>= 60 km): ~24 deg downward tilt, lateral-oblique over curved Earth
-          // - Mid altitude (~2.5 km):   ~40 deg downward tilt looking past booster toward LZ-1
-          // - Low altitude (< 200 m):   ~54 deg steeper downward tilt for clear ground & pad view
-          const aglM = Math.max(0, latest.pose.agl_m);
-          const logLow =
-            1.0 -
-            Math.min(
-              1.0,
-              Math.max(0.0, Math.log10(Math.max(35.0, aglM) / 35.0) / Math.log10(65000.0 / 35.0))
-            );
-          const elevDeg = 24.0 + logLow * 31.0; // 24° (high) -> 40° (2.5 km) -> 55° (touchdown)
-          const elevRad = elevDeg * DEG_TO_RAD;
 
-          // Orient horizontal azimuth behind-and-side of booster looking toward active landing pad
-          // (LZ-1 at 0,0 for RTLS missions, or OCISLY Droneship at +120 km East for ASDS mission)
-          const isAsdsMission = latest.run_id === ASDS_OCISLY_RUN_ID;
-          const tgtPadX = isAsdsMission ? ASDS_OCISLY_X_M : 0;
-          const tgtPadZ = isAsdsMission ? -ASDS_OCISLY_Y_M : 0;
-          const relPadX = smoothPos.x - tgtPadX;
-          const relPadZ = smoothPos.z - tgtPadZ;
-          const horizDist = Math.hypot(relPadX, relPadZ);
-          if (horizDist > 5.0) {
-            followAwayDir.set(relPadX / horizDist, 0, relPadZ / horizDist);
-            // Keep lateral side consistently on the South (+Z) hemisphere so azimuth never flips
-            if (followAwayDir.x >= 0) {
-              followSideDir.set(-followAwayDir.z, 0, followAwayDir.x);
+          if (isTrackingStage2) {
+            // Spherical-Earth-aware orbital chase camera framing Stage 2, Fairing Sep & Deploying Satellite
+            s2LocalUpTmp.copy(s2FocusPos).sub(earthMesh.position).normalize();
+            s2LocalSideTmp.set(0, 0, 1); // Southward (+Z) orbital side view
+            s2LocalEastTmp.crossVectors(s2LocalUpTmp, s2LocalSideTmp).normalize();
+            // Slightly elevated oblique side-front view so curved glowing Earth limb sits cleanly below
+            const satZoomT = Math.min(1, Math.max(0, s2SmoothSat));
+            followDesiredDir
+              .copy(s2LocalSideTmp)
+              .multiplyScalar(0.84)
+              .addScaledVector(s2LocalUpTmp, 0.34 - 0.08 * satZoomT)
+              .addScaledVector(s2LocalEastTmp, -0.34 + 0.72 * satZoomT)
+              .normalize();
+
+            const targetDist = 48.0 - satZoomT * 24.0; // 48 m for Stage 2/Fairing -> 24 m close-up on Satellite!
+            if (!followInitialized) {
+              followAutoOrient = true;
+              camera.position.copy(s2FocusPos).addScaledVector(followDesiredDir, targetDist);
+              controls.target.copy(s2FocusPos);
+              prevFollowPos.copy(s2FocusPos);
+              followInitialized = true;
             } else {
-              followSideDir.set(followAwayDir.z, 0, -followAwayDir.x);
+              followDelta.copy(s2FocusPos).sub(prevFollowPos);
+              camera.position.add(followDelta);
+              controls.target.copy(s2FocusPos);
+              prevFollowPos.copy(s2FocusPos);
+
+              if (followAutoOrient) {
+                followCurrentOffset.copy(camera.position).sub(s2FocusPos);
+                const curR = Math.max(10.0, Math.min(5000.0, followCurrentOffset.length()));
+                const nextR = curR + (targetDist - curR) * (1.0 - Math.exp(-2.0 * frameDt));
+                const currentDir = followCurrentOffset.normalize();
+                const orientAlpha = 1.0 - Math.exp(-2.6 * frameDt);
+                currentDir.lerp(followDesiredDir, orientAlpha).normalize();
+                camera.position.copy(s2FocusPos).addScaledVector(currentDir, nextR);
+              }
             }
-            // Shift progressively from lateral (0.30) at 75 km toward pad-aligned (0.62) at low alt
-            const padBias = 0.30 + logLow * 0.34;
-            followHorizDir
-              .copy(followSideDir)
-              .lerp(followAwayDir, padBias)
-              .normalize();
-            // Smoothly blend to stable ESE-South angle inside 180 m of pad so camera never spins
-            const padWeight = Math.min(1.0, Math.max(0.0, (horizDist - 15.0) / 165.0));
-            followHorizDir
-              .copy(followBaseHorizDir)
-              .lerp(followHorizDir, padWeight)
-              .normalize();
           } else {
-            followHorizDir.copy(followBaseHorizDir);
-          }
+            // Compute altitude-adaptive viewing direction for Stage 1 Booster RTLS:
+            const aglM = Math.max(0, latest.pose.agl_m);
+            const logLow =
+              1.0 -
+              Math.min(
+                1.0,
+                Math.max(0.0, Math.log10(Math.max(35.0, aglM) / 35.0) / Math.log10(65000.0 / 35.0))
+              );
+            const elevDeg = 24.0 + logLow * 31.0; // 24° (high) -> 40° (2.5 km) -> 55° (touchdown)
+            const elevRad = elevDeg * DEG_TO_RAD;
 
-          const cosElev = Math.cos(elevRad);
-          const sinElev = Math.sin(elevRad);
-          followDesiredDir.set(
-            followHorizDir.x * cosElev,
-            sinElev,
-            followHorizDir.z * cosElev
-          );
+            const isAsdsMission = latest.run_id === ASDS_OCISLY_RUN_ID;
+            const tgtPadX = isAsdsMission ? ASDS_OCISLY_X_M : 0;
+            const tgtPadZ = isAsdsMission ? -ASDS_OCISLY_Y_M : 0;
+            const relPadX = smoothPos.x - tgtPadX;
+            const relPadZ = smoothPos.z - tgtPadZ;
+            const horizDist = Math.hypot(relPadX, relPadZ);
+            if (horizDist > 5.0) {
+              followAwayDir.set(relPadX / horizDist, 0, relPadZ / horizDist);
+              if (followAwayDir.x >= 0) {
+                followSideDir.set(-followAwayDir.z, 0, followAwayDir.x);
+              } else {
+                followSideDir.set(followAwayDir.z, 0, -followAwayDir.x);
+              }
+              const padBias = 0.30 + logLow * 0.34;
+              followHorizDir
+                .copy(followSideDir)
+                .lerp(followAwayDir, padBias)
+                .normalize();
+              const padWeight = Math.min(1.0, Math.max(0.0, (horizDist - 15.0) / 165.0));
+              followHorizDir
+                .copy(followBaseHorizDir)
+                .lerp(followHorizDir, padWeight)
+                .normalize();
+            } else {
+              followHorizDir.copy(followBaseHorizDir);
+            }
 
-          const defaultFollowDist = 82.0;
-          if (!followInitialized) {
-            followAutoOrient = true;
-            camera.position
-              .copy(smoothPos)
-              .addScaledVector(followDesiredDir, defaultFollowDist);
-            controls.target.copy(smoothPos);
-            prevFollowPos.copy(smoothPos);
-            followInitialized = true;
-          } else {
-            followDelta.copy(smoothPos).sub(prevFollowPos);
-            camera.position.add(followDelta);
-            controls.target.copy(smoothPos);
-            prevFollowPos.copy(smoothPos);
+            const cosElev = Math.cos(elevRad);
+            const sinElev = Math.sin(elevRad);
+            followDesiredDir.set(
+              followHorizDir.x * cosElev,
+              sinElev,
+              followHorizDir.z * cosElev
+            );
 
-            if (followAutoOrient) {
-              followCurrentOffset.copy(camera.position).sub(smoothPos);
-              const currentRadius = Math.max(18.0, Math.min(5000.0, followCurrentOffset.length()));
-              const currentDir = followCurrentOffset.normalize();
-              const orientAlpha = 1.0 - Math.exp(-2.8 * frameDt);
-              currentDir.lerp(followDesiredDir, orientAlpha).normalize();
-              camera.position.copy(smoothPos).addScaledVector(currentDir, currentRadius);
+            const defaultFollowDist = 82.0;
+            if (!followInitialized) {
+              followAutoOrient = true;
+              camera.position
+                .copy(smoothPos)
+                .addScaledVector(followDesiredDir, defaultFollowDist);
+              controls.target.copy(smoothPos);
+              prevFollowPos.copy(smoothPos);
+              followInitialized = true;
+            } else {
+              followDelta.copy(smoothPos).sub(prevFollowPos);
+              camera.position.add(followDelta);
+              controls.target.copy(smoothPos);
+              prevFollowPos.copy(smoothPos);
+
+              if (followAutoOrient) {
+                followCurrentOffset.copy(camera.position).sub(smoothPos);
+                const currentRadius = Math.max(18.0, Math.min(5000.0, followCurrentOffset.length()));
+                const currentDir = followCurrentOffset.normalize();
+                const orientAlpha = 1.0 - Math.exp(-2.8 * frameDt);
+                currentDir.lerp(followDesiredDir, orientAlpha).normalize();
+                camera.position.copy(smoothPos).addScaledVector(currentDir, currentRadius);
+              }
             }
           }
         } else {
@@ -2780,50 +2932,10 @@ export function BoosterViewport3D({
         }
       }
 
-      // Update Full-Stack Upper Stage (Stage 2 + Glowing MVac + Split Fairing + Satellite)
+      // Position onboard Stage-1 Separation Camera looking straight at Stage 2 & Payload
+      // (Stage 2 pose & kinematics are already updated before Camera Follow above!)
       const uStage = telemetryRef.current?.upper_stage;
       if (uStage?.present && smoothInitialized) {
-        upperStageAssembly.group.visible = true;
-        s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-        const s2T = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
-        if (uStage.attached) {
-          // Strictly locked 1-to-1 atop Stage 1 interstage during Liftoff & Ascent
-          s2SmoothRel.copy(s1UpWorld).multiplyScalar(topY);
-          s2PosTmp.copy(smoothPos).add(s2SmoothRel);
-          s2SmoothQuat.copy(smoothQuat);
-          s2QuatTmp.copy(smoothQuat);
-          s2SmoothMvac = 0;
-          s2SmoothFairing = 0;
-        } else if (s2InterpInit) {
-          // Silky 60 FPS Stage-1-relative interpolation (zero 10 Hz snap/ghosting at 8,000 km/h!)
-          s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, s2T);
-          s2PosTmp.copy(smoothPos).add(s2SmoothRel);
-          s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, s2T);
-          s2QuatTmp.copy(s2SmoothQuat);
-          s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * s2T;
-          s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * s2T;
-        } else {
-          const [sx, sy, sz] = enuToThreeCurvedCoords(uStage.x, uStage.y, uStage.z);
-          s2PosTmp.set(sx, sy, sz);
-          const [qtx, qty, qtz, qtw] = enuQuaternionToThree(
-            uStage.qw,
-            uStage.qx,
-            uStage.qy,
-            uStage.qz
-          );
-          s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
-          s2SmoothMvac = uStage.mvac_throttle;
-          s2SmoothFairing = uStage.fairing_sep_progress;
-        }
-        upperStageAssembly.group.position.copy(s2PosTmp);
-        upperStageAssembly.group.quaternion.copy(s2QuatTmp);
-        upperStageAssembly.update({
-          mvacThrottle: s2SmoothMvac,
-          fairingSepProgress: s2SmoothFairing,
-          timeS: telemetryRef.current?.sim_time_s ?? performance.now() * 0.001,
-        });
-
-        // Position onboard Stage-1 Separation Camera looking straight at Stage 2 & Payload!
         s1SideWorld.set(1, 0, 0).applyQuaternion(smoothQuat).normalize();
         s2UpTmp.set(0, 1, 0).applyQuaternion(s2QuatTmp).normalize();
         if (uStage.attached) {
@@ -2841,8 +2953,6 @@ export function BoosterViewport3D({
         }
         upperStagePipCam.up.copy(s1SideWorld);
         upperStagePipCam.lookAt(s2LookTarget);
-      } else {
-        upperStageAssembly.group.visible = false;
       }
 
       // Animate LC-39A Strongback Umbilical Tower retraction at Liftoff (T+1.2s -> T+6.0s)
@@ -3213,10 +3323,19 @@ export function BoosterViewport3D({
         )
       : null;
 
-  const xFmt = formatDistanceParts(telemetry?.pose.x ?? 0);
-  const yFmt = formatDistanceParts(telemetry?.pose.y ?? 0);
-  const aglFmt = formatDistanceParts(Math.max(0, telemetry?.pose.agl_m ?? 0));
-  const apAltM = livePred ? Math.max(0, livePred.apogeeAltM - 24.6) : 0;
+  const hasUpperStage = Boolean(telemetry?.upper_stage?.present);
+  const isStage2Stream = activeStream === "stage2" && hasUpperStage;
+  const uHdr = telemetry?.upper_stage;
+  const xFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.x : (telemetry?.pose.x ?? 0));
+  const yFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.y : (telemetry?.pose.y ?? 0));
+  const aglFmt = formatDistanceParts(
+    Math.max(0, isStage2Stream && uHdr ? uHdr.altitude_m : (telemetry?.pose.agl_m ?? 0))
+  );
+  const apAltM = isStage2Stream && uHdr
+    ? Math.max(uHdr.altitude_m, 300_000)
+    : livePred
+      ? Math.max(0, livePred.apogeeAltM - 24.6)
+      : 0;
   const apFmt = formatDistanceParts(apAltM);
 
   return (
@@ -3227,8 +3346,34 @@ export function BoosterViewport3D({
         <div className="flex min-w-0 shrink-0 items-center gap-2">
           {leftHeaderControl}
           <h2 className="shrink-0 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-neon">
-            3D Booster Twin
+            {isStage2Stream ? "3D Orbital Twin" : "3D Booster Twin"}
           </h2>
+          {hasUpperStage && onSelectStream && (
+            <div className="inline-flex shrink-0 items-center rounded-md border border-sapphire/55 bg-black/80 p-0.5 font-mono text-[9.5px] font-bold">
+              <button
+                type="button"
+                onClick={() => onSelectStream("stage1")}
+                className={`whitespace-nowrap rounded px-2 py-0.5 transition ${
+                  !isStage2Stream
+                    ? "bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.5)]"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                STAGE 1 · BOOSTER
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectStream("stage2")}
+                className={`whitespace-nowrap rounded px-2 py-0.5 transition ${
+                  isStage2Stream
+                    ? "bg-fuchsia-600 text-white shadow-[0_0_10px_rgba(192,38,211,0.55)]"
+                    : "text-fuchsia-200/80 hover:text-white"
+                }`}
+              >
+                STAGE 2 · ORBIT 300 KM
+              </button>
+            </div>
+          )}
           {telemetry && (
             <div className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] font-bold tabular-nums">
               <span className="inline-flex w-[76px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-red-400 ring-1 ring-sapphire/25">
@@ -3240,17 +3385,17 @@ export function BoosterViewport3D({
                 <span className="whitespace-nowrap">{yFmt.value}{yFmt.unit}</span>
               </span>
               <span className="inline-flex w-[88px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-sky-400 ring-1 ring-sapphire/25">
-                <span className="text-[8.5px] opacity-75">AGL</span>
+                <span className="text-[8.5px] opacity-75">{isStage2Stream ? "ALT" : "AGL"}</span>
                 <span className="whitespace-nowrap">{aglFmt.value}{aglFmt.unit}</span>
               </span>
               <span
                 className={`inline-flex w-[82px] shrink-0 items-center justify-between rounded bg-black/70 px-1.5 py-0.5 text-amber-300 ring-1 ring-sapphire/25 transition-opacity ${
-                  livePred ? "opacity-100" : "opacity-30"
+                  livePred || isStage2Stream ? "opacity-100" : "opacity-30"
                 }`}
               >
-                <span className="text-[8.5px] opacity-75">AP</span>
+                <span className="text-[8.5px] opacity-75">{isStage2Stream ? "LEO" : "AP"}</span>
                 <span className="whitespace-nowrap">
-                  {livePred ? `${apFmt.value}${apFmt.unit}` : "--"}
+                  {livePred || isStage2Stream ? `${apFmt.value}${apFmt.unit}` : "--"}
                 </span>
               </span>
             </div>
