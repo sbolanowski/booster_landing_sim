@@ -116,6 +116,7 @@ def create_api_app(
     camera_hub = StreamHub(
         upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/cameras"),
         queue_size=queue_size,
+        on_demand=True,
     )
 
     http_client_holder: dict[str, httpx.AsyncClient] = {}

@@ -63,12 +63,14 @@ class SimulationRuntime:
         physics: PhysicsEnginePort,
         vision: PadVisionPort,
         recorder: EpisodeRecorderPort,
+        lazy_cameras: bool = False,
     ) -> None:
         """Initialize the booster simulation runtime with injected Clean Architecture ports."""
         self._config = config
         self._physics = physics
         self._vision = vision
         self._recorder = recorder
+        self._lazy_cameras = lazy_cameras
         self._safety = RangeSafetyController(
             control_config=config.simulation.testbench_control,
             corridor_config=config.simulation.corridor_geofence,
@@ -83,6 +85,12 @@ class SimulationRuntime:
 
         self._control_lock = threading.Lock()
         self._mailbox_lock = threading.Lock()
+        self._telemetry_cond = threading.Condition(self._mailbox_lock)
+        self._camera_cond = threading.Condition(self._mailbox_lock)
+        self._camera_demand_count: int = 0
+        self._camera_active_event = threading.Event()
+        if not lazy_cameras:
+            self._camera_active_event.set()
         self._stop_event = threading.Event()
         self._physics_thread: threading.Thread | None = None
         self._camera_thread: threading.Thread | None = None
@@ -206,6 +214,7 @@ class SimulationRuntime:
         )
         with self._mailbox_lock:
             self._latest_telemetry = snapshot
+            self._telemetry_cond.notify_all()
 
     def start(self) -> None:
         """Start decoupled 200 Hz booster physics and 12 Hz dual-camera threads."""
@@ -228,6 +237,10 @@ class SimulationRuntime:
     def stop(self) -> None:
         """Gracefully stop background loops, finalize active recording, and release GL."""
         self._stop_event.set()
+        self._camera_active_event.set()
+        with self._mailbox_lock:
+            self._telemetry_cond.notify_all()
+            self._camera_cond.notify_all()
         if self._physics_thread is not None:
             self._physics_thread.join(timeout=3.0)
             self._physics_thread = None
@@ -594,6 +607,7 @@ class SimulationRuntime:
 
         with self._mailbox_lock:
             self._latest_telemetry = snapshot
+            self._telemetry_cond.notify_all()
         return snapshot
 
     def capture_cameras_sync(self) -> CameraBundle:
@@ -607,6 +621,48 @@ class SimulationRuntime:
             if self._latest_telemetry is None:
                 raise RuntimeError("Telemetry mailbox is not initialized.")
             return self._latest_telemetry
+
+    def acquire_camera_consumer(self) -> None:
+        """Register an active camera stream subscriber, waking lazy OSMesa rendering."""
+        with self._mailbox_lock:
+            self._camera_demand_count += 1
+            self._camera_active_event.set()
+
+    def release_camera_consumer(self) -> None:
+        """Unregister a camera subscriber, allowing OSMesa to idle when count hits zero."""
+        with self._mailbox_lock:
+            self._camera_demand_count = max(0, self._camera_demand_count - 1)
+            if (
+                self._lazy_cameras
+                and self._camera_demand_count == 0
+                and not self._recorder.is_recording
+            ):
+                self._camera_active_event.clear()
+
+    def wait_for_telemetry(self, last_seq: int, timeout_s: float = 0.25) -> TelemetrySnapshot:
+        """Block until a newer telemetry snapshot (`seq != last_seq`) is published or timeout."""
+        with self._telemetry_cond:
+            if (
+                self._latest_telemetry is not None
+                and self._latest_telemetry.seq == last_seq
+                and not self._stop_event.is_set()
+            ):
+                self._telemetry_cond.wait(timeout=timeout_s)
+            if self._latest_telemetry is None:
+                raise RuntimeError("Telemetry mailbox is not initialized.")
+            return self._latest_telemetry
+
+    def wait_for_cameras(self, last_seq: int, timeout_s: float = 0.5) -> CameraBundle:
+        """Block until a newer camera bundle (`seq != last_seq`) is published or timeout."""
+        with self._camera_cond:
+            if (
+                (self._latest_cameras is None or self._latest_cameras.seq == last_seq)
+                and not self._stop_event.is_set()
+            ):
+                self._camera_cond.wait(timeout=timeout_s)
+            if self._latest_cameras is not None:
+                return self._latest_cameras
+        return self.capture_cameras_sync()
 
     def get_latest_cameras(self) -> CameraBundle:
         """Return the most recent immutable `CameraBundle` from the mailbox."""
@@ -754,6 +810,7 @@ class SimulationRuntime:
                 self._recorder.record_sample(snapshot)
                 with self._mailbox_lock:
                     self._latest_telemetry = snapshot
+                    self._telemetry_cond.notify_all()
                 last_telemetry_wall = now_mono
 
             sleep_s = next_step_wall - time.monotonic()
@@ -765,6 +822,13 @@ class SimulationRuntime:
         base_period = 1.0 / self._config.simulation.timing.camera_rate_hz
         target_q = self._config.simulation.transport.jpeg_quality
         while not self._stop_event.is_set():
+            if (
+                self._lazy_cameras
+                and self._camera_demand_count == 0
+                and not self._recorder.is_recording
+            ):
+                self._camera_active_event.wait(timeout=0.25)
+                continue
             tick_start = time.monotonic()
             state_now = self._physics.read_booster_state()
             self._capture_cameras_internal(state_now.sim_time_s, agl_m=state_now.agl_m)
@@ -882,6 +946,7 @@ class SimulationRuntime:
             created_at_utc=_utc_now_iso(),
         )
         self._recorder.start_episode(metadata)
+        self._camera_active_event.set()
         self._recorder.record_event(
             AuditEvent(
                 sim_time_s=sim_time_s,
@@ -973,6 +1038,7 @@ class SimulationRuntime:
         with self._mailbox_lock:
             self._latest_fiducials = detections
             self._latest_cameras = bundle
+            self._camera_cond.notify_all()
         return bundle
 
     def _record_landing_event(self, quality: LandingQuality) -> None:

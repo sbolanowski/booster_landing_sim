@@ -11,6 +11,7 @@ import msgpack
 import websockets
 
 _RECONNECT_BACKOFF_S: Final[float] = 1.0
+_IDLE_DISCONNECT_GRACE_S: Final[float] = 2.0
 
 
 class StreamHub:
@@ -18,13 +19,22 @@ class StreamHub:
 
     Supports both compact binary **MessagePack** subscribers (`binary=True`) and standard
     JSON text subscribers (`binary=False`), using bounded drop-oldest queues so slow
-    clients never stall upstream physics or saturate CPU.
+    clients never stall upstream physics or saturate CPU. When `on_demand=True`, the
+    upstream WebSocket stays disconnected whenever zero clients are subscribed, allowing
+    upstream producers (such as OSMesa cameras) to idle at 0% CPU.
     """
 
-    def __init__(self, upstream_ws_url: str, queue_size: int) -> None:
+    def __init__(
+        self,
+        upstream_ws_url: str,
+        queue_size: int,
+        on_demand: bool = False,
+    ) -> None:
         """Initialize the dual-format fan-out hub."""
         self._upstream_ws_url = upstream_ws_url
         self._queue_size = queue_size
+        self._on_demand = on_demand
+        self._relay_enabled: bool = False
         self._text_subscribers: set[asyncio.Queue[str]] = set()
         self._binary_subscribers: set[asyncio.Queue[bytes]] = set()
         self._latest_text: str | None = None
@@ -33,18 +43,58 @@ class StreamHub:
         self._last_msgpack_bytes: int = 0
         self._frames_relayed: int = 0
         self._task: asyncio.Task[None] | None = None
+        self._idle_stop_task: asyncio.Task[None] | None = None
         self._stop_event = asyncio.Event()
 
-    def start(self) -> None:
-        """Start the background upstream relay coroutine."""
+    def _has_subscribers(self) -> bool:
+        """Return True while at least one text or binary subscriber is connected."""
+        return bool(self._text_subscribers or self._binary_subscribers)
+
+    def _ensure_relay_running(self) -> None:
+        """Start upstream relay immediately when enabled and not already running."""
+        if not self._relay_enabled:
+            return
+        if self._idle_stop_task is not None and not self._idle_stop_task.done():
+            self._idle_stop_task.cancel()
+            self._idle_stop_task = None
         if self._task is not None and not self._task.done():
             return
         self._stop_event.clear()
         self._task = asyncio.create_task(self._relay_loop())
 
+    def _schedule_idle_disconnect(self) -> None:
+        """Disconnect upstream WS after a brief grace period when zero clients remain."""
+        if not self._on_demand or not self._relay_enabled or self._has_subscribers():
+            return
+        if self._idle_stop_task is not None and not self._idle_stop_task.done():
+            return
+
+        async def _stop_after_grace() -> None:
+            await asyncio.sleep(_IDLE_DISCONNECT_GRACE_S)
+            if not self._has_subscribers() and self._task is not None:
+                self._stop_event.set()
+                self._task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await self._task
+                self._task = None
+
+        self._idle_stop_task = asyncio.create_task(_stop_after_grace())
+
+    def start(self) -> None:
+        """Enable the background upstream relay (starting immediately unless `on_demand`)."""
+        self._relay_enabled = True
+        if not self._on_demand or self._has_subscribers():
+            self._ensure_relay_running()
+
     async def stop(self) -> None:
         """Cancel and await the upstream relay coroutine."""
+        self._relay_enabled = False
         self._stop_event.set()
+        if self._idle_stop_task is not None:
+            self._idle_stop_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await self._idle_stop_task
+            self._idle_stop_task = None
         if self._task is not None:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -62,11 +112,15 @@ class StreamHub:
             self._latest_text = text
             queue.put_nowait(text)
         self._text_subscribers.add(queue)
+        if self._on_demand:
+            self._ensure_relay_running()
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue[str]) -> None:
         """Remove a disconnected JSON subscriber queue."""
         self._text_subscribers.discard(queue)
+        if self._on_demand and not self._has_subscribers():
+            self._schedule_idle_disconnect()
 
     def subscribe_binary(self) -> asyncio.Queue[bytes]:
         """Register a compact binary MessagePack subscriber and seed with latest frame."""
@@ -78,11 +132,15 @@ class StreamHub:
             self._latest_binary = packed
             queue.put_nowait(packed)
         self._binary_subscribers.add(queue)
+        if self._on_demand:
+            self._ensure_relay_running()
         return queue
 
     def unsubscribe_binary(self, queue: asyncio.Queue[bytes]) -> None:
         """Remove a disconnected binary MessagePack subscriber queue."""
         self._binary_subscribers.discard(queue)
+        if self._on_demand and not self._has_subscribers():
+            self._schedule_idle_disconnect()
 
     def stats(self) -> dict[str, object]:
         """Return live fan-out client counts and MessagePack compression ratio."""

@@ -173,6 +173,7 @@ def create_sim_core_app() -> FastAPI:
             physics=physics,
             vision=vision,
             recorder=recorder,
+            lazy_cameras=True,
         )
         runtime_holder["runtime"] = runtime
         runtime.start()
@@ -391,40 +392,67 @@ def create_sim_core_app() -> FastAPI:
             ),
         }
 
+    telemetry_cache: dict[str, object] = {
+        "seq": -1,
+        "msgpack": b"",
+        "json": {},
+    }
+    camera_cache: dict[str, object] = {
+        "seq": -1,
+        "json": {},
+    }
+
     @app.websocket("/internal/ws/telemetry")
     async def ws_telemetry(
         websocket: WebSocket,
         format: str = Query(default="msgpack"),
     ) -> None:
-        """Stream latest booster telemetry snapshots in MessagePack binary (or JSON)."""
+        """Stream latest booster telemetry snapshots event-driven (MessagePack or JSON)."""
         await websocket.accept()
-        period_s = 1.0 / config.simulation.timing.telemetry_rate_hz
         runtime = runtime_holder["runtime"]
         use_binary = format.lower() == "msgpack"
+        last_seq = -1
         try:
             while True:
-                payload = serialize_telemetry(runtime.get_latest_telemetry())
+                snap = await asyncio.to_thread(runtime.wait_for_telemetry, last_seq, 0.25)
+                if snap.seq == last_seq:
+                    continue
+                last_seq = snap.seq
+                if telemetry_cache["seq"] != snap.seq:
+                    payload = serialize_telemetry(snap)
+                    telemetry_cache["seq"] = snap.seq
+                    telemetry_cache["json"] = payload
+                    telemetry_cache["msgpack"] = msgpack.packb(payload, use_bin_type=True)
                 if use_binary:
-                    await websocket.send_bytes(msgpack.packb(payload, use_bin_type=True))
+                    raw_bin = telemetry_cache["msgpack"]
+                    assert isinstance(raw_bin, bytes)
+                    await websocket.send_bytes(raw_bin)
                 else:
-                    await websocket.send_json(payload)
-                await asyncio.sleep(period_s)
+                    await websocket.send_json(telemetry_cache["json"])
         except WebSocketDisconnect:
             return
 
     @app.websocket("/internal/ws/cameras")
     async def ws_cameras(websocket: WebSocket) -> None:
-        """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles."""
+        """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles on demand."""
         await websocket.accept()
-        period_s = 1.0 / config.simulation.timing.camera_rate_hz
         runtime = runtime_holder["runtime"]
+        runtime.acquire_camera_consumer()
+        last_seq = -1
         try:
             while True:
-                payload = serialize_camera_bundle(runtime.get_latest_cameras())
-                await websocket.send_json(payload)
-                await asyncio.sleep(period_s)
+                bundle = await asyncio.to_thread(runtime.wait_for_cameras, last_seq, 0.5)
+                if bundle.seq == last_seq:
+                    continue
+                last_seq = bundle.seq
+                if camera_cache["seq"] != bundle.seq:
+                    camera_cache["seq"] = bundle.seq
+                    camera_cache["json"] = serialize_camera_bundle(bundle)
+                await websocket.send_json(camera_cache["json"])
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_camera_consumer()
 
     @app.websocket("/internal/ws/command")
     async def ws_command(websocket: WebSocket) -> None:
