@@ -41,8 +41,12 @@ function createMvacPlumeMaterial(): {
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
+        vec3 n = normalMatrix * normal;
+        float nLen = length(n);
+        vNormalView = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vd = -mvPos.xyz;
+        float vLen = length(vd);
+        vViewDir = vLen > 1e-5 ? (vd / vLen) : vec3(0.0, 0.0, 1.0);
         gl_Position = projectionMatrix * mvPos;
         #include <logdepthbuf_vertex>
       }
@@ -62,16 +66,20 @@ function createMvacPlumeMaterial(): {
         // vUv.y = 1.0 at MVac nozzle exit, 0.0 far downstream in vacuum expansion
         float nearNozzle = clamp(vUv.y, 0.0, 1.0);
         float dist = 1.0 - nearNozzle;
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float rimGlow = pow(1.0 - ndv, 1.1) * pow(ndv, 0.45) * 2.1;
-        float body = pow(ndv, 0.72) * 0.65;
-        float axial = pow(nearNozzle, 1.2) * smoothstep(0.0, 0.06, dist);
+        float nLen = length(vNormalView);
+        float vLen = length(vViewDir);
+        vec3 nSafe = nLen > 1e-5 ? (vNormalView / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vSafe = vLen > 1e-5 ? (vViewDir / vLen) : vec3(0.0, 0.0, 1.0);
+        float ndv = clamp(abs(dot(nSafe, vSafe)), 0.0, 1.0);
+        float rimGlow = pow(max(1.0 - ndv, 1e-4), 1.1) * pow(max(ndv, 1e-4), 0.45) * 2.1;
+        float body = pow(max(ndv, 1e-4), 0.72) * 0.65;
+        float axial = pow(max(nearNozzle, 1e-4), 1.2) * smoothstep(0.0, 0.06, dist);
         float ripples = 0.86 + 0.14 * sin(dist * 24.0 - uTime * 22.0) * cos(vUv.x * 15.7 + uTime * 8.0);
         vec3 throatCol = vec3(2.1, 1.35, 0.55); // HDR incandescent MVac exit glow
         vec3 midCyan = vec3(0.55, 0.85, 1.55);
         vec3 vacViolet = vec3(0.58, 0.42, 1.42);
         vec3 col = mix(throatCol, midCyan, smoothstep(0.05, 0.42, dist));
-        col = mix(col, vacViolet, smoothstep(0.42, 0.90, dist));
+        col = clamp(mix(col, vacViolet, smoothstep(0.42, 0.90, dist)), vec3(0.0), vec3(3.5));
         float alpha = clamp((rimGlow + body) * axial * ripples * uThrottle * 0.78, 0.0, 0.88);
         gl_FragColor = vec4(col, alpha);
       }

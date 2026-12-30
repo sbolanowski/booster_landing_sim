@@ -699,6 +699,17 @@ export function BoosterViewport3D({
           0.34, // tight optical halo radius
           1.05 // HDR threshold: white fuselage & Earth stay 100% bloom-free
         );
+        // Guard against any NaN/Inf pixel in HalfFloat HDR target poisoning the Gaussian blur pyramid
+        bloomPass.materialHighPassFilter.fragmentShader =
+          bloomPass.materialHighPassFilter.fragmentShader.replace(
+            "vec4 texel = texture2D( tDiffuse, vUv );",
+            `vec4 rawTexel = texture2D( tDiffuse, vUv );
+            vec3 safeRgb = (any(isnan(rawTexel.rgb)) || any(isinf(rawTexel.rgb)))
+              ? vec3(0.0)
+              : clamp(rawTexel.rgb, vec3(0.0), vec3(8.0));
+            vec4 texel = vec4(safeRgb, clamp(rawTexel.a, 0.0, 1.0));`
+          );
+        bloomPass.materialHighPassFilter.needsUpdate = true;
         composer.addPass(bloomPass);
         composer.addPass(new OutputPass());
       }
@@ -850,7 +861,7 @@ export function BoosterViewport3D({
           float dist = length(uv);
           if (dist > 0.5) discard;
           float core = smoothstep(0.5, 0.08, dist);
-          float glow = pow(core, 1.65);
+          float glow = pow(max(core, 1e-4), 1.65);
           gl_FragColor = vec4(vColor, vAlpha * glow * uStarVisibility);
         }
       `,
@@ -887,7 +898,7 @@ export function BoosterViewport3D({
           vec3 ray = normalize(vDir);
           float elev = dot(ray, normalize(uLocalUp));
           float above = clamp(elev, 0.0, 1.0);
-          float horizonBand = pow(1.0 - above, 3.2);
+          float horizonBand = pow(max(1.0 - above, 1e-4), 3.2);
           vec3 spaceCol = vec3(0.004, 0.015, 0.038);
           vec3 zenithCol = vec3(0.024, 0.055, 0.135);
           vec3 horizonCol = vec3(0.105, 0.215, 0.405);
@@ -978,7 +989,7 @@ export function BoosterViewport3D({
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
           float d = clamp(-dot(vNormalWorld, viewDir), 0.0, 1.0);
-          float glow = pow(smoothstep(0.0, 0.25, d), 2.1) * 0.92 * uFade;
+          float glow = pow(max(smoothstep(0.0, 0.25, d), 1e-4), 2.1) * 0.92 * uFade * smoothstep(0.0, 0.02, d);
           vec3 col = mix(uOuterColor, uInnerColor, smoothstep(0.02, 0.22, d));
           gl_FragColor = vec4(col, clamp(glow, 0.0, 0.85));
         }
@@ -1015,8 +1026,9 @@ export function BoosterViewport3D({
         void main() {
           vec3 viewDir = normalize(cameraPosition - vWorldPos);
           float ndv = clamp(dot(vNormalWorld, viewDir), 0.0, 1.0);
-          float rim = pow(1.0 - ndv, 4.4) * 0.62 * uFade;
-          vec3 col = mix(uOuterColor, uInnerColor, pow(1.0 - ndv, 2.0));
+          float oneMinus = max(1.0 - ndv, 1e-4);
+          float rim = pow(oneMinus, 4.4) * 0.62 * uFade;
+          vec3 col = mix(uOuterColor, uInnerColor, pow(oneMinus, 2.0));
           gl_FragColor = vec4(col, clamp(rim, 0.0, 0.65));
         }
       `,

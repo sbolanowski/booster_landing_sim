@@ -134,8 +134,12 @@ function createPrandtlGlauertConeMaterial(): {
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
+        vec3 n = normalMatrix * normal;
+        float nLen = length(n);
+        vNormalView = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vd = -mvPos.xyz;
+        float vLen = length(vd);
+        vViewDir = vLen > 1e-5 ? (vd / vLen) : vec3(0.0, 0.0, 1.0);
         gl_Position = projectionMatrix * mvPos;
         #include <logdepthbuf_vertex>
       }
@@ -159,8 +163,12 @@ function createPrandtlGlauertConeMaterial(): {
         // Wisps stream strictly backward along airflow (from vUv.y = 1 -> 0)
         float wisp1 = 0.76 + 0.24 * sin(vUv.x * 25.1327 + uTime * 6.0) * cos(vUv.y * 10.0 + uTime * 11.0);
         float wisp2 = 0.85 + 0.15 * sin(vUv.x * 43.982 - uTime * 4.5 + vUv.y * 7.0);
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float edgeSoft = pow(1.0 - ndv, 0.55) * 0.65 + 0.35;
+        float nLen = length(vNormalView);
+        float vLen = length(vViewDir);
+        vec3 nSafe = nLen > 1e-5 ? (vNormalView / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vSafe = vLen > 1e-5 ? (vViewDir / vLen) : vec3(0.0, 0.0, 1.0);
+        float ndv = clamp(abs(dot(nSafe, vSafe)), 0.0, 1.0);
+        float edgeSoft = pow(max(1.0 - ndv, 1e-4), 0.55) * 0.65 + 0.35;
         // Dense bright white condensation lip right behind the shock, feathering smoothly aft
         float lipBoost = 1.0 + 0.45 * smoothstep(0.45, 0.84, vUv.y) * leadingShock;
         float alpha = clamp(shockBand * wisp1 * wisp2 * edgeSoft * lipBoost * uIntensity * 0.68, 0.0, 0.76);
@@ -196,8 +204,12 @@ function createPlasmaBowShockMaterial(): {
       void main() {
         vUv = uv;
         vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-        vNormalView = normalize(normalMatrix * normal);
-        vViewDir = normalize(-mvPos.xyz);
+        vec3 n = normalMatrix * normal;
+        float nLen = length(n);
+        vNormalView = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vd = -mvPos.xyz;
+        float vLen = length(vd);
+        vViewDir = vLen > 1e-5 ? (vd / vLen) : vec3(0.0, 0.0, 1.0);
         gl_Position = projectionMatrix * mvPos;
         #include <logdepthbuf_vertex>
       }
@@ -214,9 +226,13 @@ function createPlasmaBowShockMaterial(): {
       void main() {
         #include <logdepthbuf_fragment>
         if (uPlasma <= 0.01) discard;
-        float pBoost = pow(clamp(uPlasma, 0.0, 1.0), 0.72);
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float fresnel = pow(1.0 - ndv, 1.35);
+        float pBoost = pow(max(clamp(uPlasma, 0.0, 1.0), 1e-4), 0.72);
+        float nLen = length(vNormalView);
+        float vLen = length(vViewDir);
+        vec3 nSafe = nLen > 1e-5 ? (vNormalView / nLen) : vec3(0.0, 0.0, 1.0);
+        vec3 vSafe = vLen > 1e-5 ? (vViewDir / vLen) : vec3(0.0, 0.0, 1.0);
+        float ndv = clamp(abs(dot(nSafe, vSafe)), 0.0, 1.0);
+        float fresnel = pow(max(1.0 - ndv, 1e-4), 1.35);
         float flicker = 0.86 + 0.14 * sin(vUv.x * 18.85 + uTime * 24.0) * sin(vUv.y * 14.0 - uTime * 21.0);
         // Fiery white-vermilion stagnation core -> bright incandescent crimson-red wake envelope
         float wakeGrad = clamp(vUv.y, 0.0, 1.0);
@@ -226,8 +242,8 @@ function createPlasmaBowShockMaterial(): {
         vec3 col = mix(coreCol, redCol, smoothstep(0.05, 0.40, wakeGrad));
         col = mix(col, ionCol, smoothstep(0.45, 0.92, wakeGrad));
         // Over-bright additive radiance for vivid fiery reentry glow with silky feathered wake edge
-        col *= 1.48;
-        float topFeather = pow(smoothstep(1.0, 0.14, wakeGrad), 1.35);
+        col = clamp(col * 1.48, vec3(0.0), vec3(3.0));
+        float topFeather = pow(max(smoothstep(1.0, 0.14, wakeGrad), 1e-4), 1.35) * smoothstep(1.0, 0.96, wakeGrad);
         float botFeather = smoothstep(0.0, 0.10, wakeGrad);
         float alpha = clamp((0.38 + 0.72 * fresnel) * topFeather * botFeather * flicker * pBoost * 0.96, 0.0, 0.96);
         gl_FragColor = vec4(col, alpha);

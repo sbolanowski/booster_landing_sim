@@ -22,10 +22,24 @@ const PLUME_VERTEX_SHADER = `
   void main() {
     vUv = uv;
     vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
-    vNormalView = normalize(normalMatrix * normal);
-    vViewDir = normalize(-mvPos.xyz);
+    vec3 n = normalMatrix * normal;
+    float nLen = length(n);
+    vNormalView = nLen > 1e-5 ? (n / nLen) : vec3(0.0, 0.0, 1.0);
+    vec3 vd = -mvPos.xyz;
+    float vLen = length(vd);
+    vViewDir = vLen > 1e-5 ? (vd / vLen) : vec3(0.0, 0.0, 1.0);
     gl_Position = projectionMatrix * mvPos;
     #include <logdepthbuf_vertex>
+  }
+`;
+
+const SAFE_GLSL_HELPERS = `
+  vec3 safeNorm(vec3 v) {
+    float l = length(v);
+    return l > 1e-5 ? (v / l) : vec3(0.0, 0.0, 1.0);
+  }
+  float safePow(float x, float e) {
+    return pow(max(x, 1e-4), e);
   }
 `;
 
@@ -48,6 +62,7 @@ export function createMerlinCorePlumeShader(): MerlinPlumeShaderHandle {
     fragmentShader: `
       #include <common>
       #include <logdepthbuf_pars_fragment>
+      ${SAFE_GLSL_HELPERS}
       uniform float uTime;
       uniform float uThrottle;
       uniform float uVacBlend;
@@ -62,23 +77,27 @@ export function createMerlinCorePlumeShader(): MerlinPlumeShaderHandle {
 
         // ConeGeometry rotated by PI: vUv.y = 0.0 at nozzle exit, 1.0 at far downstream tip
         float z = clamp(vUv.y, 0.0, 1.0);
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float radialSoft = pow(ndv, 0.65);
+        float ndv = clamp(abs(dot(safeNorm(vNormalView), safeNorm(vViewDir))), 0.0, 1.0);
+        float radialSoft = safePow(ndv, 0.65);
 
         // Crisp standing Mach Shock Diamonds (5 luminous compression nodes at low altitude)
-        float diamondWave = 0.5 + 0.5 * cos(z * 28.274 - uTime * 24.0);
-        float diamonds = pow(diamondWave, 4.5) * (1.0 - 0.82 * uVacBlend);
+        float diamondWave = clamp(0.5 + 0.5 * cos(z * 28.274 - uTime * 24.0), 0.0, 1.0);
+        float diamonds = safePow(diamondWave, 4.5) * (1.0 - 0.82 * uVacBlend);
         float diamondEnv = smoothstep(0.0, 0.06, z) * smoothstep(0.98, 0.14, z);
 
         // Hot throat collar right at nozzle exit + axial fade
         float exitHot = exp(-z * 5.5);
-        float axialFade = pow(1.0 - z, 1.15);
+        float axialFade = safePow(1.0 - z, 1.15) * smoothstep(1.0, 0.96, z);
         float flicker = 0.92 + 0.08 * sin(uTime * 52.0 + z * 18.0 + vUv.x * 12.566);
 
         // Sea-level kerosene RP-1 white-gold -> high-altitude warm rose-gold
         vec3 baseCore = mix(vec3(1.55, 0.78, 0.24), vec3(1.35, 0.68, 0.42), uVacBlend);
         vec3 diamondCol = vec3(2.35, 2.15, 1.55); // HDR white-gold shock nodes for selective bloom
-        vec3 col = baseCore + diamondCol * (diamonds * diamondEnv * 1.15 + exitHot * 0.75);
+        vec3 col = clamp(
+          baseCore + diamondCol * (diamonds * diamondEnv * 1.15 + exitHot * 0.75),
+          vec3(0.0),
+          vec3(4.0)
+        );
 
         float alpha = (axialFade * 0.72 + diamonds * diamondEnv * 0.42 + exitHot * 0.35);
         alpha *= radialSoft * flicker * uOpacity;
@@ -110,6 +129,7 @@ export function createMerlinOuterPlumeShader(): MerlinPlumeShaderHandle {
     fragmentShader: `
       #include <common>
       #include <logdepthbuf_pars_fragment>
+      ${SAFE_GLSL_HELPERS}
       uniform float uTime;
       uniform float uThrottle;
       uniform float uVacBlend;
@@ -123,8 +143,8 @@ export function createMerlinOuterPlumeShader(): MerlinPlumeShaderHandle {
         if (uOpacity <= 0.005) discard;
 
         float z = clamp(vUv.y, 0.0, 1.0);
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
-        float edgeSoft = pow(ndv, 0.92);
+        float ndv = clamp(abs(dot(safeNorm(vNormalView), safeNorm(vViewDir))), 0.0, 1.0);
+        float edgeSoft = safePow(ndv, 0.92);
 
         // Animated kerosene turbulent shear waves streaming downward
         float streak1 = 0.5 + 0.5 * sin(vUv.x * 18.85 + z * 10.0 - uTime * 30.0);
@@ -132,10 +152,10 @@ export function createMerlinOuterPlumeShader(): MerlinPlumeShaderHandle {
         float turb = 0.78 + 0.14 * streak1 + 0.08 * streak2;
 
         // Subtle outer Mach diamond pulsing at low altitude
-        float diamondPulse = pow(0.5 + 0.5 * cos(z * 28.274 - uTime * 24.0), 3.0)
+        float diamondPulse = safePow(clamp(0.5 + 0.5 * cos(z * 28.274 - uTime * 24.0), 0.0, 1.0), 3.0)
           * (1.0 - uVacBlend) * smoothstep(0.92, 0.10, z);
 
-        float axialFade = pow(1.0 - z, 1.35) * smoothstep(0.0, 0.04, z);
+        float axialFade = safePow(1.0 - z, 1.35) * smoothstep(0.0, 0.04, z) * smoothstep(1.0, 0.96, z);
 
         vec3 slNear = vec3(1.55, 0.62, 0.14);
         vec3 slTail = vec3(1.15, 0.28, 0.06);
@@ -144,8 +164,7 @@ export function createMerlinOuterPlumeShader(): MerlinPlumeShaderHandle {
 
         vec3 slCol = mix(slNear, slTail, smoothstep(0.08, 0.85, z));
         vec3 vacCol = mix(vacNear, vacTail, smoothstep(0.10, 0.75, z));
-        vec3 col = mix(slCol, vacCol, uVacBlend);
-        col += vec3(0.85, 0.55, 0.20) * diamondPulse * 0.55;
+        vec3 col = clamp(mix(slCol, vacCol, uVacBlend) + vec3(0.85, 0.55, 0.20) * diamondPulse * 0.55, vec3(0.0), vec3(3.5));
 
         float alpha = axialFade * edgeSoft * turb * uOpacity;
         gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.92));
@@ -177,6 +196,7 @@ export function createVacuumJellyfishShader(): MerlinPlumeShaderHandle {
     fragmentShader: `
       #include <common>
       #include <logdepthbuf_pars_fragment>
+      ${SAFE_GLSL_HELPERS}
       uniform float uTime;
       uniform float uThrottle;
       uniform float uVacBlend;
@@ -192,12 +212,12 @@ export function createVacuumJellyfishShader(): MerlinPlumeShaderHandle {
         // Open flared cylinder/lathe: vUv.y = 1.0 at nozzle exit, 0.0 at far downstream skirt
         float nearNozzle = clamp(vUv.y, 0.0, 1.0);
         float dist = 1.0 - nearNozzle;
-        float ndv = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float ndv = clamp(abs(dot(safeNorm(vNormalView), safeNorm(vViewDir))), 0.0, 1.0);
 
         // Ethereal hollow jellyfish rim glow + smooth silhouette fade
-        float rimGlow = pow(1.0 - ndv, 1.15) * pow(ndv, 0.45) * 2.4;
-        float bodyGlow = pow(ndv, 0.85) * 0.55;
-        float shape = (rimGlow + bodyGlow) * smoothstep(0.0, 0.08, dist) * pow(nearNozzle, 1.15);
+        float rimGlow = safePow(1.0 - ndv, 1.15) * safePow(ndv, 0.45) * 2.4;
+        float bodyGlow = safePow(ndv, 0.85) * 0.55;
+        float shape = (rimGlow + bodyGlow) * smoothstep(0.0, 0.08, dist) * safePow(nearNozzle, 1.15);
 
         // Expanding translucent acoustic/vacuum pressure waves
         float ripples = 0.84 + 0.16 * sin(dist * 22.0 - uTime * 16.0)
@@ -209,7 +229,7 @@ export function createVacuumJellyfishShader(): MerlinPlumeShaderHandle {
         vec3 outerViolet = vec3(0.52, 0.44, 1.38);
 
         vec3 col = mix(innerPeach, midIceBlue, smoothstep(0.04, 0.36, dist));
-        col = mix(col, outerViolet, smoothstep(0.36, 0.88, dist));
+        col = clamp(mix(col, outerViolet, smoothstep(0.36, 0.88, dist)), vec3(0.0), vec3(3.0));
 
         float alpha = clamp(shape * ripples * uVacBlend * uOpacity, 0.0, 0.72);
         gl_FragColor = vec4(col, alpha);
