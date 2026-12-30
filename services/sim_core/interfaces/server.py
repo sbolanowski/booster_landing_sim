@@ -168,7 +168,7 @@ def create_sim_core_app() -> FastAPI:
             fiducials_config=config.sensors.pad_fiducials,
             jpeg_quality=config.simulation.transport.jpeg_quality,
         )
-        recorder = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
+        recorder = ParquetEpisodeStore(artifacts_dir=artifacts_dir, async_flush=True)
         runtime = SimulationRuntime(
             config=config,
             physics=physics,
@@ -182,6 +182,7 @@ def create_sim_core_app() -> FastAPI:
             yield
         finally:
             runtime.stop()
+            recorder.close()
 
     app = FastAPI(title="booster_landing_sim Core Runtime", version="0.1.0", lifespan=lifespan)
 

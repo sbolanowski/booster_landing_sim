@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import Future, ThreadPoolExecutor
 import json
 import re
 from pathlib import Path
@@ -216,10 +217,18 @@ def _summary_from_dict(data: dict[str, object]) -> EpisodeSummary:
 class ParquetEpisodeStore:
     """File-backed Parquet + JSONL Flight Data Recorder implementing recorder & reader ports."""
 
-    def __init__(self, artifacts_dir: Path) -> None:
+    def __init__(self, artifacts_dir: Path, async_flush: bool = False) -> None:
         """Initialize the episode store pointing to `<artifacts_dir>/episodes/`."""
         self._episodes_dir = artifacts_dir / EPISODES_SUBDIR
         self._episodes_dir.mkdir(parents=True, exist_ok=True)
+        self._async_flush = async_flush
+        self._io_pool: ThreadPoolExecutor | None = (
+            ThreadPoolExecutor(max_workers=1, thread_name_prefix="booster-parquet-io")
+            if async_flush
+            else None
+        )
+        self._pending_writes: list[Future[None]] = []
+        self._summary_cache: dict[str, tuple[int, EpisodeSummary]] = {}
         self._active_metadata: EpisodeMetadata | None = None
         self._rows: list[dict[str, object]] = []
         self._events: list[AuditEvent] = []
@@ -309,27 +318,8 @@ class ParquetEpisodeStore:
             duration_s = float(str(self._rows[0]["sim_time_s"]))
 
         parquet_path = episode_dir / TELEMETRY_FILENAME
-        if self._rows:
-            table = pa.Table.from_pylist(self._rows)
-        else:
-            table = pa.table({"seq": pa.array([], type=pa.int64())})
-        pq.write_table(table, parquet_path)
-
         events_path = episode_dir / EVENTS_FILENAME
-        with events_path.open("w", encoding="utf-8") as handle:
-            for event in self._events:
-                handle.write(
-                    json.dumps(
-                        {
-                            "sim_time_s": event.sim_time_s,
-                            "wall_time_ms": event.wall_time_ms,
-                            "event_type": event.event_type.value,
-                            "message": event.message,
-                            "payload": event.payload,
-                        }
-                    )
-                    + "\n"
-                )
+        summary_path = episode_dir / SUMMARY_FILENAME
 
         summary = EpisodeSummary(
             metadata=metadata,
@@ -348,32 +338,92 @@ class ParquetEpisodeStore:
             landing_error_m=self._landing_error_m,
             landed_on_pad=self._landed_on_pad,
         )
-        summary_path = episode_dir / SUMMARY_FILENAME
-        summary_path.write_text(
-            json.dumps(_summary_to_dict(summary), indent=2) + "\n",
-            encoding="utf-8",
-        )
+
+        rows_snapshot = self._rows
+        events_snapshot = self._events
+        summary_dict = _summary_to_dict(summary)
+
+        def _persist_bundle() -> None:
+            if rows_snapshot:
+                table = pa.Table.from_pylist(rows_snapshot)
+            else:
+                table = pa.table({"seq": pa.array([], type=pa.int64())})
+            pq.write_table(table, parquet_path, compression="zstd")
+
+            with events_path.open("w", encoding="utf-8") as handle:
+                for event in events_snapshot:
+                    handle.write(
+                        json.dumps(
+                            {
+                                "sim_time_s": event.sim_time_s,
+                                "wall_time_ms": event.wall_time_ms,
+                                "event_type": event.event_type.value,
+                                "message": event.message,
+                                "payload": event.payload,
+                            }
+                        )
+                        + "\n"
+                    )
+
+            summary_path.write_text(
+                json.dumps(summary_dict, indent=2) + "\n",
+                encoding="utf-8",
+            )
+
+        if self._io_pool is not None:
+            self._pending_writes = [f for f in self._pending_writes if not f.done()]
+            self._pending_writes.append(self._io_pool.submit(_persist_bundle))
+        else:
+            _persist_bundle()
 
         self._active_metadata = None
         self._rows = []
         self._events = []
         return summary
 
+    def flush_pending(self) -> None:
+        """Wait for any background Parquet episode writes to finish."""
+        for fut in self._pending_writes:
+            fut.result()
+        self._pending_writes.clear()
+
+    def close(self) -> None:
+        """Flush pending writes and shut down background Parquet I/O executor."""
+        self.flush_pending()
+        if self._io_pool is not None:
+            self._io_pool.shutdown(wait=True)
+            self._io_pool = None
+
     def list_episodes(self) -> list[EpisodeSummary]:
-        """List all persisted episodes sorted newest-first by creation timestamp."""
+        """List all persisted episodes sorted newest-first using an mtime-validated cache."""
+        self.flush_pending()
         summaries: list[EpisodeSummary] = []
         if not self._episodes_dir.is_dir():
             return summaries
 
+        seen_keys: set[str] = set()
         for child in self._episodes_dir.iterdir():
             summary_path = child / SUMMARY_FILENAME
             if not child.is_dir() or not summary_path.is_file():
                 continue
             try:
-                raw = json.loads(summary_path.read_text(encoding="utf-8"))
-                summaries.append(_summary_from_dict(raw))
-            except (json.JSONDecodeError, KeyError, ValueError):
+                mtime_ns = summary_path.stat().st_mtime_ns
+                key = child.name
+                seen_keys.add(key)
+                cached = self._summary_cache.get(key)
+                if cached is not None and cached[0] == mtime_ns:
+                    summaries.append(cached[1])
+                else:
+                    raw = json.loads(summary_path.read_text(encoding="utf-8"))
+                    parsed = _summary_from_dict(raw)
+                    self._summary_cache[key] = (mtime_ns, parsed)
+                    summaries.append(parsed)
+            except (OSError, json.JSONDecodeError, KeyError, ValueError):
                 continue
+
+        # Evict deleted episodes from cache
+        for stale in set(self._summary_cache.keys()) - seen_keys:
+            self._summary_cache.pop(stale, None)
 
         summaries.sort(key=lambda item: item.metadata.created_at_utc, reverse=True)
         return summaries
@@ -381,7 +431,8 @@ class ParquetEpisodeStore:
     def load_episode(
         self, run_id: str, max_points: int
     ) -> tuple[EpisodeSummary, list[dict[str, object]], list[AuditEvent]]:
-        """Load summary, telemetry rows, and audit events for a recorded episode."""
+        """Load summary, downsampled columnar telemetry rows, and audit events."""
+        self.flush_pending()
         safe_id = _validate_run_id(run_id)
         episode_dir = self._episodes_dir / safe_id
         summary_path = episode_dir / SUMMARY_FILENAME
@@ -393,10 +444,12 @@ class ParquetEpisodeStore:
 
         summary = _summary_from_dict(json.loads(summary_path.read_text(encoding="utf-8")))
         table = pq.read_table(parquet_path)
+        n_rows = table.num_rows
+        if max_points > 0 and n_rows > max_points:
+            stride = max(1, n_rows // max_points)
+            indices = list(range(0, n_rows, stride))[:max_points]
+            table = table.take(pa.array(indices, type=pa.int64()))
         rows: list[dict[str, object]] = table.to_pylist()
-        if max_points > 0 and len(rows) > max_points:
-            stride = max(1, len(rows) // max_points)
-            rows = rows[::stride][:max_points]
 
         events: list[AuditEvent] = []
         if events_path.is_file():
