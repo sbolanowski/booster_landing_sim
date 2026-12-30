@@ -18,6 +18,7 @@ import {
   buildTitaniumGridFin,
   type FalconLegAssembly,
 } from "@/components/arena/falconGeometry";
+import { createFalconPbrTextures } from "@/components/arena/falconPbrMaterials";
 import {
   buildLaunchPadComplex,
   FULL_LAUNCH_RTLS_RUN_ID,
@@ -1159,31 +1160,46 @@ export function BoosterViewport3D({
     const tankH = interBotY - octaTopY;
 
     const boosterGroup = new THREE.Group();
+    const falconPbr = createFalconPbrTextures();
 
     const whiteTankMat = new THREE.MeshStandardMaterial({
-      color: "#f1f5f9",
-      roughness: 0.36,
-      metalness: 0.12,
+      color: "#f8fafc",
+      map: falconPbr.tankMap,
+      bumpMap: falconPbr.tankBump,
+      bumpScale: 0.035,
+      roughnessMap: falconPbr.tankRoughness,
+      roughness: 0.42,
+      metalness: 0.14,
     });
     const carbonMat = new THREE.MeshStandardMaterial({
-      color: "#111622",
-      roughness: 0.58,
-      metalness: 0.24,
+      color: "#ffffff",
+      map: falconPbr.carbonMap,
+      bumpMap: falconPbr.carbonBump,
+      bumpScale: 0.04,
+      roughnessMap: falconPbr.carbonRoughness,
+      roughness: 0.62,
+      metalness: 0.28,
     });
     const titaniumMat = new THREE.MeshStandardMaterial({
-      color: "#7c828c",
-      roughness: 0.36,
-      metalness: 0.76,
+      color: "#8e96a3",
+      bumpMap: falconPbr.metalBump,
+      bumpScale: 0.045,
+      roughnessMap: falconPbr.metalRoughness,
+      roughness: 0.34,
+      metalness: 0.84,
     });
     const darkTitaniumMat = new THREE.MeshStandardMaterial({
-      color: "#3f4652",
-      roughness: 0.44,
-      metalness: 0.65,
+      color: "#4b5362",
+      bumpMap: falconPbr.metalBump,
+      bumpScale: 0.04,
+      roughnessMap: falconPbr.metalRoughness,
+      roughness: 0.42,
+      metalness: 0.78,
     });
     const chromeRodMat = new THREE.MeshStandardMaterial({
       color: "#e2e8f0",
-      roughness: 0.18,
-      metalness: 0.88,
+      roughness: 0.16,
+      metalness: 0.92,
     });
 
     const octaMesh = new THREE.Mesh(
@@ -1199,6 +1215,23 @@ export function BoosterViewport3D({
     );
     tankMesh.position.y = octaTopY + tankH / 2;
     boosterGroup.add(tankMesh);
+
+    // Physical Falcon 9 Block 5 twin black composite avionics raceways & LOX feedline
+    const racewayGeom = new THREE.BoxGeometry(0.16, tankH + 0.6, 0.28);
+    for (const side of [-1, 1] as const) {
+      const rw = new THREE.Mesh(racewayGeom, carbonMat);
+      rw.position.set(side * (radius + 0.04), octaTopY + tankH / 2, 0);
+      boosterGroup.add(rw);
+    }
+    // Lower RP-1/LOX umbilical quick-disconnect housing & interstage flange collar
+    const qdHousingGeom = new THREE.BoxGeometry(0.32, 1.35, 0.46);
+    const qdHousing = new THREE.Mesh(qdHousingGeom, darkTitaniumMat);
+    qdHousing.position.set(-radius - 0.06, octaTopY + 1.8, 0.18);
+    boosterGroup.add(qdHousing);
+    const flangeCollarGeom = new THREE.CylinderGeometry(radius * 1.025, radius * 1.025, 0.24, 36);
+    const flangeCollar = new THREE.Mesh(flangeCollarGeom, darkTitaniumMat);
+    flangeCollar.position.y = interBotY;
+    boosterGroup.add(flangeCollar);
 
     const interstageMesh = new THREE.Mesh(
       new THREE.CylinderGeometry(radius * 1.01, radius * 1.01, interH, 32),
@@ -1386,7 +1419,7 @@ export function BoosterViewport3D({
     scene.add(volumetricVfx.worldGroup);
 
     // Full-Stack Upper Stage (Stage 2 + Glowing MVac + Split Payload Fairing + Satellite Payload)
-    const upperStageAssembly = buildUpperStageAssembly(radius);
+    const upperStageAssembly = buildUpperStageAssembly(radius, falconPbr);
     upperStageAssembly.group.visible = false;
     scene.add(upperStageAssembly.group);
 
@@ -3004,6 +3037,10 @@ export function BoosterViewport3D({
       sideCoreGeom.dispose();
       sideCoreMat.dispose();
       outerBellGeom.dispose();
+      racewayGeom.dispose();
+      qdHousingGeom.dispose();
+      flangeCollarGeom.dispose();
+      falconPbr.dispose();
       asdsAssembly.dispose();
       launchPadAssembly.dispose();
       upperStageAssembly.dispose();

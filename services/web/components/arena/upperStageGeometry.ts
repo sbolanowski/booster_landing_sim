@@ -1,5 +1,6 @@
 import * as THREE from "three";
 
+import type { FalconPbrTextureBundle } from "@/components/arena/falconPbrMaterials";
 import { THEME_COLORS } from "@/lib/constants";
 
 export interface UpperStageAssembly {
@@ -80,7 +81,10 @@ function createMvacPlumeMaterial(): {
  *
  * Local origin `(0, 0, 0)` is the Stage 1 / Stage 2 separation plane (top of Stage 1 interstage).
  */
-export function buildUpperStageAssembly(fuselageRadius = 1.85): UpperStageAssembly {
+export function buildUpperStageAssembly(
+  fuselageRadius = 1.85,
+  pbr?: FalconPbrTextureBundle
+): UpperStageAssembly {
   const group = new THREE.Group();
   const geometries: THREE.BufferGeometry[] = [];
   const materials: THREE.Material[] = [];
@@ -97,16 +101,24 @@ export function buildUpperStageAssembly(fuselageRadius = 1.85): UpperStageAssemb
   const tankH = 12.6;
   const whiteTankMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: "#edf2f7",
-      roughness: 0.36,
-      metalness: 0.08,
+      color: "#f8fafc",
+      map: pbr?.tankMap ?? null,
+      bumpMap: pbr?.tankBump ?? null,
+      bumpScale: 0.03,
+      roughnessMap: pbr?.tankRoughness ?? null,
+      roughness: 0.4,
+      metalness: 0.12,
     })
   );
   const darkCarbonMat = trackMat(
     new THREE.MeshStandardMaterial({
-      color: "#111622",
-      roughness: 0.65,
-      metalness: 0.32,
+      color: pbr ? "#ffffff" : "#111622",
+      map: pbr?.carbonMap ?? null,
+      bumpMap: pbr?.carbonBump ?? null,
+      bumpScale: 0.035,
+      roughnessMap: pbr?.carbonRoughness ?? null,
+      roughness: 0.62,
+      metalness: 0.3,
     })
   );
   const sapphireBandMat = trackMat(
