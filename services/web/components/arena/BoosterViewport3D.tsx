@@ -83,6 +83,71 @@ function enuToThreeCurvedCoords(x: number, y: number, z: number): [number, numbe
   return [tx, ty + earthSurfaceYAt(tx, tz, 0), tz];
 }
 
+/**
+ * Pre-allocated zero-GC WebGL `Line2` wrapper backed by a single fixed-size
+ * `InstancedInterleavedBuffer`. Updating positions writes in-place and uploads only the
+ * active segment sub-range via `gl.bufferSubData` with zero `new LineGeometry()` stalls.
+ */
+interface PreallocatedLine2 {
+  geometry: LineGeometry;
+  line: Line2;
+  interleaved: THREE.InstancedInterleavedBuffer;
+  segmentData: Float32Array;
+  maxSegments: number;
+  updateFromPolyline: (pts: Float32Array, pointCount: number, startPtIndex?: number) => boolean;
+}
+
+function createPreallocatedLine2(
+  maxPoints: number,
+  material: LineMaterial,
+  renderOrder: number
+): PreallocatedLine2 {
+  const maxSegments = Math.max(1, maxPoints - 1);
+  const segmentData = new Float32Array(maxSegments * 6);
+  const geometry = new LineGeometry();
+  const interleaved = new THREE.InstancedInterleavedBuffer(segmentData, 6, 1);
+  interleaved.setUsage(THREE.DynamicDrawUsage);
+  geometry.setAttribute("instanceStart", new THREE.InterleavedBufferAttribute(interleaved, 3, 0));
+  geometry.setAttribute("instanceEnd", new THREE.InterleavedBufferAttribute(interleaved, 3, 3));
+  geometry.instanceCount = 0;
+
+  const line = new Line2(geometry, material);
+  line.frustumCulled = false;
+  line.renderOrder = renderOrder;
+  line.visible = false;
+
+  const updateFromPolyline = (
+    pts: Float32Array,
+    pointCount: number,
+    startPtIndex = 0
+  ): boolean => {
+    const availPts = pointCount - startPtIndex;
+    if (availPts < 2) {
+      geometry.instanceCount = 0;
+      return false;
+    }
+    const segCount = Math.min(maxSegments, availPts - 1);
+    for (let s = 0; s < segCount; s++) {
+      const a = (startPtIndex + s) * 3;
+      const b = a + 3;
+      const dst = s * 6;
+      segmentData[dst] = pts[a];
+      segmentData[dst + 1] = pts[a + 1];
+      segmentData[dst + 2] = pts[a + 2];
+      segmentData[dst + 3] = pts[b];
+      segmentData[dst + 4] = pts[b + 1];
+      segmentData[dst + 5] = pts[b + 2];
+    }
+    geometry.instanceCount = segCount;
+    interleaved.clearUpdateRanges();
+    interleaved.addUpdateRange(0, segCount * 6);
+    interleaved.needsUpdate = true;
+    return true;
+  };
+
+  return { geometry, line, interleaved, segmentData, maxSegments, updateFromPolyline };
+}
+
 function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
   const [tx, ty, tz] = enuToThreeCurvedCoords(x, y, z);
   return new THREE.Vector3(tx, ty, tz);
@@ -1454,8 +1519,7 @@ export function BoosterViewport3D({
     const initW = Math.max(1, container.clientWidth);
     const initH = Math.max(1, container.clientHeight);
 
-    const trailGeometry = new LineGeometry();
-    trailGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
+    const trailSmoothMaxPts = 9000;
     const trailMaterial = new LineMaterial({
       color: new THREE.Color(THEME_COLORS.neonBlue).getHex(),
       linewidth: 3.4,
@@ -1465,10 +1529,8 @@ export function BoosterViewport3D({
       depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
-    const trailLine = new Line2(trailGeometry, trailMaterial);
-    trailLine.frustumCulled = false;
-    trailLine.renderOrder = 10;
-    trailLine.visible = false;
+    const trailRibbon = createPreallocatedLine2(trailSmoothMaxPts, trailMaterial, 10);
+    const trailLine = trailRibbon.line;
     scene.add(trailLine);
 
     // Zero-allocation 60 FPS live tip connector bridging the last frozen history vertex
@@ -1484,11 +1546,9 @@ export function BoosterViewport3D({
     scene.add(trailTipLine);
 
     const trailRawCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
-    const trailSmoothMaxPts = 9000;
     const trailSmoothCoords = new Float32Array(trailSmoothMaxPts * 3);
 
-    const predArcGeometry = new LineGeometry();
-    predArcGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
+    const predArcSmoothMaxPts = (PREDICTED_ARC_MAX_POINTS + 4) * 3;
     const predArcMaterial = new LineMaterial({
       color: 0x7dd3fc,
       linewidth: 2.2,
@@ -1498,15 +1558,11 @@ export function BoosterViewport3D({
       depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
-    const predArcLine = new Line2(predArcGeometry, predArcMaterial);
-    predArcLine.frustumCulled = false;
-    predArcLine.renderOrder = 11;
-    predArcLine.visible = false;
+    const predArcRibbon = createPreallocatedLine2(predArcSmoothMaxPts, predArcMaterial, 11);
+    const predArcLine = predArcRibbon.line;
     scene.add(predArcLine);
 
     // Full Planned Mission Trajectory Ribbon in Crisp Magenta (#e879f9) — toggled via Trajectory btn
-    const plannedTrajGeometry = new LineGeometry();
-    plannedTrajGeometry.setPositions([0, 0, 0, 0, 0.05, 0]);
     const plannedTrajMaterial = new LineMaterial({
       color: 0xe879f9,
       linewidth: 3.4,
@@ -1516,18 +1572,14 @@ export function BoosterViewport3D({
       depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
-    const plannedTrajLine = new Line2(plannedTrajGeometry, plannedTrajMaterial);
-    plannedTrajLine.frustumCulled = false;
-    plannedTrajLine.renderOrder = 11;
-    plannedTrajLine.visible = false;
+    const plannedTrajRibbon = createPreallocatedLine2(9000, plannedTrajMaterial, 11);
+    const plannedTrajLine = plannedTrajRibbon.line;
     scene.add(plannedTrajLine);
-    let activePlannedGeom = plannedTrajGeometry;
     let lastPlannedRunId = "";
     let lastPlannedCount = -1;
     const plannedRawCoords = new Float32Array((TRAIL_MAX_POINTS + 4) * 3);
     const plannedSmoothCoords = new Float32Array(9000 * 3);
     const predArcRawCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
-    const predArcSmoothMaxPts = (PREDICTED_ARC_MAX_POINTS + 4) * 3;
     const predArcSmoothCoords = new Float32Array(predArcSmoothMaxPts * 3);
 
     const apogeeMarkerGeom = new THREE.SphereGeometry(1, 16, 12);
@@ -1551,10 +1603,22 @@ export function BoosterViewport3D({
     impactRing.renderOrder = 9;
     scene.add(impactRing);
 
+    let cachedFullW = initW;
+    let cachedFullH = initH;
+    let pipRectsDirty = true;
+    const cachedPipRects = new Map<
+      HTMLElement,
+      { vpX: number; vpY: number; vpW: number; vpH: number }
+    >();
+    let prevPipKey = "";
+
     const resizeObserver = new ResizeObserver(() => {
       if (!container) return;
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
+      cachedFullW = w;
+      cachedFullH = h;
+      pipRectsDirty = true;
       camera.aspect = w / h;
       camera.updateProjectionMatrix();
       renderer.setSize(w, h);
@@ -1613,8 +1677,7 @@ export function BoosterViewport3D({
     const trailOrigin = new THREE.Vector3();
     const trailLastHistLocal = new THREE.Vector3();
     let trailHasHistEnd = false;
-    let activeTrailGeom = trailGeometry;
-    let activePredGeom = predArcGeometry;
+    const rawPos = new THREE.Vector3();
 
     // Free-orbit & free-zoom delta-tracking + altitude-adaptive pad-oriented Follow state
     let followInitialized = false;
@@ -1633,7 +1696,21 @@ export function BoosterViewport3D({
     let lastTrailRunId = "";
     let lastTrailSimTime = -1;
 
+    let isTabHidden = typeof document !== "undefined" ? document.hidden : false;
+    const onVisibilityChange = () => {
+      isTabHidden = document.hidden;
+      if (!isTabHidden && animId === 0) {
+        lastFrameMs = performance.now();
+        animId = window.requestAnimationFrame(animate);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
     const animate = () => {
+      if (isTabHidden) {
+        animId = 0;
+        return;
+      }
       animId = window.requestAnimationFrame(animate);
       const nowMs = performance.now();
       const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
@@ -1642,7 +1719,8 @@ export function BoosterViewport3D({
       const latest = telemetryRef.current;
 
       if (latest) {
-        const rawPos = enuToThree(latest.pose.x, latest.pose.y, latest.pose.z);
+        const [rx, ry, rz] = enuToThreeCurvedCoords(latest.pose.x, latest.pose.y, latest.pose.z);
+        rawPos.set(rx, ry, rz);
         const [tx, ty, tz, tw] = enuQuaternionToThree(
           latest.pose.qw,
           latest.pose.qx,
@@ -2096,14 +2174,11 @@ export function BoosterViewport3D({
                     predArcSmoothCoords[startIdx * 3 + 1] = by;
                     predArcSmoothCoords[startIdx * 3 + 2] = bz;
                   }
-                  const nextPredGeom = new LineGeometry();
-                  nextPredGeom.setPositions(
-                    predArcSmoothCoords.subarray(startIdx * 3, smoothCount * 3)
+                  predArcLine.visible = predArcRibbon.updateFromPolyline(
+                    predArcSmoothCoords,
+                    smoothCount,
+                    startIdx
                   );
-                  predArcLine.geometry = nextPredGeom;
-                  activePredGeom.dispose();
-                  activePredGeom = nextPredGeom;
-                  predArcLine.visible = true;
 
                   // Exact final vertex of predArcLine so impactRing stays 100% locked to the tip
                   const lastIdx = (smoothCount - 1) * 3;
@@ -2467,12 +2542,10 @@ export function BoosterViewport3D({
               }
 
               if (dedupCount >= 2) {
-                const nextTrailGeom = new LineGeometry();
-                nextTrailGeom.setPositions(trailSmoothCoords.subarray(0, dedupCount * 3));
-                trailLine.geometry = nextTrailGeom;
-                activeTrailGeom.dispose();
-                activeTrailGeom = nextTrailGeom;
-                trailLine.visible = true;
+                trailLine.visible = trailRibbon.updateFromPolyline(
+                  trailSmoothCoords,
+                  dedupCount
+                );
                 trailLastHistLocal.set(
                   trailSmoothCoords[(dedupCount - 1) * 3],
                   trailSmoothCoords[(dedupCount - 1) * 3 + 1],
@@ -2682,12 +2755,10 @@ export function BoosterViewport3D({
           }
           if (pw >= 2) {
             const smCnt = writeCatmullRomCurve(plannedRawCoords, pw, plannedSmoothCoords, 9000, 2);
-            const nextPlanGeom = new LineGeometry();
-            nextPlanGeom.setPositions(plannedSmoothCoords.subarray(0, smCnt * 3));
-            plannedTrajLine.geometry = nextPlanGeom;
-            activePlannedGeom.dispose();
-            activePlannedGeom = nextPlanGeom;
-            plannedTrajLine.visible = true;
+            plannedTrajLine.visible = plannedTrajRibbon.updateFromPolyline(
+              plannedSmoothCoords,
+              smCnt
+            );
           } else {
             plannedTrajLine.visible = false;
           }
@@ -2731,8 +2802,8 @@ export function BoosterViewport3D({
       controls.update();
       applyAtmosphereForCamPos(camera.position);
 
-      const fullW = Math.max(1, container.clientWidth);
-      const fullH = Math.max(1, container.clientHeight);
+      const fullW = cachedFullW;
+      const fullH = cachedFullH;
       renderer.setScissorTest(false);
       renderer.setViewport(0, 0, fullW, fullH);
       renderer.render(scene, camera);
@@ -2743,7 +2814,30 @@ export function BoosterViewport3D({
       const needUpperPip =
         showUpperStageRef.current && Boolean(telemetryRef.current?.upper_stage?.present);
       if (needReplayPip || needUpperPip) {
-        const cRect = container.getBoundingClientRect();
+        const pipKey = `${Number(!camerasRef.current && showInterstageRef.current)}-${Number(!camerasRef.current && showBellyRef.current)}-${Number(needUpperPip)}-${cachedFullW}x${cachedFullH}`;
+        if (pipRectsDirty || pipKey !== prevPipKey) {
+          prevPipKey = pipKey;
+          pipRectsDirty = false;
+          cachedPipRects.clear();
+          const cRect = container.getBoundingClientRect();
+          const measureSlot = (slotEl: HTMLDivElement | null) => {
+            if (!slotEl) return;
+            const sRect = slotEl.getBoundingClientRect();
+            const vpW = Math.round(sRect.width);
+            const vpH = Math.round(sRect.height);
+            if (vpW >= 10 && vpH >= 10) {
+              cachedPipRects.set(slotEl, {
+                vpX: Math.round(sRect.left - cRect.left),
+                vpY: Math.round(cRect.bottom - sRect.bottom),
+                vpW,
+                vpH,
+              });
+            }
+          };
+          measureSlot(interstageSlotRef.current);
+          measureSlot(bellySlotRef.current);
+          measureSlot(upperStageSlotRef.current);
+        }
         const prevBeacon = orbitalBeacon.visible;
         const prevTrail = trailLine.visible;
         const prevTrailTip = trailTipLine.visible;
@@ -2765,12 +2859,9 @@ export function BoosterViewport3D({
 
         const renderPipSlot = (slotEl: HTMLDivElement | null, pipCam: THREE.PerspectiveCamera) => {
           if (!slotEl) return;
-          const sRect = slotEl.getBoundingClientRect();
-          const vpW = Math.round(sRect.width);
-          const vpH = Math.round(sRect.height);
-          if (vpW < 10 || vpH < 10) return;
-          const vpX = Math.round(sRect.left - cRect.left);
-          const vpY = Math.round(cRect.bottom - sRect.bottom);
+          const rect = cachedPipRects.get(slotEl);
+          if (!rect) return;
+          const { vpX, vpY, vpW, vpH } = rect;
           pipCam.aspect = vpW / vpH;
           pipCam.updateProjectionMatrix();
           pipCam.getWorldPosition(pipWorldPos);
@@ -2830,6 +2921,7 @@ export function BoosterViewport3D({
 
     return () => {
       window.cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       controls.removeEventListener("start", onUserControlStart);
       renderer.domElement.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("pointermove", onPointerMove);
@@ -2868,12 +2960,12 @@ export function BoosterViewport3D({
       localTex.dispose();
       lc39aTex.dispose();
       padTex.dispose();
-      activeTrailGeom.dispose();
+      trailRibbon.geometry.dispose();
       trailTipGeometry.dispose();
       trailMaterial.dispose();
-      activePredGeom.dispose();
+      predArcRibbon.geometry.dispose();
       predArcMaterial.dispose();
-      activePlannedGeom.dispose();
+      plannedTrajRibbon.geometry.dispose();
       plannedTrajMaterial.dispose();
       apogeeMarkerGeom.dispose();
       apogeeMarkerMat.dispose();

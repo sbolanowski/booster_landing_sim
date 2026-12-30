@@ -237,6 +237,8 @@ function buildNavBallTexture(): THREE.CanvasTexture {
 /**
  * Project a World ENU direction vector onto the perspective-rendered 3D NavBall surface.
  */
+const _tmpNavVec = new THREE.Vector3();
+
 function projectEnuDirToNavBall(
   dirEnu: [number, number, number],
   sphereQuat: THREE.Quaternion,
@@ -246,15 +248,15 @@ function projectEnuDirToNavBall(
   if (norm < 1e-4) {
     return { x: 0, y: 0, visible: false };
   }
-  const vThree = new THREE.Vector3(dirEnu[0] / norm, dirEnu[2] / norm, -dirEnu[1] / norm);
-  vThree.applyQuaternion(sphereQuat);
-  const denom = Math.max(0.5, CAM_Z - vThree.z);
-  const ndcX = vThree.x / (denom * TAN_HALF_FOV);
-  const ndcY = vThree.y / (denom * TAN_HALF_FOV);
+  _tmpNavVec.set(dirEnu[0] / norm, dirEnu[2] / norm, -dirEnu[1] / norm);
+  _tmpNavVec.applyQuaternion(sphereQuat);
+  const denom = Math.max(0.5, CAM_Z - _tmpNavVec.z);
+  const ndcX = _tmpNavVec.x / (denom * TAN_HALF_FOV);
+  const ndcY = _tmpNavVec.y / (denom * TAN_HALF_FOV);
   return {
     x: ndcX * halfPx,
     y: -ndcY * halfPx,
-    visible: vThree.z > 0.14 && Math.hypot(ndcX, ndcY) <= 0.96,
+    visible: _tmpNavVec.z > 0.14 && Math.hypot(ndcX, ndcY) <= 0.96,
   };
 }
 
@@ -269,6 +271,8 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
   const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
   const sceneRef = useRef<THREE.Scene | null>(null);
   const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const boosterQuatRef = useRef<THREE.Quaternion>(new THREE.Quaternion());
+  const sphereQuatRef = useRef<THREE.Quaternion>(new THREE.Quaternion());
 
   useEffect(() => {
     const container = mountRef.current;
@@ -327,14 +331,13 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
   }, [sizePx]);
 
   const pose = telemetry?.pose;
-  const [tx, ty, tz, tw] = enuQuaternionToThree(
-    pose?.qw ?? 1,
-    pose?.qx ?? 0,
-    pose?.qy ?? 0,
-    pose?.qz ?? 0
-  );
-  const boosterQuat = new THREE.Quaternion(tx, ty, tz, tw).normalize();
-  const sphereQuat = Q_ZENITH_TO_CAM.clone().multiply(boosterQuat.clone().invert());
+  const qw = pose?.qw ?? 1;
+  const qx = pose?.qx ?? 0;
+  const qy = pose?.qy ?? 0;
+  const qz = pose?.qz ?? 0;
+  const [tx, ty, tz, tw] = enuQuaternionToThree(qw, qx, qy, qz);
+  const boosterQuat = boosterQuatRef.current.set(tx, ty, tz, tw).normalize();
+  const sphereQuat = sphereQuatRef.current.copy(Q_ZENITH_TO_CAM).multiply(boosterQuat.invert());
 
   useEffect(() => {
     const sphere = sphereRef.current;
@@ -343,9 +346,9 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
     const camera = cameraRef.current;
     if (!sphere || !renderer || !scene || !camera) return;
 
-    sphere.quaternion.copy(sphereQuat);
+    sphere.quaternion.copy(sphereQuatRef.current);
     renderer.render(scene, camera);
-  });
+  }, [qw, qx, qy, qz, sizePx]);
 
   const vel = telemetry?.velocity;
   const speed = vel ? Math.hypot(vel.vx, vel.vy, vel.vz) : 0;
