@@ -12,6 +12,12 @@ services:
       dockerfile: docker/sim.Dockerfile
     environment:
       MUJOCO_GL: ${MUJOCO_GL:-osmesa}
+      OMP_NUM_THREADS: ${OMP_NUM_THREADS:-1}
+      OPENBLAS_NUM_THREADS: ${OPENBLAS_NUM_THREADS:-1}
+      MKL_NUM_THREADS: ${MKL_NUM_THREADS:-1}
+      NUMEXPR_NUM_THREADS: ${NUMEXPR_NUM_THREADS:-1}
+      OPENCV_NUM_THREADS: ${OPENCV_NUM_THREADS:-2}
+      LP_NUM_THREADS: ${LP_NUM_THREADS:-2}
       CONFIG_DIR: /app/configs
       ARTIFACTS_DIR: /app/artifacts
       MISSION_CONFIG: ${MISSION_CONFIG:-missions/phase0_testbench.yaml}

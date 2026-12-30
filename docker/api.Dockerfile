@@ -7,6 +7,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONPATH=/app/services \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
     CONFIG_DIR=/app/configs \
     ARTIFACTS_DIR=/app/artifacts \
     MISSION_CONFIG=missions/phase0_testbench.yaml \
@@ -44,4 +46,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=5s --timeout=3s --start-period=6s --retries=6 \
     CMD curl -fsS http://127.0.0.1:8000/health || exit 1
 
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000", "--loop", "uvloop", "--http", "httptools"]

@@ -8,6 +8,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     MUJOCO_GL=osmesa \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    OPENCV_NUM_THREADS=2 \
+    LP_NUM_THREADS=2 \
     CONFIG_DIR=/app/configs \
     ARTIFACTS_DIR=/app/artifacts \
     MISSION_CONFIG=missions/phase0_testbench.yaml
@@ -46,4 +52,4 @@ EXPOSE 8001
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=8 \
     CMD curl -fsS http://127.0.0.1:8001/health || exit 1
 
-CMD ["uvicorn", "sim_core.interfaces.server:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "sim_core.interfaces.server:app", "--host", "0.0.0.0", "--port", "8001", "--loop", "uvloop", "--http", "httptools"]
