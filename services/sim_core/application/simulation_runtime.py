@@ -64,6 +64,9 @@ class SimulationRuntime:
         vision: PadVisionPort,
         recorder: EpisodeRecorderPort,
         lazy_cameras: bool = False,
+        idle_sleep: bool = False,
+        idle_grace_s: float = 3.0,
+        batch_substeps: int = 4,
     ) -> None:
         """Initialize the booster simulation runtime with injected Clean Architecture ports."""
         self._config = config
@@ -71,6 +74,9 @@ class SimulationRuntime:
         self._vision = vision
         self._recorder = recorder
         self._lazy_cameras = lazy_cameras
+        self._idle_sleep = idle_sleep
+        self._idle_grace_s = max(0.25, float(idle_grace_s))
+        self._batch_substeps = max(1, int(batch_substeps))
         self._safety = RangeSafetyController(
             control_config=config.simulation.testbench_control,
             corridor_config=config.simulation.corridor_geofence,
@@ -88,9 +94,15 @@ class SimulationRuntime:
         self._telemetry_cond = threading.Condition(self._mailbox_lock)
         self._camera_cond = threading.Condition(self._mailbox_lock)
         self._camera_demand_count: int = 0
+        self._telemetry_demand_count: int = 0
         self._camera_active_event = threading.Event()
+        self._physics_active_event = threading.Event()
+        self._last_activity_mono: float = time.monotonic()
+        self._physics_is_idle: bool = False
         if not lazy_cameras:
             self._camera_active_event.set()
+        if not idle_sleep:
+            self._physics_active_event.set()
         self._stop_event = threading.Event()
         self._physics_thread: threading.Thread | None = None
         self._camera_thread: threading.Thread | None = None
@@ -238,6 +250,7 @@ class SimulationRuntime:
         """Gracefully stop background loops, finalize active recording, and release GL."""
         self._stop_event.set()
         self._camera_active_event.set()
+        self._physics_active_event.set()
         with self._mailbox_lock:
             self._telemetry_cond.notify_all()
             self._camera_cond.notify_all()
@@ -265,6 +278,7 @@ class SimulationRuntime:
                 cancel_sas = True
         if cancel_sas:
             self._physics.set_sas_mode("STABILITY")
+        self._mark_activity()
 
     def trigger_fts(self) -> None:
         """Engage Flight Termination System (FTS / E-Stop), cutting propulsion immediately."""
@@ -482,7 +496,8 @@ class SimulationRuntime:
             self._requested_cmd = BoosterCommand.zero()
             self._last_cmd_monotonic = 0.0
             self._pending_reset = (next_seed, record_episode)
-            return next_run_id
+        self._mark_activity()
+        return next_run_id
 
     def request_airborne_spawn(
         self,
@@ -511,12 +526,14 @@ class SimulationRuntime:
                 armed,
                 propellant_kg,
             )
-            return next_run_id
+        self._mark_activity()
+        return next_run_id
 
     def set_recording(self, enabled: bool) -> None:
         """Request starting or stopping Flight Data Recorder persistence."""
         with self._control_lock:
             self._pending_recording_toggle = enabled
+        self._mark_activity()
 
     def step_once_sync(self, now_monotonic_s: float | None = None) -> TelemetrySnapshot:
         """Execute one deterministic 200 Hz booster tick synchronously (used in tests/CLI)."""
@@ -622,11 +639,44 @@ class SimulationRuntime:
                 raise RuntimeError("Telemetry mailbox is not initialized.")
             return self._latest_telemetry
 
+    @property
+    def is_physics_idle(self) -> bool:
+        """Return True when the physics loop is currently parked in deep idle auto-pause."""
+        return self._physics_is_idle
+
+    def _mark_activity(self) -> None:
+        """Record live operator/client activity and wake the physics loop immediately."""
+        with self._mailbox_lock:
+            self._last_activity_mono = time.monotonic()
+            self._physics_active_event.set()
+
+    def acquire_telemetry_consumer(self) -> None:
+        """Register an active live telemetry/command client, waking the physics loop."""
+        with self._mailbox_lock:
+            self._telemetry_demand_count += 1
+            self._last_activity_mono = time.monotonic()
+            self._physics_active_event.set()
+
+    def release_telemetry_consumer(self) -> None:
+        """Unregister a telemetry/command client, enabling deep idle sleep when unused."""
+        with self._mailbox_lock:
+            self._telemetry_demand_count = max(0, self._telemetry_demand_count - 1)
+            self._last_activity_mono = time.monotonic()
+            if (
+                self._idle_sleep
+                and self._telemetry_demand_count == 0
+                and self._camera_demand_count == 0
+                and not self._recorder.is_recording
+            ):
+                self._physics_active_event.clear()
+
     def acquire_camera_consumer(self) -> None:
         """Register an active camera stream subscriber, waking lazy OSMesa rendering."""
         with self._mailbox_lock:
             self._camera_demand_count += 1
+            self._last_activity_mono = time.monotonic()
             self._camera_active_event.set()
+            self._physics_active_event.set()
 
     def release_camera_consumer(self) -> None:
         """Unregister a camera subscriber, allowing OSMesa to idle when count hits zero."""
@@ -638,6 +688,13 @@ class SimulationRuntime:
                 and not self._recorder.is_recording
             ):
                 self._camera_active_event.clear()
+            if (
+                self._idle_sleep
+                and self._telemetry_demand_count == 0
+                and self._camera_demand_count == 0
+                and not self._recorder.is_recording
+            ):
+                self._physics_active_event.clear()
 
     def wait_for_telemetry(self, last_seq: int, timeout_s: float = 0.25) -> TelemetrySnapshot:
         """Block until a newer telemetry snapshot (`seq != last_seq`) is published or timeout."""
@@ -677,10 +734,12 @@ class SimulationRuntime:
             return self._last_saved_summary
 
     def _run_physics_loop(self) -> None:
-        """Pure 200 Hz fixed-timestep booster physics loop isolated from camera rendering."""
+        """200 Hz fixed-timestep booster physics loop using 50 Hz × 4 batched substepping
+        and deep idle auto-pause when no live telemetry/camera clients are connected."""
         timing = self._config.simulation.timing
         dt = timing.physics_dt_s
-        max_substeps = timing.max_catchup_substeps
+        batch_substeps = self._batch_substeps
+        max_substeps = max(batch_substeps, timing.max_catchup_substeps)
         telemetry_period = 1.0 / timing.telemetry_rate_hz
 
         next_step_wall = time.monotonic()
@@ -689,6 +748,22 @@ class SimulationRuntime:
         while not self._stop_event.is_set():
             now_mono = time.monotonic()
             self._process_pending_controls()
+
+            # Deep idle auto-pause: when 0 live clients are connected and not recording
+            # (e.g. operator is in Replay & Audit), sleep cleanly to cut Docker VM CPU to ~0%.
+            if (
+                self._idle_sleep
+                and self._telemetry_demand_count == 0
+                and self._camera_demand_count == 0
+                and not self._recorder.is_recording
+                and (now_mono - self._last_activity_mono) >= self._idle_grace_s
+            ):
+                self._physics_is_idle = True
+                self._physics_active_event.clear()
+                self._physics_active_event.wait(timeout=0.5)
+                next_step_wall = time.monotonic()
+                continue
+            self._physics_is_idle = False
 
             with self._control_lock:
                 requested = self._requested_cmd
@@ -699,8 +774,10 @@ class SimulationRuntime:
                 sas_mode = self._sas_mode
                 run_id = self._run_id
 
+            # Run 4 consecutive dt=0.005s substeps per 20ms wake (50 Hz wall wakeups -> exact 200 Hz physics)
             behind_s = now_mono - next_step_wall
-            substeps = max(1, min(max_substeps, int(behind_s / dt) + 1))
+            needed = max(batch_substeps, int(behind_s / dt) + batch_substeps)
+            substeps = min(max_substeps, needed)
 
             next_state = self._physics.read_booster_state()
             prop_now = self._physics.read_propulsion()
@@ -815,7 +892,7 @@ class SimulationRuntime:
 
             sleep_s = next_step_wall - time.monotonic()
             if sleep_s > 0.0:
-                time.sleep(sleep_s)
+                self._stop_event.wait(timeout=sleep_s)
 
     def _run_camera_loop(self) -> None:
         """Dedicated offscreen OSMesa camera + OpenCV vision loop with adaptive JPEG quality."""

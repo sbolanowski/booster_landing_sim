@@ -113,6 +113,7 @@ def create_api_app(
     telemetry_hub = StreamHub(
         upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/telemetry?format=msgpack"),
         queue_size=queue_size,
+        on_demand=True,
     )
     camera_hub = StreamHub(
         upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/cameras?format=msgpack"),

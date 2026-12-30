@@ -217,6 +217,7 @@ def create_sim_core_app() -> FastAPI:
             vision=vision,
             recorder=recorder,
             lazy_cameras=True,
+            idle_sleep=True,
         )
         runtime_holder["runtime"] = runtime
         runtime.start()
@@ -244,6 +245,7 @@ def create_sim_core_app() -> FastAPI:
             "sim_time_s": round(snap.sim_time_s, 3),
             "mode": snap.mode.value,
             "reentry_phase": snap.reentry_phase.value,
+            "physics_idle": runtime.is_physics_idle,
         }
 
     @app.get("/internal/state")
@@ -455,6 +457,7 @@ def create_sim_core_app() -> FastAPI:
         await websocket.accept()
         runtime = runtime_holder["runtime"]
         use_binary = format.lower() == "msgpack"
+        runtime.acquire_telemetry_consumer()
         last_seq = -1
         try:
             while True:
@@ -475,6 +478,8 @@ def create_sim_core_app() -> FastAPI:
                     await websocket.send_json(telemetry_cache["json"])
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_telemetry_consumer()
 
     @app.websocket("/internal/ws/cameras")
     async def ws_cameras(
@@ -518,6 +523,7 @@ def create_sim_core_app() -> FastAPI:
         """Receive low-latency booster commands directly over WebSocket."""
         await websocket.accept()
         runtime = runtime_holder["runtime"]
+        runtime.acquire_telemetry_consumer()
         try:
             while True:
                 data = await websocket.receive_json()
@@ -535,6 +541,8 @@ def create_sim_core_app() -> FastAPI:
                     await websocket.send_json({"ack": True, "client_ts_ms": client_ts_ms})
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_telemetry_consumer()
 
     return app
 
