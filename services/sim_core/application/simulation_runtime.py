@@ -642,6 +642,9 @@ class SimulationRuntime:
             substeps = max(1, min(max_substeps, int(behind_s / dt) + 1))
 
             next_state = self._physics.read_booster_state()
+            prop_now = self._physics.read_propulsion()
+            surfaces_now = None
+            step_with_surfaces = getattr(self._physics, "step_with_surfaces", None)
             safe_cmd = BoosterCommand.zero()
             safety_out = None
             mode_out = None
@@ -649,7 +652,6 @@ class SimulationRuntime:
 
             for _ in range(substeps):
                 prev_state = next_state
-                prop_now = self._physics.read_propulsion()
                 depleted = prop_now.propellant_mass_kg <= 0.0
                 safe_cmd, safety_out, mode_out = self._safety.evaluate(
                     requested=requested,
@@ -665,14 +667,20 @@ class SimulationRuntime:
                 propulsion_off = (
                     safety_out.fts_active or not safety_out.propulsion_armed or depleted
                 )
-                next_state = self._physics.step(
-                    command=safe_cmd, propulsion_disabled=propulsion_off
-                )
+                if callable(step_with_surfaces):
+                    next_state, prop_now, surfaces_now = step_with_surfaces(
+                        command=safe_cmd, propulsion_disabled=propulsion_off
+                    )
+                else:
+                    next_state = self._physics.step(
+                        command=safe_cmd, propulsion_disabled=propulsion_off
+                    )
+                    prop_now = self._physics.read_propulsion()
+                    surfaces_now = self._physics.read_control_surfaces()
                 step_dt = max(0.0, next_state.sim_time_s - prev_state.sim_time_s)
                 batch_sim_dt += step_dt
 
-                surfaces_now = self._physics.read_control_surfaces()
-                if self._physics.read_propulsion().propellant_mass_kg <= 0.0 and armed:
+                if prop_now.propellant_mass_kg <= 0.0 and armed:
                     armed = False
                     with self._control_lock:
                         self._propulsion_armed = False
@@ -691,9 +699,13 @@ class SimulationRuntime:
                 and safety_out is not None
                 and mode_out is not None
             ):
-                propulsion = self._physics.read_propulsion()
+                propulsion = prop_now
                 aerothermal = self._physics.read_aerothermal()
-                surfaces = self._physics.read_control_surfaces()
+                surfaces = (
+                    surfaces_now
+                    if surfaces_now is not None
+                    else self._physics.read_control_surfaces()
+                )
                 imu = self._physics.read_imu()
                 radar = self._physics.read_radar_altimeter()
                 bus_sample = self._avionics_bus.evaluate(

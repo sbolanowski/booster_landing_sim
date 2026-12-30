@@ -113,6 +113,20 @@ class MuJoCoPhysicsEngine:
         self._plume_geom_id = int(
             mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_GEOM, _PLUME_GEOM_NAME)
         )
+        self._plume_mat_id = (
+            int(self._model.geom_matid[self._plume_geom_id]) if self._plume_geom_id >= 0 else -1
+        )
+        self._accel_sensor_adr = int(self._model.sensor_adr[self._accel_sensor_id])
+        self._gyro_sensor_adr = int(self._model.sensor_adr[self._gyro_sensor_id])
+        self._radar_sensor_adr = int(self._model.sensor_adr[self._radar_sensor_id])
+        # Pre-allocated scratch buffers for zero-allocation 200 Hz stepping
+        self._wrench_buf = np.zeros(_WRENCH_DOF_COUNT, dtype=np.float64)
+        self._contact_wrench_buf = np.zeros(_WRENCH_DOF_COUNT, dtype=np.float64)
+        self._inertia_buf = np.zeros(3, dtype=np.float64)
+        self._accel_w_buf = np.zeros(3, dtype=np.float64)
+        self._tau_b_buf = np.zeros(3, dtype=np.float64)
+        self._vel_air_b_buf = np.zeros(3, dtype=np.float64)
+        self._last_plume_alpha: float = -1.0
         self._surface_geom_ids = frozenset(
             int(mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_GEOM, g_name))
             for g_name in (_PAD_GEOM_NAME, _GROUND_GEOM_NAME)
@@ -414,66 +428,90 @@ class MuJoCoPhysicsEngine:
     def step(self, command: BoosterCommand, propulsion_disabled: bool) -> BoosterState:
         """Advance 6-DoF booster physics, wind, ocean deck, slosh, RCS, crush-core, and mass."""
         with self._state_lock:
-            dt = self._config.simulation.timing.physics_dt_s
-            self._advance_leg_deployment_unlocked(dt)
+            return self._step_unlocked(command=command, propulsion_disabled=propulsion_disabled)
 
-            state = self._read_booster_state_unlocked()
-            self._ocean_deck_state = evaluate_asds_ocean_deck(
-                state.sim_time_s,
-                self._env_settings.sea_state,
-                self._env_settings.target_pad,
+    def step_with_surfaces(
+        self, command: BoosterCommand, propulsion_disabled: bool
+    ) -> tuple[BoosterState, PropulsionTelemetry, ControlSurfacesTelemetry]:
+        """Advance physics and return state, propulsion, and surfaces under a single lock."""
+        with self._state_lock:
+            next_state = self._step_unlocked(
+                command=command, propulsion_disabled=propulsion_disabled
             )
-            aero_snapshot, aero_force_w, grid_fin_torque_b = (
-                self._compute_aero_and_plasma_unlocked(state, dt)
+            return (
+                next_state,
+                self._latest_propulsion,
+                self._read_control_surfaces_unlocked(),
             )
-            self._latest_aero = aero_snapshot
 
-            if propulsion_disabled or self._propellant_kg <= 0.0:
-                self._filtered_thrust_n = 0.0
-                self._throttle = 0.0
-                self._tvc_pitch_rad *= 0.85
-                self._tvc_yaw_rad *= 0.85
-                for idx in range(4):
-                    self._grid_fins_rad[idx] *= 0.85
-                self._rcs_thrusters = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
-                rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-                tau_aero_w = rot_mat @ np.array(grid_fin_torque_b, dtype=np.float64)
-                wrench = np.array(
-                    [
-                        aero_force_w[0],
-                        aero_force_w[1],
-                        aero_force_w[2],
-                        float(tau_aero_w[0]),
-                        float(tau_aero_w[1]),
-                        float(tau_aero_w[2]),
-                    ],
-                    dtype=np.float64,
-                )
-                isp_now = self._config.booster.propulsion.isp_sl_s
-            else:
-                wrench, isp_now = self._compute_tvc_and_propulsion_wrench_unlocked(
-                    state=state,
-                    command=command,
-                    aero_force_w=aero_force_w,
-                    grid_fin_torque_b=grid_fin_torque_b,
-                    dt=dt,
-                )
+    def _step_unlocked(
+        self, command: BoosterCommand, propulsion_disabled: bool
+    ) -> BoosterState:
+        """Lock-held 200 Hz physics substep using pre-allocated wrench buffers."""
+        dt = self._config.simulation.timing.physics_dt_s
+        self._advance_leg_deployment_unlocked(dt)
 
-            contact_wrench = self._compute_deck_and_crush_core_wrench_unlocked(state)
-            wrench = wrench + contact_wrench
+        state = self._read_booster_state_unlocked()
+        self._ocean_deck_state = evaluate_asds_ocean_deck(
+            state.sim_time_s,
+            self._env_settings.sea_state,
+            self._env_settings.target_pad,
+        )
+        aero_snapshot, aero_force_w, grid_fin_torque_b = (
+            self._compute_aero_and_plasma_unlocked(state, dt)
+        )
+        self._latest_aero = aero_snapshot
 
-            self._apply_joint_actuators_unlocked()
-            self._update_plume_visual_unlocked(self._throttle)
-            self._data.xfrc_applied[self._booster_body_id] = wrench
-            mujoco.mj_step(self._model, self._data)
-
-            self._prev_vel_w = (
-                state.twist.linear.x,
-                state.twist.linear.y,
-                state.twist.linear.z,
+        if propulsion_disabled or self._propellant_kg <= 0.0:
+            self._filtered_thrust_n = 0.0
+            self._throttle = 0.0
+            self._tvc_pitch_rad *= 0.85
+            self._tvc_yaw_rad *= 0.85
+            for idx in range(4):
+                self._grid_fins_rad[idx] *= 0.85
+            self._rcs_thrusters[0] = 0.0
+            self._rcs_thrusters[1] = 0.0
+            self._rcs_thrusters[2] = 0.0
+            self._rcs_thrusters[3] = 0.0
+            self._rcs_thrusters[4] = 0.0
+            self._rcs_thrusters[5] = 0.0
+            rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
+            self._tau_b_buf[0] = grid_fin_torque_b[0]
+            self._tau_b_buf[1] = grid_fin_torque_b[1]
+            self._tau_b_buf[2] = grid_fin_torque_b[2]
+            tau_aero_w = rot_mat @ self._tau_b_buf
+            wrench = self._wrench_buf
+            wrench[0] = aero_force_w[0]
+            wrench[1] = aero_force_w[1]
+            wrench[2] = aero_force_w[2]
+            wrench[3] = float(tau_aero_w[0])
+            wrench[4] = float(tau_aero_w[1])
+            wrench[5] = float(tau_aero_w[2])
+            isp_now = self._config.booster.propulsion.isp_sl_s
+        else:
+            wrench, isp_now = self._compute_tvc_and_propulsion_wrench_unlocked(
+                state=state,
+                command=command,
+                aero_force_w=aero_force_w,
+                grid_fin_torque_b=grid_fin_torque_b,
+                dt=dt,
             )
-            self._latest_propulsion = self._build_propulsion_telemetry_unlocked(isp_s=isp_now)
-            return self._read_booster_state_unlocked()
+
+        contact_wrench = self._compute_deck_and_crush_core_wrench_unlocked(state)
+        wrench += contact_wrench
+
+        self._apply_joint_actuators_unlocked()
+        self._update_plume_visual_unlocked(self._throttle)
+        self._data.xfrc_applied[self._booster_body_id] = wrench
+        mujoco.mj_step(self._model, self._data)
+
+        self._prev_vel_w = (
+            state.twist.linear.x,
+            state.twist.linear.y,
+            state.twist.linear.z,
+        )
+        self._latest_propulsion = self._build_propulsion_telemetry_unlocked(isp_s=isp_now)
+        return self._read_booster_state_unlocked()
 
     def _advance_leg_deployment_unlocked(self, dt: float) -> None:
         """Ramp 4-leg pneumatic and 4-grid-fin hydraulic deployment smoothly."""
@@ -518,10 +556,12 @@ class MuJoCoPhysicsEngine:
         if self._plume_geom_id < 0:
             return
         alpha = min(0.88, 0.25 + 0.65 * throttle) if throttle > 0.02 else 0.0
+        if abs(alpha - self._last_plume_alpha) < 1e-4:
+            return
+        self._last_plume_alpha = alpha
         self._model.geom_rgba[self._plume_geom_id, 3] = alpha
-        mat_id = int(self._model.geom_matid[self._plume_geom_id])
-        if mat_id >= 0:
-            self._model.mat_rgba[mat_id, 3] = alpha
+        if self._plume_mat_id >= 0:
+            self._model.mat_rgba[self._plume_mat_id, 3] = alpha
 
     def _sync_mass_properties_unlocked(self) -> float:
         """Update MuJoCo booster body mass and principal inertia from remaining propellant."""
@@ -535,9 +575,10 @@ class MuJoCoPhysicsEngine:
             mass_cfg.wet_inertia_izz_kgm2 - mass_cfg.dry_inertia_izz_kgm2
         )
         self._model.body_mass[self._booster_body_id] = total_mass
-        self._model.body_inertia[self._booster_body_id] = np.array(
-            [ixx, ixx, izz], dtype=np.float64
-        )
+        self._inertia_buf[0] = ixx
+        self._inertia_buf[1] = ixx
+        self._inertia_buf[2] = izz
+        self._model.body_inertia[self._booster_body_id] = self._inertia_buf
         return total_mass
 
     def _compute_aero_and_plasma_unlocked(
@@ -600,7 +641,10 @@ class MuJoCoPhysicsEngine:
             # Real 4-Grid-Fin aerodynamic lift & pitch/yaw/roll control moments as a function of
             # dynamic pressure q, AoA, fin deflection, and deployment progress.
             if self._fins_progress > 0.05 and q_pa > 15.0:
-                v_air_b = rot_mat.T @ np.array([v_air_x, v_air_y, v_air_z], dtype=np.float64)
+                self._vel_air_b_buf[0] = v_air_x
+                self._vel_air_b_buf[1] = v_air_y
+                self._vel_air_b_buf[2] = v_air_z
+                v_air_b = rot_mat.T @ self._vel_air_b_buf
                 fin_area_m2 = surf_cfg.grid_fin_span_m * surf_cfg.grid_fin_chord_m
                 cl_alpha = 2.4 if mach < 0.9 else (3.1 if mach < 1.35 else 1.85)
                 lever_z = surf_cfg.grid_fin_z_from_com_m
@@ -854,16 +898,13 @@ class MuJoCoPhysicsEngine:
         body_z_world = rot_mat[:, 2]
 
         # Fuel Sloshing (LOX/RP-1 internal lateral oscillation & torque)
-        accel_w = np.array(
-            [
-                (vel_w.x - self._prev_vel_w[0]) / max(1e-4, dt),
-                (vel_w.y - self._prev_vel_w[1]) / max(1e-4, dt),
-                (vel_w.z - self._prev_vel_w[2]) / max(1e-4, dt)
-                + prop_cfg.standard_gravity_mps2,
-            ],
-            dtype=np.float64,
+        inv_dt = 1.0 / max(1e-4, dt)
+        self._accel_w_buf[0] = (vel_w.x - self._prev_vel_w[0]) * inv_dt
+        self._accel_w_buf[1] = (vel_w.y - self._prev_vel_w[1]) * inv_dt
+        self._accel_w_buf[2] = (
+            (vel_w.z - self._prev_vel_w[2]) * inv_dt + prop_cfg.standard_gravity_mps2
         )
-        accel_b = rot_mat.T @ accel_w
+        accel_b = rot_mat.T @ self._accel_w_buf
         self._slosh_offset_m, slosh_torque_b = self._slosh_model.step(
             lat_accel_b_x=float(accel_b[0]),
             lat_accel_b_y=float(accel_b[1]),
@@ -1011,19 +1052,24 @@ class MuJoCoPhysicsEngine:
             + aero_force_w[2]
             - surf_cfg.passive_linear_damping_ns_pm * vel_w.z
         )
-        tau_w = rot_mat @ np.array([tau_roll_b, tau_pitch_b, tau_yaw_b], dtype=np.float64)
+        self._tau_b_buf[0] = tau_roll_b
+        self._tau_b_buf[1] = tau_pitch_b
+        self._tau_b_buf[2] = tau_yaw_b
+        tau_w = rot_mat @ self._tau_b_buf
 
-        return (
-            np.array(
-                [fx_w, fy_w, fz_w, float(tau_w[0]), float(tau_w[1]), float(tau_w[2])],
-                dtype=np.float64,
-            ),
-            isp_s,
-        )
+        wrench = self._wrench_buf
+        wrench[0] = fx_w
+        wrench[1] = fy_w
+        wrench[2] = fz_w
+        wrench[3] = float(tau_w[0])
+        wrench[4] = float(tau_w[1])
+        wrench[5] = float(tau_w[2])
+        return (wrench, isp_s)
 
     def _compute_deck_and_crush_core_wrench_unlocked(self, state: BoosterState) -> np.ndarray:
         """Compute 6-DoF Atlantic ASDS-01 dynamic barge contact + irreversible leg Crush-Core."""
-        wrench = np.zeros(6, dtype=np.float64)
+        wrench = self._contact_wrench_buf
+        wrench.fill(0.0)
         legs_locked = self._legs_progress >= 0.98
         od = self._ocean_deck_state
 
@@ -1220,53 +1266,57 @@ class MuJoCoPhysicsEngine:
         with self._state_lock:
             return self._latest_aero
 
+    def _read_control_surfaces_unlocked(self) -> ControlSurfacesTelemetry:
+        """Lock-held reader for 4 Grid-Fin angles/deploy state, 4-leg state, and foot contacts."""
+        if self._legs_progress >= 0.995:
+            leg_state = LegDeploymentState.LOCKED
+        elif self._legs_progress <= 0.005:
+            leg_state = LegDeploymentState.STOWED
+        else:
+            leg_state = LegDeploymentState.DEPLOYING
+
+        if self._fins_progress >= 0.995:
+            fins_state = GridFinsDeploymentState.DEPLOYED
+        elif self._fins_progress <= 0.005:
+            fins_state = GridFinsDeploymentState.STOWED
+        else:
+            fins_state = GridFinsDeploymentState.DEPLOYING
+
+        fins_deg = (
+            round(self._grid_fins_rad[0] * _RADIANS_TO_DEGREES, 2),
+            round(self._grid_fins_rad[1] * _RADIANS_TO_DEGREES, 2),
+            round(self._grid_fins_rad[2] * _RADIANS_TO_DEGREES, 2),
+            round(self._grid_fins_rad[3] * _RADIANS_TO_DEGREES, 2),
+        )
+        return ControlSurfacesTelemetry(
+            grid_fins_deg=fins_deg,
+            grid_fins_state=fins_state,
+            grid_fins_deploy_progress=round(self._fins_progress, 4),
+            legs_state=leg_state,
+            legs_deploy_progress=round(self._legs_progress, 4),
+            leg_contacts=self._detect_leg_contacts_unlocked(),
+            rcs_thrusters=(
+                self._rcs_thrusters[0],
+                self._rcs_thrusters[1],
+                self._rcs_thrusters[2],
+                self._rcs_thrusters[3],
+                self._rcs_thrusters[4],
+                self._rcs_thrusters[5],
+            ),
+            leg_crush_pct=self._crush_core.crush_pct,
+            crush_core_tripped=self._crush_core.tripped,
+        )
+
     def read_control_surfaces(self) -> ControlSurfacesTelemetry:
         """Thread-safely read 4 Grid-Fin angles/deploy state, 4-leg state, and foot contacts."""
         with self._state_lock:
-            if self._legs_progress >= 0.995:
-                leg_state = LegDeploymentState.LOCKED
-            elif self._legs_progress <= 0.005:
-                leg_state = LegDeploymentState.STOWED
-            else:
-                leg_state = LegDeploymentState.DEPLOYING
-
-            if self._fins_progress >= 0.995:
-                fins_state = GridFinsDeploymentState.DEPLOYED
-            elif self._fins_progress <= 0.005:
-                fins_state = GridFinsDeploymentState.STOWED
-            else:
-                fins_state = GridFinsDeploymentState.DEPLOYING
-
-            fins_deg = (
-                round(self._grid_fins_rad[0] * _RADIANS_TO_DEGREES, 2),
-                round(self._grid_fins_rad[1] * _RADIANS_TO_DEGREES, 2),
-                round(self._grid_fins_rad[2] * _RADIANS_TO_DEGREES, 2),
-                round(self._grid_fins_rad[3] * _RADIANS_TO_DEGREES, 2),
-            )
-            return ControlSurfacesTelemetry(
-                grid_fins_deg=fins_deg,
-                grid_fins_state=fins_state,
-                grid_fins_deploy_progress=round(self._fins_progress, 4),
-                legs_state=leg_state,
-                legs_deploy_progress=round(self._legs_progress, 4),
-                leg_contacts=self._detect_leg_contacts_unlocked(),
-                rcs_thrusters=(
-                    self._rcs_thrusters[0],
-                    self._rcs_thrusters[1],
-                    self._rcs_thrusters[2],
-                    self._rcs_thrusters[3],
-                    self._rcs_thrusters[4],
-                    self._rcs_thrusters[5],
-                ),
-                leg_crush_pct=self._crush_core.crush_pct,
-                crush_core_tripped=self._crush_core.tripped,
-            )
+            return self._read_control_surfaces_unlocked()
 
     def read_imu(self) -> ImuSample:
         """Read simulated 6-axis accelerometer and gyroscope data from MuJoCo sensors."""
         with self._state_lock:
-            accel_addr = int(self._model.sensor_adr[self._accel_sensor_id])
-            gyro_addr = int(self._model.sensor_adr[self._gyro_sensor_id])
+            accel_addr = self._accel_sensor_adr
+            gyro_addr = self._gyro_sensor_adr
             accel = self._data.sensordata[accel_addr : accel_addr + 3].copy()
             gyro = self._data.sensordata[gyro_addr : gyro_addr + 3].copy()
 
@@ -1284,8 +1334,7 @@ class MuJoCoPhysicsEngine:
         """Read downward belly radar altimeter slant-range measurement."""
         rad_cfg = self._config.sensors.radar_altimeter
         with self._state_lock:
-            rad_addr = int(self._model.sensor_adr[self._radar_sensor_id])
-            raw_dist = float(self._data.sensordata[rad_addr])
+            raw_dist = float(self._data.sensordata[self._radar_sensor_adr])
             noise = (
                 float(self._rng.normal(0.0, rad_cfg.noise_std_m))
                 if self._config.mission.enable_sensor_noise
