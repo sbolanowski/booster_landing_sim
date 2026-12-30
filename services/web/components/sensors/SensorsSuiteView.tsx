@@ -3,7 +3,7 @@
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import { SensorMatrixPanel } from "@/components/sensors/SensorMatrixPanel";
 import { TelemetryCharts } from "@/components/sensors/TelemetryCharts";
-import type { CameraBundle, TelemetryFrame } from "@/lib/contracts";
+import { cameraFrameSrc, type CameraBundle, type TelemetryFrame } from "@/lib/contracts";
 
 interface SensorsSuiteViewProps {
   cameras: CameraBundle | null;
@@ -42,7 +42,7 @@ export function SensorsSuiteView({
               </div>
             ) : cameras ? (
               <img
-                src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                src={cameraFrameSrc(cameras.interstage)}
                 alt="Interstage camera feed"
                 className="h-full w-full object-cover"
               />

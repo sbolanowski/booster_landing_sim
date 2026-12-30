@@ -30,6 +30,7 @@ from sim_core.infrastructure.storage import ParquetEpisodeStore
 from sim_core.infrastructure.vision import OpenCvPadDetector
 from sim_core.interfaces.serialization import (
     serialize_camera_bundle,
+    serialize_camera_bundle_binary,
     serialize_episode_summary,
     serialize_telemetry,
 )
@@ -399,7 +400,8 @@ def create_sim_core_app() -> FastAPI:
     }
     camera_cache: dict[str, object] = {
         "seq": -1,
-        "json": {},
+        "msgpack": b"",
+        "json": None,
     }
 
     @app.websocket("/internal/ws/telemetry")
@@ -433,10 +435,14 @@ def create_sim_core_app() -> FastAPI:
             return
 
     @app.websocket("/internal/ws/cameras")
-    async def ws_cameras(websocket: WebSocket) -> None:
+    async def ws_cameras(
+        websocket: WebSocket,
+        format: str = Query(default="json"),
+    ) -> None:
         """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles on demand."""
         await websocket.accept()
         runtime = runtime_holder["runtime"]
+        use_binary = format.lower() == "msgpack"
         runtime.acquire_camera_consumer()
         last_seq = -1
         try:
@@ -447,8 +453,19 @@ def create_sim_core_app() -> FastAPI:
                 last_seq = bundle.seq
                 if camera_cache["seq"] != bundle.seq:
                     camera_cache["seq"] = bundle.seq
-                    camera_cache["json"] = serialize_camera_bundle(bundle)
-                await websocket.send_json(camera_cache["json"])
+                    camera_cache["msgpack"] = b""
+                    camera_cache["json"] = None
+                if use_binary:
+                    if not camera_cache["msgpack"]:
+                        bin_dict = serialize_camera_bundle_binary(bundle)
+                        camera_cache["msgpack"] = msgpack.packb(bin_dict, use_bin_type=True)
+                    raw_bin = camera_cache["msgpack"]
+                    assert isinstance(raw_bin, bytes)
+                    await websocket.send_bytes(raw_bin)
+                else:
+                    if camera_cache["json"] is None:
+                        camera_cache["json"] = serialize_camera_bundle(bundle)
+                    await websocket.send_json(camera_cache["json"])
         except WebSocketDisconnect:
             return
         finally:

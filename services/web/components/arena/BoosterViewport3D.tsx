@@ -44,7 +44,12 @@ import {
   TRAIL_MAX_POINTS,
   VIEWPORT_DEFAULTS,
 } from "@/lib/constants";
-import type { CameraBundle, PublicConfig, TelemetryFrame } from "@/lib/contracts";
+import {
+  cameraFrameSrc,
+  type CameraBundle,
+  type PublicConfig,
+  type TelemetryFrame,
+} from "@/lib/contracts";
 import { formatDistanceParts, getActiveMerlinEngines } from "@/lib/units";
 
 export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
@@ -3191,7 +3196,7 @@ export function BoosterViewport3D({
               >
                 {cameras && (
                   <img
-                    src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                    src={cameraFrameSrc(cameras.interstage)}
                     alt="Interstage downlink feed"
                     className="h-full w-full object-cover"
                   />

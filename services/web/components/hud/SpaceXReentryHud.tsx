@@ -10,7 +10,7 @@ import {
   normalizeHeadingDeg,
 } from "@/lib/avionics";
 import { FULL_CIRCLE_DEG, HUD_CONSTANTS, RAD_TO_DEG, THEME_COLORS } from "@/lib/constants";
-import type { CameraBundle, TelemetryFrame } from "@/lib/contracts";
+import { cameraFrameSrc, type CameraBundle, type TelemetryFrame } from "@/lib/contracts";
 import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface SpaceXReentryHudProps {
@@ -162,7 +162,7 @@ export function SpaceXReentryHud({
       {/* Live Interstage Downlink Camera Backdrop */}
       {cameras ? (
         <img
-          src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+          src={cameraFrameSrc(cameras.interstage)}
           alt="Booster Interstage Camera"
           className="h-full w-full object-cover"
         />

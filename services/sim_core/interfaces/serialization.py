@@ -332,6 +332,37 @@ def serialize_camera_bundle(bundle: CameraBundle) -> dict[str, object]:
     }
 
 
+def serialize_camera_bundle_binary(bundle: CameraBundle) -> dict[str, object]:
+    """Convert a `CameraBundle` into a binary MessagePack-ready dict (zero Base64 overhead)."""
+    return {
+        "run_id": bundle.run_id,
+        "seq": bundle.seq,
+        "sim_time_s": round(bundle.sim_time_s, 4),
+        "interstage": {
+            "camera_id": bundle.interstage.camera_id.value,
+            "width_px": bundle.interstage.width_px,
+            "height_px": bundle.interstage.height_px,
+            "jpeg_bytes": bundle.interstage.jpeg_bytes,
+        },
+        "belly": {
+            "camera_id": bundle.belly.camera_id.value,
+            "width_px": bundle.belly.width_px,
+            "height_px": bundle.belly.height_px,
+            "jpeg_bytes": bundle.belly.jpeg_bytes,
+        },
+        "fiducials": [
+            {
+                "marker_id": det.marker_id,
+                "tier": det.tier,
+                "center_px": [round(det.center_px[0], 1), round(det.center_px[1], 1)],
+                "corners_px": [[round(pt[0], 1), round(pt[1], 1)] for pt in det.corners_px],
+                "corner_count": len(det.corners_px),
+            }
+            for det in bundle.fiducial_detections
+        ],
+    }
+
+
 def serialize_episode_summary(summary: EpisodeSummary) -> dict[str, object]:
     """Serialize an `EpisodeSummary` into a flat JSON-friendly dict."""
     return {

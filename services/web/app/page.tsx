@@ -26,8 +26,8 @@ export default function CockpitPage() {
   const [showBellyPip, setShowBellyPip] = useState(true);
   const [builderOpen, setBuilderOpen] = useState(false);
 
-  const live = useLiveStreams();
   const isReplayScreen = screen === "replay";
+  const live = useLiveStreams(!isReplayScreen);
   const replay = useReplayPlayer(isReplayScreen);
 
   const propulsionArmed = live.liveTelemetry?.safety.propulsion_armed ?? false;

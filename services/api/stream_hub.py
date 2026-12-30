@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import json
 from typing import Final
@@ -12,6 +13,23 @@ import websockets
 
 _RECONNECT_BACKOFF_S: Final[float] = 1.0
 _IDLE_DISCONNECT_GRACE_S: Final[float] = 2.0
+
+
+def _binary_payload_to_json_safe(obj: object) -> object:
+    """Convert raw `jpeg_bytes` binary fields to Base64 `jpeg_b64` only when JSON is requested."""
+    if isinstance(obj, dict):
+        converted: dict[str, object] = {}
+        for key, value in obj.items():
+            if key == "jpeg_bytes" and isinstance(value, (bytes, bytearray)):
+                converted["jpeg_b64"] = base64.b64encode(value).decode("ascii")
+            else:
+                converted[str(key)] = _binary_payload_to_json_safe(value)
+        return converted
+    if isinstance(obj, list):
+        return [_binary_payload_to_json_safe(item) for item in obj]
+    if isinstance(obj, (bytes, bytearray)):
+        return base64.b64encode(obj).decode("ascii")
+    return obj
 
 
 class StreamHub:
@@ -108,7 +126,7 @@ class StreamHub:
             queue.put_nowait(self._latest_text)
         elif self._latest_binary is not None:
             decoded = msgpack.unpackb(self._latest_binary, raw=False)
-            text = json.dumps(decoded)
+            text = json.dumps(_binary_payload_to_json_safe(decoded))
             self._latest_text = text
             queue.put_nowait(text)
         self._text_subscribers.add(queue)
@@ -172,7 +190,7 @@ class StreamHub:
         raw_text: str | None = None
         if self._text_subscribers:
             obj = msgpack.unpackb(raw_binary, raw=False)
-            raw_text = json.dumps(obj)
+            raw_text = json.dumps(_binary_payload_to_json_safe(obj))
             self._last_json_bytes = len(raw_text.encode("utf-8"))
         self._fan_out(raw_text=raw_text, raw_binary=raw_binary)
 

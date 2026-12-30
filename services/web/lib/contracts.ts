@@ -307,6 +307,14 @@ export interface CameraFramePayload {
   jpeg_b64: string;
 }
 
+/** Resolve an `<img>` src string from either a Blob object URL (MessagePack) or Base64 JPEG. */
+export function cameraFrameSrc(frame: CameraFramePayload): string {
+  if (frame.jpeg_b64.startsWith("blob:") || frame.jpeg_b64.startsWith("data:")) {
+    return frame.jpeg_b64;
+  }
+  return `data:image/jpeg;base64,${frame.jpeg_b64}`;
+}
+
 export interface CameraBundle {
   run_id: string;
   seq: number;

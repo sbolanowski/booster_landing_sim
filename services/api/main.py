@@ -114,7 +114,7 @@ def create_api_app(
         queue_size=queue_size,
     )
     camera_hub = StreamHub(
-        upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/cameras"),
+        upstream_ws_url=_http_to_ws_url(resolved_sim_url, "/internal/ws/cameras?format=msgpack"),
         queue_size=queue_size,
         on_demand=True,
     )
@@ -400,18 +400,32 @@ def create_api_app(
                 telemetry_hub.unsubscribe(queue)
 
     @app.websocket("/ws/cameras")
-    async def ws_cameras(websocket: WebSocket) -> None:
-        """Stream live dual-camera (`interstage` + `belly`) JPEG bundles to the cockpit."""
+    async def ws_cameras(
+        websocket: WebSocket,
+        format: str = Query(default="json"),
+    ) -> None:
+        """Stream live dual-camera (`interstage` + `belly`) bundles in MessagePack or JSON."""
         await websocket.accept()
-        queue = camera_hub.subscribe()
-        try:
-            while True:
-                raw_payload = await queue.get()
-                await websocket.send_text(raw_payload)
-        except WebSocketDisconnect:
-            return
-        finally:
-            camera_hub.unsubscribe(queue)
+        if format.lower() == "msgpack":
+            bqueue = camera_hub.subscribe_binary()
+            try:
+                while True:
+                    raw_bin = await bqueue.get()
+                    await websocket.send_bytes(raw_bin)
+            except WebSocketDisconnect:
+                return
+            finally:
+                camera_hub.unsubscribe_binary(bqueue)
+        else:
+            queue = camera_hub.subscribe()
+            try:
+                while True:
+                    raw_payload = await queue.get()
+                    await websocket.send_text(raw_payload)
+            except WebSocketDisconnect:
+                return
+            finally:
+                camera_hub.unsubscribe(queue)
 
     @app.websocket("/ws/command")
     async def ws_command(websocket: WebSocket) -> None:
