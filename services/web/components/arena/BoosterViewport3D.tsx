@@ -45,6 +45,7 @@ import {
   enuToLatLon,
   enuToThreeCoords,
   predictBallisticArcEnu,
+  propagateTwoBodyOrbitThree,
 } from "@/lib/avionics";
 import {
   DEFAULT_API_BASE_URL,
@@ -1679,7 +1680,7 @@ export function BoosterViewport3D({
       depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
-    const trailRibbon = createPreallocatedLine2(trailSmoothMaxPts, trailMaterial, 10);
+    const trailRibbon = createPreallocatedLine2(trailSmoothMaxPts, trailMaterial, 12);
     const trailLine = trailRibbon.line;
     scene.add(trailLine);
 
@@ -1691,7 +1692,7 @@ export function BoosterViewport3D({
     trailTipGeometry.setPositions(trailTipCoords);
     const trailTipLine = new Line2(trailTipGeometry, trailMaterial);
     trailTipLine.frustumCulled = false;
-    trailTipLine.renderOrder = 10;
+    trailTipLine.renderOrder = 12;
     trailTipLine.visible = false;
     scene.add(trailTipLine);
 
@@ -1819,10 +1820,6 @@ export function BoosterViewport3D({
     const s2SmoothQuat = new THREE.Quaternion();
     const s2RawPosTmp = new THREE.Vector3();
     const s2RawQuatTmp = new THREE.Quaternion();
-    const s2OrbRVecTmp = new THREE.Vector3();
-    const s2OrbUnitRTmp = new THREE.Vector3();
-    const s2OrbUnitTTmp = new THREE.Vector3();
-    const s2OrbPtTmp = new THREE.Vector3();
     let s2FromMvac = 0;
     let s2ToMvac = 0;
     let s2SmoothMvac = 0;
@@ -2400,97 +2397,38 @@ export function BoosterViewport3D({
           lastPredSeq = latest.seq;
           lastPredStream = curStreamForPred;
 
-          if (isTrackingStage2) {
-            // Stage 2 Orbital Forward Arc: exact future orbital trajectory from planned replay
-            // frames + smooth 300 km circular LEO continuation arc curving around spherical Earth!
-            const pFrames = plannedTrajectoryRef.current;
-            const ox = s2PosTmp.x;
-            const oy = s2PosTmp.y;
-            const oz = s2PosTmp.z;
+          const useKeplerianOrbital =
+            (isTrackingStage2 &&
+              Boolean(uStageNow) &&
+              (!uStageNow!.attached || (uStageNow!.altitude_m ?? 0) > 100_000)) ||
+            (!isTrackingStage2 && latest.pose.z > 100_000);
+
+          if (useKeplerianOrbital) {
+            // Exact Analytical Two-Body Keplerian Propagator around Spherical Earth:
+            // - Suborbital burn (MVac ascent): osculating ellipse stretching across the globe to impact
+            // - Orbital (periapsis > 1 km, e.g. 300 km LEO): full 360° closed ring around Earth!
+            const [ox, oy, oz] =
+              isTrackingStage2 && uStageNow
+                ? upperStageToThreeCoords(uStageNow)
+                : enuToThreeCurvedCoords(latest.pose.x, latest.pose.y, latest.pose.z);
+            const vxK = isTrackingStage2 && uStageNow ? (uStageNow.vx ?? 0) : latest.velocity.vx;
+            const vyK = isTrackingStage2 && uStageNow ? (uStageNow.vz ?? 0) : latest.velocity.vz;
+            const vzK = isTrackingStage2 && uStageNow ? -(uStageNow.vy ?? 0) : -latest.velocity.vy;
+
+            const orb = propagateTwoBodyOrbitThree(
+              [ox, oy, oz],
+              [vxK, vyK, vzK],
+              180,
+              earthMesh.position.y
+            );
+            const oCount = Math.min(orb.pointsThree.length, PREDICTED_ARC_MAX_POINTS + 1);
             let written = 0;
-            let prevX = 0;
-            let prevY = 0;
-            let prevZ = 0;
-            predArcRawCoords[0] = 0;
-            predArcRawCoords[1] = 0;
-            predArcRawCoords[2] = 0;
-            written = 1;
-
-            const maxReplayPts = Math.max(40, PREDICTED_ARC_MAX_POINTS - 48);
-            let startIdx = 0;
-            if (pFrames.length >= 2) {
-              let lo = 0;
-              let hi = pFrames.length - 1;
-              while (lo < hi) {
-                const mid = (lo + hi) >> 1;
-                if (pFrames[mid].sim_time_s < latest.sim_time_s) lo = mid + 1;
-                else hi = mid;
-              }
-              startIdx = lo;
-              const remCount = pFrames.length - startIdx;
-              const stride = Math.max(1, Math.ceil(remCount / maxReplayPts));
-              for (let i = startIdx; i < pFrames.length && written < maxReplayPts; i += stride) {
-                const f = pFrames[i];
-                const [vx, vy, vz] = framePointThreeForStream(f, "stage2");
-                const lx = vx - ox;
-                const ly = vy - oy;
-                const lz = vz - oz;
-                if (Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 2.5) {
-                  predArcRawCoords[written * 3] = lx;
-                  predArcRawCoords[written * 3 + 1] = ly;
-                  predArcRawCoords[written * 3 + 2] = lz;
-                  prevX = lx;
-                  prevY = ly;
-                  prevZ = lz;
-                  written++;
-                }
-              }
-              // Ensure final episode orbital frame is included
-              const lastF = pFrames[pFrames.length - 1];
-              const [lvx, lvy, lvz] = framePointThreeForStream(lastF, "stage2");
-              const llx = lvx - ox;
-              const lly = lvy - oy;
-              const llz = lvz - oz;
-              if (
-                written < PREDICTED_ARC_MAX_POINTS - 40 &&
-                Math.hypot(llx - prevX, lly - prevY, llz - prevZ) >= 1.0
-              ) {
-                predArcRawCoords[written * 3] = llx;
-                predArcRawCoords[written * 3 + 1] = lly;
-                predArcRawCoords[written * 3 + 2] = llz;
-                prevX = llx;
-                prevY = lly;
-                prevZ = llz;
-                written++;
-              }
-
-              // Append smooth circular 300 km LEO orbital continuation (~24 deg around Earth)
-              const endU = lastF.upper_stage;
-              if (endU?.present && endU.altitude_m > 120_000) {
-                s2OrbRVecTmp
-                  .set(lvx - earthMesh.position.x, lvy - earthMesh.position.y, lvz - earthMesh.position.z);
-                const orbR = s2OrbRVecTmp.length();
-                if (orbR > EARTH_RADIUS_M) {
-                  s2OrbUnitRTmp.copy(s2OrbRVecTmp).divideScalar(orbR);
-                  s2OrbUnitTTmp.set(endU.vx ?? 1, endU.vz ?? 0, -(endU.vy ?? 0));
-                  s2OrbUnitTTmp.addScaledVector(s2OrbUnitRTmp, -s2OrbUnitTTmp.dot(s2OrbUnitRTmp));
-                  if (s2OrbUnitTTmp.lengthSq() > 1e-6) {
-                    s2OrbUnitTTmp.normalize();
-                    const extSteps = Math.min(36, PREDICTED_ARC_MAX_POINTS - written);
-                    for (let k = 1; k <= extSteps; k++) {
-                      const dAng = (k / extSteps) * 0.42; // ~24 deg circular LEO arc ahead
-                      s2OrbPtTmp
-                        .copy(earthMesh.position)
-                        .addScaledVector(s2OrbUnitRTmp, Math.cos(dAng) * orbR)
-                        .addScaledVector(s2OrbUnitTTmp, Math.sin(dAng) * orbR);
-                      predArcRawCoords[written * 3] = s2OrbPtTmp.x - ox;
-                      predArcRawCoords[written * 3 + 1] = s2OrbPtTmp.y - oy;
-                      predArcRawCoords[written * 3 + 2] = s2OrbPtTmp.z - oz;
-                      written++;
-                    }
-                  }
-                }
-              }
+            for (let i = 0; i < oCount; i++) {
+              const [px, py, pz] = orb.pointsThree[i];
+              predArcRawCoords[written * 3] = px - ox;
+              predArcRawCoords[written * 3 + 1] = py - oy;
+              predArcRawCoords[written * 3 + 2] = pz - oz;
+              written++;
             }
 
             if (written >= 2) {
@@ -2514,7 +2452,22 @@ export function BoosterViewport3D({
                   break;
                 }
               }
-              if (firstOut >= 0 && smoothCount - firstOut >= 2) {
+              // For a closed 360° ring, also trim trailing vertices re-entering the aft capsule
+              let endCount = smoothCount;
+              if (orb.isClosedOrbit && firstOut >= 0) {
+                while (
+                  endCount > firstOut + 2 &&
+                  distToBoosterCapsule(
+                    predArcSmoothCoords[(endCount - 1) * 3],
+                    predArcSmoothCoords[(endCount - 1) * 3 + 1],
+                    predArcSmoothCoords[(endCount - 1) * 3 + 2]
+                  ) < capClearRadius
+                ) {
+                  endCount--;
+                }
+              }
+
+              if (firstOut >= 0 && endCount - firstOut >= 2) {
                 let sIdx = firstOut;
                 if (firstOut > 0) {
                   const [bx, by, bz] = findCapsuleBoundaryPoint(
@@ -2532,19 +2485,43 @@ export function BoosterViewport3D({
                 }
                 predArcLine.visible = predArcRibbon.updateFromPolyline(
                   predArcSmoothCoords,
-                  smoothCount,
+                  endCount,
                   sIdx
                 );
+                const lastIdx = (endCount - 1) * 3;
+                predEndLocal.set(
+                  predArcSmoothCoords[lastIdx],
+                  predArcSmoothCoords[lastIdx + 1],
+                  predArcSmoothCoords[lastIdx + 2]
+                );
+                predHasImpact = !orb.isClosedOrbit && Boolean(orb.impactThree);
               } else {
                 predArcLine.visible = false;
+                predHasImpact = false;
               }
             } else {
               predArcLine.visible = false;
+              predHasImpact = false;
             }
-            apogeeMarker.visible = false;
-            apogeeSmoothInit = false;
-            impactRing.visible = false;
-            predHasImpact = false;
+
+            const curAltKepler =
+              isTrackingStage2 && uStageNow ? (uStageNow.altitude_m ?? 0) : latest.pose.z;
+            if (!orb.isClosedOrbit && orb.apoapsisThree && orb.apoapsisAltM > curAltKepler + 400) {
+              apogeeTargetPos.set(
+                orb.apoapsisThree[0],
+                orb.apoapsisThree[1],
+                orb.apoapsisThree[2]
+              );
+              if (!apogeeSmoothInit) {
+                apogeeMarker.position.copy(apogeeTargetPos);
+                apogeeSmoothInit = true;
+              }
+              apogeeMarker.visible = true;
+            } else {
+              apogeeMarker.visible = false;
+              apogeeSmoothInit = false;
+            }
+            impactRing.visible = predArcLine.visible && predHasImpact;
           } else if (latest.pose.agl_m > 1.2 || speed > 1.5) {
             const pred = predictBallisticArcEnu(
               latest.pose.x,
@@ -2698,7 +2675,7 @@ export function BoosterViewport3D({
           );
           apogeeMarker.scale.setScalar(apScale);
         }
-        if (!isTrackingStage2 && predArcLine.visible && predHasImpact) {
+        if (!isTrackingStage2 && latest.pose.z <= 100_000 && predArcLine.visible && predHasImpact) {
           impactRing.visible = true;
           impactRing.position.copy(smoothPos).add(predEndLocal);
           impactRing.position.y = Math.max(

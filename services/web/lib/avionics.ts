@@ -318,3 +318,182 @@ export function predictBallisticArcEnu(
     impactEnu,
   };
 }
+
+const EARTH_MU_M3PS2 = 3.986004418e14;
+
+export interface TwoBodyOrbitPrediction {
+  /** Predicted Keplerian trajectory points in Three.js Y-up world coordinates `(x, y, z)`. */
+  pointsThree: Array<[number, number, number]>;
+  /** True when periapsis clears Earth's surface (`periapsisAltM > 1 km`) and the orbit closes 360°. */
+  isClosedOrbit: boolean;
+  /** Osculating apoapsis altitude above spherical Earth surface (m). */
+  apoapsisAltM: number;
+  /** Osculating periapsis altitude above spherical Earth surface (m). */
+  periapsisAltM: number;
+  /** Osculating apoapsis position in Three.js world coordinates (if elliptical & ahead). */
+  apoapsisThree: [number, number, number] | null;
+  /** Predicted spherical-Earth surface impact position in Three.js world coordinates, or `null` if orbital. */
+  impactThree: [number, number, number] | null;
+}
+
+/**
+ * Analytical Two-Body Keplerian orbital propagator in Three.js Y-up world coordinates
+ * around Earth's spherical center `(0, -EARTH_RADIUS_M, 0)`.
+ *
+ * - For suborbital high-altitude trajectories (`periapsis <= surface`), propagates the exact
+ *   osculating Keplerian ellipse forward to spherical-Earth surface impact.
+ * - For orbital trajectories (`periapsis > 1 km`, e.g. Stage 2 300 km LEO), propagates the
+ *   full 360° (`2π`) closed conic ring wrapping completely around the Earth!
+ */
+export function propagateTwoBodyOrbitThree(
+  posThree: readonly [number, number, number],
+  velThree: readonly [number, number, number],
+  steps = 180,
+  earthCenterY = -EARTH_RADIUS_M
+): TwoBodyOrbitPrediction {
+  const rx = posThree[0];
+  const ry = posThree[1] - earthCenterY;
+  const rz = posThree[2];
+  const rMag = Math.hypot(rx, ry, rz);
+
+  const vx = velThree[0];
+  const vy = velThree[1];
+  const vz = velThree[2];
+  const vMag = Math.hypot(vx, vy, vz);
+
+  const curAlt = Math.max(0, rMag - EARTH_RADIUS_M);
+  if (rMag < EARTH_RADIUS_M * 0.5 || vMag < 1.0) {
+    return {
+      pointsThree: [[posThree[0], posThree[1], posThree[2]]],
+      isClosedOrbit: false,
+      apoapsisAltM: curAlt,
+      periapsisAltM: curAlt,
+      apoapsisThree: null,
+      impactThree: null,
+    };
+  }
+
+  // Specific angular momentum h = r x v
+  const hx = ry * vz - rz * vy;
+  const hy = rz * vx - rx * vz;
+  const hz = rx * vy - ry * vx;
+  const hMag = Math.hypot(hx, hy, hz);
+
+  // Guard purely vertical/radial flight (h ~ 0) so we never divide by zero
+  if (hMag < 1e-2 * rMag) {
+    return {
+      pointsThree: [[posThree[0], posThree[1], posThree[2]]],
+      isClosedOrbit: false,
+      apoapsisAltM: curAlt,
+      periapsisAltM: -EARTH_RADIUS_M,
+      apoapsisThree: null,
+      impactThree: null,
+    };
+  }
+
+  // Eccentricity vector e = (v x h) / mu - r / |r|
+  const vhx = vy * hz - vz * hy;
+  const vhy = vz * hx - vx * hz;
+  const vhz = vx * hy - vy * hx;
+  const ex = vhx / EARTH_MU_M3PS2 - rx / rMag;
+  const ey = vhy / EARTH_MU_M3PS2 - ry / rMag;
+  const ez = vhz / EARTH_MU_M3PS2 - rz / rMag;
+  const e = Math.hypot(ex, ey, ez);
+
+  const p = (hMag * hMag) / EARTH_MU_M3PS2;
+  const rp = p / (1 + e);
+  const periapsisAltM = rp - EARTH_RADIUS_M;
+  const ra = e < 0.9995 ? p / Math.max(1e-6, 1 - e) : Infinity;
+  const apoapsisAltM = Number.isFinite(ra) ? ra - EARTH_RADIUS_M : Infinity;
+
+  // Orthonormal perifocal basis (P = periapsis unit vector, Q = h_hat x P along prograde motion)
+  const hUx = hx / hMag;
+  const hUy = hy / hMag;
+  const hUz = hz / hMag;
+  let px: number;
+  let py: number;
+  let pz: number;
+  if (e > 1e-5) {
+    px = ex / e;
+    py = ey / e;
+    pz = ez / e;
+  } else {
+    px = rx / rMag;
+    py = ry / rMag;
+    pz = rz / rMag;
+  }
+  const qx = hUy * pz - hUz * py;
+  const qy = hUz * px - hUx * pz;
+  const qz = hUx * py - hUy * px;
+
+  const nu0 = Math.atan2(rx * qx + ry * qy + rz * qz, rx * px + ry * py + rz * pz);
+  const twoPi = Math.PI * 2;
+  const nu0Pos = ((nu0 % twoPi) + twoPi) % twoPi;
+
+  const isClosedOrbit = e < 0.999 && periapsisAltM > 1_000;
+  let deltaNuMax = twoPi;
+  let hasImpact = false;
+
+  if (!isClosedOrbit) {
+    if (periapsisAltM <= 1_000 && e > 1e-5) {
+      // Exact descending surface crossing r(nu) = EARTH_RADIUS_M -> nuImp = 2*pi - acos((p/R - 1)/e)
+      const cosNuImp = Math.max(-1, Math.min(1, (p / EARTH_RADIUS_M - 1) / e));
+      const alpha = Math.acos(cosNuImp);
+      const nuImp = twoPi - alpha;
+      deltaNuMax = nu0Pos < nuImp ? nuImp - nu0Pos : 0;
+      hasImpact = deltaNuMax > 1e-5;
+    } else if (e >= 0.999) {
+      // Hyperbolic escape: propagate smoothly toward outgoing asymptote
+      const nuAsymp = Math.acos(Math.max(-1, Math.min(1, -1 / e))) - 0.14;
+      deltaNuMax = Math.max(0.05, Math.min(2.2, nuAsymp - nu0));
+    }
+  }
+
+  const evalOrbitAtNu = (nu: number): [number, number, number] => {
+    const denom = Math.max(1e-5, 1 + e * Math.cos(nu));
+    const r = p / denom;
+    const cn = Math.cos(nu);
+    const sn = Math.sin(nu);
+    return [
+      r * (cn * px + sn * qx),
+      earthCenterY + r * (cn * py + sn * qy),
+      r * (cn * pz + sn * qz),
+    ];
+  };
+
+  const safeSteps = Math.max(16, steps);
+  const pointsThree: Array<[number, number, number]> = [];
+  pointsThree.push([posThree[0], posThree[1], posThree[2]]);
+
+  if (deltaNuMax > 1e-5) {
+    for (let k = 1; k <= safeSteps; k++) {
+      if (k === safeSteps && isClosedOrbit) {
+        pointsThree.push([posThree[0], posThree[1], posThree[2]]);
+      } else {
+        const nu = nu0 + (k / safeSteps) * deltaNuMax;
+        pointsThree.push(evalOrbitAtNu(nu));
+      }
+    }
+  }
+
+  // Apoapsis lies at nu = PI; report it when elliptical and ahead of current true anomaly
+  let apoapsisThree: [number, number, number] | null = null;
+  if (e < 0.999 && Number.isFinite(ra)) {
+    const distToApo = ((Math.PI - nu0Pos) + twoPi) % twoPi;
+    if (isClosedOrbit || distToApo < deltaNuMax) {
+      apoapsisThree = evalOrbitAtNu(Math.PI);
+    }
+  }
+
+  const impactThree =
+    hasImpact && pointsThree.length > 1 ? pointsThree[pointsThree.length - 1] : null;
+
+  return {
+    pointsThree,
+    isClosedOrbit,
+    apoapsisAltM,
+    periapsisAltM,
+    apoapsisThree,
+    impactThree,
+  };
+}

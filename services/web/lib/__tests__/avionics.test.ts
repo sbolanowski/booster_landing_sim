@@ -11,6 +11,7 @@ import {
   enuToThreeCoords,
   normalizeHeadingDeg,
   predictBallisticArcEnu,
+  propagateTwoBodyOrbitThree,
   wrapSignedAngleDeg,
 } from "@/lib/avionics";
 import { replayRowToTelemetryFrame, type ReplayRow } from "@/lib/contracts";
@@ -118,6 +119,35 @@ describe("aerospace avionics coordinate and heading math", () => {
       expect(arc.pointsEnu[i][2]).toBeLessThanOrEqual(arc.pointsEnu[i - 1][2]);
       expect(arc.pointsEnu[i][2]).toBeGreaterThanOrEqual(0.359);
     }
+  });
+
+  it("closes a full 360-degree Keplerian ring around spherical Earth at 300 km LEO", () => {
+    const altM = 300_000;
+    const r = 6_371_000 + altM;
+    const vCirc = Math.sqrt(3.986004418e14 / r); // ~7725.8 m/s
+    const orb = propagateTwoBodyOrbitThree([0, altM, 0], [vCirc, 0, 0], 180);
+
+    expect(orb.isClosedOrbit).toBe(true);
+    expect(orb.impactThree).toBeNull();
+    expect(orb.periapsisAltM).toBeCloseTo(altM, -2);
+    expect(orb.apoapsisAltM).toBeCloseTo(altM, -2);
+    expect(orb.pointsThree.length).toBe(181);
+    // Final point closes hermetically back onto start point after wrapping 360° around Earth
+    const first = orb.pointsThree[0];
+    const last = orb.pointsThree[orb.pointsThree.length - 1];
+    expect(Math.hypot(last[0] - first[0], last[1] - first[1], last[2] - first[2])).toBeLessThan(1e-3);
+    // Opposite side of Earth (~180° around) sits at y ≈ -2*R_E - altM
+    const opp = orb.pointsThree[90];
+    expect(opp[1]).toBeLessThan(-12_700_000);
+  });
+
+  it("truncates suborbital high-altitude Keplerian ellipses cleanly at Earth's surface", () => {
+    const orb = propagateTwoBodyOrbitThree([0, 180_000, 0], [3200, 400, 0], 120);
+    expect(orb.isClosedOrbit).toBe(false);
+    expect(orb.impactThree).not.toBeNull();
+    const imp = orb.impactThree!;
+    const rImp = Math.hypot(imp[0], imp[1] + 6_371_000, imp[2]);
+    expect(rImp).toBeCloseTo(6_371_000, -2);
   });
 });
 
