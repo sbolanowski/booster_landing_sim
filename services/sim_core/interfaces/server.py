@@ -28,6 +28,10 @@ from sim_core.infrastructure.mujoco.environment_models import (
     ASDS_OCISLY_CENTER_X_M,
     ASDS_OCISLY_CENTER_Y_M,
 )
+from sim_core.infrastructure.native_physics import (
+    cpp_worker_threads,
+    is_cpp_physics_available,
+)
 from sim_core.infrastructure.storage import ParquetEpisodeStore
 from sim_core.infrastructure.vision import OpenCvPadDetector
 from sim_core.interfaces.serialization import (
@@ -246,6 +250,8 @@ def create_sim_core_app() -> FastAPI:
             "mode": snap.mode.value,
             "reentry_phase": snap.reentry_phase.value,
             "physics_idle": runtime.is_physics_idle,
+            "cpp_physics_active": is_cpp_physics_available(),
+            "cpp_worker_threads": cpp_worker_threads(),
         }
 
     @app.get("/internal/state")
