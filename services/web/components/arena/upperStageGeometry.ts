@@ -551,8 +551,10 @@ export function buildUpperStageAssembly(
     new THREE.Vector2(0.06, 13.6),
   ];
 
+  // phiStart = 0, phiLength = PI places the right half-shell strictly in the +X hemisphere
+  // (x >= 0, z in [-r, +r]); rotating the left half by PI around Y places it strictly in -X.
   const fairingHalfGeom = trackGeom(
-    new THREE.LatheGeometry(fairingProfile, 24, -Math.PI * 0.5, Math.PI)
+    new THREE.LatheGeometry(fairingProfile, 24, 0, Math.PI)
   );
 
   const fairingRightPivot = new THREE.Group();
@@ -616,19 +618,19 @@ export function buildUpperStageAssembly(
         mvacPlume.scale.set(0.85 + 0.25 * th, (0.55 + 0.55 * th) * jit, 0.85 + 0.25 * th);
       }
 
-      // Smoothly split & tumble the two composite fairing halves cleanly away in vacuum
+      // Smoothly split & tumble the two composite fairing halves cleanly outward (+/-X) in vacuum
       const f = Math.max(0, Math.min(1, fairingSepProgress));
       const fairingVisible = f < 0.985;
       fairingLeftPivot.visible = fairingVisible;
       fairingRightPivot.visible = fairingVisible;
       if (fairingVisible) {
-        const lateralShift = f * f * 44.0 + f * 4.5;
-        const aftDrop = f * f * 28.0 + f * 2.0;
-        const tiltOut = f * 1.65;
+        const lateralShift = f * 10.5 + f * f * 48.0;
+        const aftDrop = f * f * 26.0 + f * 1.2;
+        const tiltOut = f * 1.45;
         fairingRightPivot.position.set(lateralShift, tankH - 0.15 - aftDrop, 0);
-        fairingRightPivot.rotation.set(0.18 * f, 0, -tiltOut);
+        fairingRightPivot.rotation.set(0.08 * f, 0, -tiltOut);
         fairingLeftPivot.position.set(-lateralShift, tankH - 0.15 - aftDrop, 0);
-        fairingLeftPivot.rotation.set(-0.18 * f, 0, tiltOut);
+        fairingLeftPivot.rotation.set(-0.08 * f, 0, tiltOut);
         fairingMat.opacity = f > 0.82 ? Math.max(0, 1.0 - (f - 0.82) / 0.165) : 1.0;
       }
 
