@@ -107,6 +107,20 @@ function upperStageToThreeCoords(
 }
 
 /**
+ * Resolve a telemetry frame's Three.js world position for the currently selected broadcast
+ * stream (`stage1` Booster RTLS vs `stage2` 300 km LEO Upper Stage).
+ */
+function framePointThreeForStream(
+  f: TelemetryFrame,
+  stream: MissionStreamMode
+): [number, number, number] {
+  if (stream === "stage2" && f.upper_stage?.present) {
+    return upperStageToThreeCoords(f.upper_stage);
+  }
+  return enuToThreeCurvedCoords(f.pose.x, f.pose.y, f.pose.z);
+}
+
+/**
  * Map World ENU coordinates (x=East, y=North, z=Up) to Three.js Y-Up scene coordinates
  * conformed smoothly onto the spherical Earth surface (`R = 6,371 km`) so landings at
  * LZ-1 (`x=0`) AND offshore ASDS OCISLY (`x=+120 km`) rest flush on Earth's surface.
@@ -561,12 +575,13 @@ export function BoosterViewport3D({
   showUpperStageRef.current = showUpperStageCam;
   activeStreamRef.current = activeStream;
 
-  // Persistent episode trajectory accumulator (strictly monotonic, deduplicated >= 1.5 m)
+  // Persistent episode trajectory accumulator in Three.js world coordinates (strictly monotonic)
   const persistentTrailRef = useRef<{
     runId: string;
+    stream: MissionStreamMode;
     lastSimTime: number;
     points: Array<[number, number, number, number]>;
-  }>({ runId: "", lastSimTime: -1, points: [] });
+  }>({ runId: "", stream: "stage1", lastSimTime: -1, points: [] });
 
   useEffect(() => {
     cameraModeRef.current = cameraMode;
@@ -574,19 +589,19 @@ export function BoosterViewport3D({
 
   const buildSpacedPoints = (
     frames: TelemetryFrame[],
-    activeLen: number
+    activeLen: number,
+    stream: MissionStreamMode
   ): Array<[number, number, number, number]> => {
     const out: Array<[number, number, number, number]> = [];
     const end = Math.min(frames.length, activeLen);
     const start = Math.max(0, end - TRAIL_MAX_POINTS);
+    const minStep = stream === "stage2" ? 4.0 : 1.5;
     for (let i = start; i < end; i++) {
       const f = frames[i];
+      const [tx, ty, tz] = framePointThreeForStream(f, stream);
       const prev = out[out.length - 1];
-      if (
-        !prev ||
-        Math.hypot(f.pose.x - prev[0], f.pose.y - prev[1], f.pose.z - prev[2]) >= 1.5
-      ) {
-        out.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
+      if (!prev || Math.hypot(tx - prev[0], ty - prev[1], tz - prev[2]) >= minStep) {
+        out.push([tx, ty, tz, f.sim_time_s]);
       }
     }
     return out;
@@ -604,6 +619,7 @@ export function BoosterViewport3D({
       const lastFrame = trail[effectiveTrailLen - 1];
       const needsFullRebuild =
         lastFrame.run_id !== acc.runId ||
+        activeStream !== acc.stream ||
         lastFrame.sim_time_s < acc.lastSimTime - 0.15 ||
         lastFrame.sim_time_s > acc.lastSimTime + 1.5 ||
         acc.points.length <= 1;
@@ -611,11 +627,13 @@ export function BoosterViewport3D({
       if (needsFullRebuild) {
         persistentTrailRef.current = {
           runId: lastFrame.run_id,
+          stream: activeStream,
           lastSimTime: lastFrame.sim_time_s,
-          points: buildSpacedPoints(trail, effectiveTrailLen),
+          points: buildSpacedPoints(trail, effectiveTrailLen, activeStream),
         };
       } else if (lastFrame.sim_time_s > acc.lastSimTime) {
         const pts = acc.points;
+        const minStep = activeStream === "stage2" ? 4.0 : 1.5;
         // Scan backward to find first frame newer than acc.lastSimTime (O(delta) instead of O(N))
         let startIdx = effectiveTrailLen - 1;
         while (startIdx > 0 && trail[startIdx - 1].sim_time_s > acc.lastSimTime) {
@@ -624,13 +642,11 @@ export function BoosterViewport3D({
         for (let i = startIdx; i < effectiveTrailLen; i++) {
           const f = trail[i];
           if (f.sim_time_s <= acc.lastSimTime) continue;
+          const [tx, ty, tz] = framePointThreeForStream(f, activeStream);
           const last = pts[pts.length - 1];
-          if (
-            !last ||
-            Math.hypot(f.pose.x - last[0], f.pose.y - last[1], f.pose.z - last[2]) >= 1.5
-          ) {
+          if (!last || Math.hypot(tx - last[0], ty - last[1], tz - last[2]) >= minStep) {
             if (pts.length < TRAIL_MAX_POINTS) {
-              pts.push([f.pose.x, f.pose.y, f.pose.z, f.sim_time_s]);
+              pts.push([tx, ty, tz, f.sim_time_s]);
             }
           }
         }
@@ -640,33 +656,29 @@ export function BoosterViewport3D({
     }
 
     if (!telemetry) return;
+    const [tx, ty, tz] = framePointThreeForStream(telemetry, activeStream);
     if (
       telemetry.run_id !== acc.runId ||
+      activeStream !== acc.stream ||
       telemetry.sim_time_s < acc.lastSimTime - 0.15 ||
       (telemetry.sim_time_s < 0.15 && acc.points.length > 5)
     ) {
       acc.runId = telemetry.run_id;
+      acc.stream = activeStream;
       acc.lastSimTime = telemetry.sim_time_s;
-      acc.points = [[telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]];
+      acc.points = [[tx, ty, tz, telemetry.sim_time_s]];
       return;
     }
 
     acc.lastSimTime = telemetry.sim_time_s;
     const pts = acc.points;
     const last = pts[pts.length - 1];
-    if (
-      !last ||
-      Math.hypot(
-        telemetry.pose.x - last[0],
-        telemetry.pose.y - last[1],
-        telemetry.pose.z - last[2]
-      ) >= 1.5
-    ) {
+    if (!last || Math.hypot(tx - last[0], ty - last[1], tz - last[2]) >= 1.5) {
       if (pts.length < TRAIL_MAX_POINTS) {
-        pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]);
+        pts.push([tx, ty, tz, telemetry.sim_time_s]);
       }
     }
-  }, [telemetry, trail, effectiveTrailLen]);
+  }, [telemetry, trail, effectiveTrailLen, activeStream]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1715,6 +1727,7 @@ export function BoosterViewport3D({
     scene.add(plannedTrajLine);
     let lastPlannedRunId = "";
     let lastPlannedCount = -1;
+    let lastPlannedStream: MissionStreamMode = activeStreamRef.current;
     const plannedRawCoords = new Float32Array((TRAIL_MAX_POINTS + 4) * 3);
     const plannedSmoothCoords = new Float32Array(9000 * 3);
     const predArcRawCoords = new Float32Array((PREDICTED_ARC_MAX_POINTS + 3) * 3);
@@ -1786,22 +1799,30 @@ export function BoosterViewport3D({
     const toQuat = new THREE.Quaternion();
     let interpStartMs = performance.now();
     let interpDurationMs = 55;
+    let fromSimTimeS = 0;
+    let toSimTimeS = 0;
+    let smoothSimTimeS = 0;
     let lastPacketSeq = -1;
     let lastPacketSimTime = -1;
     let lastPacketRecvMs = performance.now();
     let lastFrameMs = performance.now();
 
-    // Synchronized 60 FPS Stage-1-relative interpolation for Stage 2 + Fairing + Payload
-    // (eliminates high-speed 2,200 m/s 10 Hz snapping/ghosting completely!)
+    // Synchronized 60 FPS direct world-space interpolation for Stage 2 + Fairing + Payload
+    // (decoupled from Stage 1's RTLS accelerations for silky-smooth orbital flight & fairing sep)
     let s2InterpInit = false;
-    const s2FromRel = new THREE.Vector3();
-    const s2ToRel = new THREE.Vector3();
-    const s2SmoothRel = new THREE.Vector3();
+    const s2FromPos = new THREE.Vector3();
+    const s2ToPos = new THREE.Vector3();
+    const s2SmoothPos = new THREE.Vector3();
+    const s2VelTmp = new THREE.Vector3();
     const s2FromQuat = new THREE.Quaternion();
     const s2ToQuat = new THREE.Quaternion();
     const s2SmoothQuat = new THREE.Quaternion();
     const s2RawPosTmp = new THREE.Vector3();
     const s2RawQuatTmp = new THREE.Quaternion();
+    const s2OrbRVecTmp = new THREE.Vector3();
+    const s2OrbUnitRTmp = new THREE.Vector3();
+    const s2OrbUnitTTmp = new THREE.Vector3();
+    const s2OrbPtTmp = new THREE.Vector3();
     let s2FromMvac = 0;
     let s2ToMvac = 0;
     let s2SmoothMvac = 0;
@@ -1827,13 +1848,16 @@ export function BoosterViewport3D({
     const predEndLocal = new THREE.Vector3();
     let predHasImpact = false;
 
-    // Stable per-run anchor so historical Line2 vertices NEVER tremble/shimmer on tick!
+    // Stable per-run/stream anchor so historical Line2 vertices NEVER tremble/shimmer on tick!
     let trailAnchorInit = false;
     let trailAnchorRunId = "";
+    let trailAnchorStream: MissionStreamMode = activeStreamRef.current;
     const trailOrigin = new THREE.Vector3();
     const trailLastHistLocal = new THREE.Vector3();
     let trailHasHistEnd = false;
     const rawPos = new THREE.Vector3();
+    let lastPredStream: MissionStreamMode = activeStreamRef.current;
+    let lastTrailStream: MissionStreamMode = activeStreamRef.current;
 
     // Free-orbit & free-zoom delta-tracking + altitude-adaptive pad-oriented Follow state
     let followInitialized = false;
@@ -1918,6 +1942,9 @@ export function BoosterViewport3D({
             fromQuat.set(tx, ty, tz, tw).normalize();
             toQuat.copy(fromQuat);
             smoothQuat.copy(fromQuat);
+            fromSimTimeS = latest.sim_time_s;
+            toSimTimeS = latest.sim_time_s;
+            smoothSimTimeS = latest.sim_time_s;
             interpStartMs = nowMs;
             interpDurationMs = 50;
             smoothInitialized = true;
@@ -1925,14 +1952,14 @@ export function BoosterViewport3D({
             apogeeSmoothInit = false;
             lastPredSeq = -1;
 
-            // Snap Stage 2 relative interpolation state cleanly on seek/reset
+            // Snap Stage 2 world-space interpolation state cleanly on seek/reset
             const uReset = latest.upper_stage;
             if (uReset?.present && !uReset.attached) {
               const [ux, uy, uz] = upperStageToThreeCoords(uReset);
-              s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
-              s2FromRel.copy(s2RawPosTmp);
-              s2ToRel.copy(s2RawPosTmp);
-              s2SmoothRel.copy(s2RawPosTmp);
+              s2RawPosTmp.set(ux, uy, uz);
+              s2FromPos.copy(s2RawPosTmp);
+              s2ToPos.copy(s2RawPosTmp);
+              s2SmoothPos.copy(s2RawPosTmp);
               const [uqx, uqy, uqz, uqw] = enuQuaternionToThree(
                 uReset.qw,
                 uReset.qx,
@@ -1975,8 +2002,9 @@ export function BoosterViewport3D({
               hp00 * fromPos.z + hp10 * fromTan.z + hp01 * toPos.z + hp11 * toTan.z
             );
             smoothQuat.slerpQuaternions(fromQuat, toQuat, tPrev);
+            smoothSimTimeS = fromSimTimeS + (toSimTimeS - fromSimTimeS) * tPrev;
             if (s2InterpInit) {
-              s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, tPrev);
+              s2SmoothPos.lerpVectors(s2FromPos, s2ToPos, tPrev);
               s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, tPrev);
               s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * tPrev;
               s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * tPrev;
@@ -1989,6 +2017,8 @@ export function BoosterViewport3D({
             const effSimDt = Math.max(0.01, Math.min(1.0, simDt > 0 ? simDt : 0.05));
             fromPos.copy(smoothPos);
             toPos.copy(rawPos);
+            fromSimTimeS = smoothSimTimeS;
+            toSimTimeS = latest.sim_time_s;
 
             const chordLen = fromPos.distanceTo(toPos);
             fromTan.copy(prevVelThree).multiplyScalar(effSimDt);
@@ -2002,13 +2032,14 @@ export function BoosterViewport3D({
             fromQuat.copy(smoothQuat);
             toQuat.set(tx, ty, tz, tw).normalize();
             interpStartMs = nowMs;
-            interpDurationMs = Math.max(20, Math.min(240, wallGapMs));
+            const cleanWallGapMs = wallGapMs > 500 ? 100 : wallGapMs;
+            interpDurationMs = Math.max(20, Math.min(240, cleanWallGapMs));
 
-            // Synchronize Stage 2 separation offset to the EXACT same 60 FPS window `t`!
+            // Synchronize Stage 2 direct world-space motion to the EXACT same 60 FPS window `t`!
             const uNext = latest.upper_stage;
             if (uNext?.present && !uNext.attached) {
               const [ux, uy, uz] = upperStageToThreeCoords(uNext);
-              s2RawPosTmp.set(ux, uy, uz).sub(rawPos);
+              s2RawPosTmp.set(ux, uy, uz);
               const [uqx, uqy, uqz, uqw] = enuQuaternionToThree(
                 uNext.qw,
                 uNext.qx,
@@ -2020,7 +2051,7 @@ export function BoosterViewport3D({
               if (!s2InterpInit) {
                 // Exact transition frame `attached -> detached`: start cleanly at Stage 1 interstage!
                 s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-                s2FromRel.copy(s1UpWorld).multiplyScalar(topY);
+                s2FromPos.copy(smoothPos).addScaledVector(s1UpWorld, topY);
                 s2FromQuat.copy(smoothQuat);
                 s2FromMvac = 0;
                 s2FromFairing = 0;
@@ -2028,14 +2059,14 @@ export function BoosterViewport3D({
                 s2FromSolar = 0;
                 s2InterpInit = true;
               } else {
-                s2FromRel.copy(s2SmoothRel);
+                s2FromPos.copy(s2SmoothPos);
                 s2FromQuat.copy(s2SmoothQuat);
                 s2FromMvac = s2SmoothMvac;
                 s2FromFairing = s2SmoothFairing;
                 s2FromSat = s2SmoothSat;
                 s2FromSolar = s2SmoothSolar;
               }
-              s2ToRel.copy(s2RawPosTmp);
+              s2ToPos.copy(s2RawPosTmp);
               s2ToQuat.copy(s2RawQuatTmp);
               s2ToMvac = uNext.mvac_throttle;
               s2ToFairing = uNext.fairing_sep_progress;
@@ -2048,6 +2079,7 @@ export function BoosterViewport3D({
         }
 
         const t = Math.min(1, Math.max(0, (nowMs - interpStartMs) / interpDurationMs));
+        smoothSimTimeS = fromSimTimeS + (toSimTimeS - fromSimTimeS) * t;
         const t2 = t * t;
         const t3 = t2 * t;
         const h00 = 2 * t3 - 3 * t2 + 1;
@@ -2241,12 +2273,85 @@ export function BoosterViewport3D({
         // (Orbital beacon visibility is computed AFTER camera tracking below so high-speed
         //  frame steps in Follow mode never trigger a false blue sphere flash on the booster!)
 
-        // Oriented Booster Clearance Capsule (~1.8 m clean air gap outside the fuselage skin,
-        // interstage top, and Merlin nozzles) so Flown Path & Predicted Arc never overlap the hull.
-        const hullAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-        const capSMin = baseY - nozzleLen + radius;
-        const capSMax = topY - radius;
-        const capClearRadius = radius + 1.8;
+        // Update Full-Stack Upper Stage BEFORE Predicted Arc & Camera Follow so Stage 2 &
+        // Satellite tracking + orbital arcs have zero 1-frame lag when `activeStream === "stage2"`.
+        const uStageNow = latest.upper_stage;
+        let stage2Ready = false;
+        if (uStageNow?.present && smoothInitialized) {
+          upperStageAssembly.group.visible = true;
+          s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+          if (uStageNow.attached) {
+            s2SmoothPos.copy(smoothPos).addScaledVector(s1UpWorld, topY);
+            s2PosTmp.copy(s2SmoothPos);
+            s2SmoothQuat.copy(smoothQuat);
+            s2QuatTmp.copy(smoothQuat);
+            s2VelTmp.copy(currVelThree);
+            s2SmoothMvac = 0;
+            s2SmoothFairing = 0;
+            s2SmoothSat = 0;
+            s2SmoothSolar = 0;
+          } else if (s2InterpInit) {
+            s2SmoothPos.lerpVectors(s2FromPos, s2ToPos, t);
+            s2PosTmp.copy(s2SmoothPos);
+            s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, t);
+            s2QuatTmp.copy(s2SmoothQuat);
+            s2VelTmp.set(uStageNow.vx ?? 0, uStageNow.vz ?? 0, -(uStageNow.vy ?? 0));
+            s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * t;
+            s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * t;
+            s2SmoothSat = s2FromSat + (s2ToSat - s2FromSat) * t;
+            s2SmoothSolar = s2FromSolar + (s2ToSolar - s2FromSolar) * t;
+          } else {
+            const [sx, sy, sz] = upperStageToThreeCoords(uStageNow);
+            s2PosTmp.set(sx, sy, sz);
+            s2SmoothPos.copy(s2PosTmp);
+            const [qtx, qty, qtz, qtw] = enuQuaternionToThree(
+              uStageNow.qw,
+              uStageNow.qx,
+              uStageNow.qy,
+              uStageNow.qz
+            );
+            s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
+            s2VelTmp.set(uStageNow.vx ?? 0, uStageNow.vz ?? 0, -(uStageNow.vy ?? 0));
+            s2SmoothMvac = uStageNow.mvac_throttle;
+            s2SmoothFairing = uStageNow.fairing_sep_progress;
+            s2SmoothSat = uStageNow.sat_deploy_progress ?? 0;
+            s2SmoothSolar = uStageNow.solar_deploy_progress ?? 0;
+          }
+          upperStageAssembly.group.position.copy(s2PosTmp);
+          upperStageAssembly.group.quaternion.copy(s2QuatTmp);
+          upperStageAssembly.update({
+            mvacThrottle: s2SmoothMvac,
+            fairingSepProgress: s2SmoothFairing,
+            satDeployProgress: s2SmoothSat,
+            solarDeployProgress: s2SmoothSolar,
+            timeS: smoothSimTimeS,
+          });
+          s2UpTmp.set(0, 1, 0).applyQuaternion(s2QuatTmp).normalize();
+          s2FocusPos.copy(s2PosTmp).addScaledVector(s2UpTmp, 8.2);
+          if (s2SmoothSat > 0.02) {
+            upperStageAssembly.getSatelliteWorldPosition(s2SatWorldTmp);
+            const satBlend = Math.min(1, s2SmoothSat * 1.45);
+            s2FocusPos.lerp(s2SatWorldTmp, satBlend);
+          }
+          stage2Ready = true;
+        } else {
+          upperStageAssembly.group.visible = false;
+        }
+
+        const isTrackingStage2 = activeStreamRef.current === "stage2" && stage2Ready;
+        if (activeStreamRef.current !== lastActiveStream) {
+          lastActiveStream = activeStreamRef.current;
+          followInitialized = false;
+          followAutoOrient = true;
+          lastPredSeq = -1;
+        }
+
+        // Oriented Clearance Capsule (~1.8-2.2 m clean air gap outside the active vehicle hull)
+        const activeQuatForCap = isTrackingStage2 ? s2QuatTmp : smoothQuat;
+        const hullAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(activeQuatForCap).normalize();
+        const capSMin = isTrackingStage2 ? -3.2 : baseY - nozzleLen + radius;
+        const capSMax = isTrackingStage2 ? 26.5 : topY - radius;
+        const capClearRadius = radius + (isTrackingStage2 ? 2.4 : 1.8);
         const distToBoosterCapsule = (lx: number, ly: number, lz: number): number => {
           const proj = lx * hullAxis.x + ly * hullAxis.y + lz * hullAxis.z;
           const s = Math.max(capSMin, Math.min(capSMax, proj));
@@ -2279,16 +2384,168 @@ export function BoosterViewport3D({
           return [ax + (bx - ax) * tHit, ay + (by - ay) * tHit, az + (bz - az) * tHit];
         };
 
-        // Live Predicted Suborbital / Orbital Ballistic Trajectory Curve (floating-origin anchored!)
+        // Live Predicted Suborbital / Orbital Trajectory Curve (Stage 1 ballistic OR Stage 2 300 km LEO!)
         const orbitVisible = showOrbitRef.current;
+        const curStreamForPred = activeStreamRef.current;
         if (!orbitVisible) {
           predArcLine.visible = false;
           apogeeMarker.visible = false;
           impactRing.visible = false;
           predHasImpact = false;
-        } else if (latest.seq !== lastPredSeq || !predArcLine.visible) {
+        } else if (
+          latest.seq !== lastPredSeq ||
+          curStreamForPred !== lastPredStream ||
+          !predArcLine.visible
+        ) {
           lastPredSeq = latest.seq;
-          if (latest.pose.agl_m > 1.2 || speed > 1.5) {
+          lastPredStream = curStreamForPred;
+
+          if (isTrackingStage2) {
+            // Stage 2 Orbital Forward Arc: exact future orbital trajectory from planned replay
+            // frames + smooth 300 km circular LEO continuation arc curving around spherical Earth!
+            const pFrames = plannedTrajectoryRef.current;
+            const ox = s2PosTmp.x;
+            const oy = s2PosTmp.y;
+            const oz = s2PosTmp.z;
+            let written = 0;
+            let prevX = 0;
+            let prevY = 0;
+            let prevZ = 0;
+            predArcRawCoords[0] = 0;
+            predArcRawCoords[1] = 0;
+            predArcRawCoords[2] = 0;
+            written = 1;
+
+            const maxReplayPts = Math.max(40, PREDICTED_ARC_MAX_POINTS - 48);
+            let startIdx = 0;
+            if (pFrames.length >= 2) {
+              let lo = 0;
+              let hi = pFrames.length - 1;
+              while (lo < hi) {
+                const mid = (lo + hi) >> 1;
+                if (pFrames[mid].sim_time_s < latest.sim_time_s) lo = mid + 1;
+                else hi = mid;
+              }
+              startIdx = lo;
+              const remCount = pFrames.length - startIdx;
+              const stride = Math.max(1, Math.ceil(remCount / maxReplayPts));
+              for (let i = startIdx; i < pFrames.length && written < maxReplayPts; i += stride) {
+                const f = pFrames[i];
+                const [vx, vy, vz] = framePointThreeForStream(f, "stage2");
+                const lx = vx - ox;
+                const ly = vy - oy;
+                const lz = vz - oz;
+                if (Math.hypot(lx - prevX, ly - prevY, lz - prevZ) >= 2.5) {
+                  predArcRawCoords[written * 3] = lx;
+                  predArcRawCoords[written * 3 + 1] = ly;
+                  predArcRawCoords[written * 3 + 2] = lz;
+                  prevX = lx;
+                  prevY = ly;
+                  prevZ = lz;
+                  written++;
+                }
+              }
+              // Ensure final episode orbital frame is included
+              const lastF = pFrames[pFrames.length - 1];
+              const [lvx, lvy, lvz] = framePointThreeForStream(lastF, "stage2");
+              const llx = lvx - ox;
+              const lly = lvy - oy;
+              const llz = lvz - oz;
+              if (
+                written < PREDICTED_ARC_MAX_POINTS - 40 &&
+                Math.hypot(llx - prevX, lly - prevY, llz - prevZ) >= 1.0
+              ) {
+                predArcRawCoords[written * 3] = llx;
+                predArcRawCoords[written * 3 + 1] = lly;
+                predArcRawCoords[written * 3 + 2] = llz;
+                prevX = llx;
+                prevY = lly;
+                prevZ = llz;
+                written++;
+              }
+
+              // Append smooth circular 300 km LEO orbital continuation (~24 deg around Earth)
+              const endU = lastF.upper_stage;
+              if (endU?.present && endU.altitude_m > 120_000) {
+                s2OrbRVecTmp
+                  .set(lvx - earthMesh.position.x, lvy - earthMesh.position.y, lvz - earthMesh.position.z);
+                const orbR = s2OrbRVecTmp.length();
+                if (orbR > EARTH_RADIUS_M) {
+                  s2OrbUnitRTmp.copy(s2OrbRVecTmp).divideScalar(orbR);
+                  s2OrbUnitTTmp.set(endU.vx ?? 1, endU.vz ?? 0, -(endU.vy ?? 0));
+                  s2OrbUnitTTmp.addScaledVector(s2OrbUnitRTmp, -s2OrbUnitTTmp.dot(s2OrbUnitRTmp));
+                  if (s2OrbUnitTTmp.lengthSq() > 1e-6) {
+                    s2OrbUnitTTmp.normalize();
+                    const extSteps = Math.min(36, PREDICTED_ARC_MAX_POINTS - written);
+                    for (let k = 1; k <= extSteps; k++) {
+                      const dAng = (k / extSteps) * 0.42; // ~24 deg circular LEO arc ahead
+                      s2OrbPtTmp
+                        .copy(earthMesh.position)
+                        .addScaledVector(s2OrbUnitRTmp, Math.cos(dAng) * orbR)
+                        .addScaledVector(s2OrbUnitTTmp, Math.sin(dAng) * orbR);
+                      predArcRawCoords[written * 3] = s2OrbPtTmp.x - ox;
+                      predArcRawCoords[written * 3 + 1] = s2OrbPtTmp.y - oy;
+                      predArcRawCoords[written * 3 + 2] = s2OrbPtTmp.z - oz;
+                      written++;
+                    }
+                  }
+                }
+              }
+            }
+
+            if (written >= 2) {
+              const smoothCount = writeCatmullRomCurve(
+                predArcRawCoords,
+                written,
+                predArcSmoothCoords,
+                predArcSmoothMaxPts,
+                2
+              );
+              let firstOut = -1;
+              for (let i = 0; i < smoothCount; i++) {
+                if (
+                  distToBoosterCapsule(
+                    predArcSmoothCoords[i * 3],
+                    predArcSmoothCoords[i * 3 + 1],
+                    predArcSmoothCoords[i * 3 + 2]
+                  ) >= capClearRadius
+                ) {
+                  firstOut = i;
+                  break;
+                }
+              }
+              if (firstOut >= 0 && smoothCount - firstOut >= 2) {
+                let sIdx = firstOut;
+                if (firstOut > 0) {
+                  const [bx, by, bz] = findCapsuleBoundaryPoint(
+                    predArcSmoothCoords[(firstOut - 1) * 3],
+                    predArcSmoothCoords[(firstOut - 1) * 3 + 1],
+                    predArcSmoothCoords[(firstOut - 1) * 3 + 2],
+                    predArcSmoothCoords[firstOut * 3],
+                    predArcSmoothCoords[firstOut * 3 + 1],
+                    predArcSmoothCoords[firstOut * 3 + 2]
+                  );
+                  sIdx = firstOut - 1;
+                  predArcSmoothCoords[sIdx * 3] = bx;
+                  predArcSmoothCoords[sIdx * 3 + 1] = by;
+                  predArcSmoothCoords[sIdx * 3 + 2] = bz;
+                }
+                predArcLine.visible = predArcRibbon.updateFromPolyline(
+                  predArcSmoothCoords,
+                  smoothCount,
+                  sIdx
+                );
+              } else {
+                predArcLine.visible = false;
+              }
+            } else {
+              predArcLine.visible = false;
+            }
+            apogeeMarker.visible = false;
+            apogeeSmoothInit = false;
+            impactRing.visible = false;
+            predHasImpact = false;
+          } else if (latest.pose.agl_m > 1.2 || speed > 1.5) {
             const pred = predictBallisticArcEnu(
               latest.pose.x,
               latest.pose.y,
@@ -2428,10 +2685,10 @@ export function BoosterViewport3D({
             predHasImpact = false;
           }
         }
-        // Keep predicted arc glued to smoothPos & lock impactRing strictly to the exact arc end
+        // Keep predicted arc glued to active vehicle (`s2PosTmp` in Stage 2 stream, `smoothPos` in Stage 1)
         const markerAlpha = 1 - Math.exp(-16 * frameDt);
         if (predArcLine.visible) {
-          predArcLine.position.copy(smoothPos);
+          predArcLine.position.copy(isTrackingStage2 ? s2PosTmp : smoothPos);
         }
         if (apogeeMarker.visible) {
           apogeeMarker.position.lerp(apogeeTargetPos, markerAlpha);
@@ -2441,7 +2698,7 @@ export function BoosterViewport3D({
           );
           apogeeMarker.scale.setScalar(apScale);
         }
-        if (predArcLine.visible && predHasImpact) {
+        if (!isTrackingStage2 && predArcLine.visible && predHasImpact) {
           impactRing.visible = true;
           impactRing.position.copy(smoothPos).add(predEndLocal);
           impactRing.position.y = Math.max(
@@ -2455,79 +2712,6 @@ export function BoosterViewport3D({
           impactRing.scale.setScalar(impScale);
         } else {
           impactRing.visible = false;
-        }
-
-        // Update Full-Stack Upper Stage BEFORE Camera Follow so Stage 2 & Satellite tracking
-        // have zero 1-frame lag when `activeStream === "stage2"`.
-        const uStageNow = latest.upper_stage;
-        let stage2Ready = false;
-        if (uStageNow?.present && smoothInitialized) {
-          upperStageAssembly.group.visible = true;
-          s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-          if (uStageNow.attached) {
-            s2SmoothRel.copy(s1UpWorld).multiplyScalar(topY);
-            s2PosTmp.copy(smoothPos).add(s2SmoothRel);
-            s2SmoothQuat.copy(smoothQuat);
-            s2QuatTmp.copy(smoothQuat);
-            s2SmoothMvac = 0;
-            s2SmoothFairing = 0;
-            s2SmoothSat = 0;
-            s2SmoothSolar = 0;
-          } else if (s2InterpInit) {
-            s2SmoothRel.lerpVectors(s2FromRel, s2ToRel, t);
-            s2PosTmp.copy(smoothPos).add(s2SmoothRel);
-            s2SmoothQuat.slerpQuaternions(s2FromQuat, s2ToQuat, t);
-            s2QuatTmp.copy(s2SmoothQuat);
-            s2SmoothMvac = s2FromMvac + (s2ToMvac - s2FromMvac) * t;
-            s2SmoothFairing = s2FromFairing + (s2ToFairing - s2FromFairing) * t;
-            s2SmoothSat = s2FromSat + (s2ToSat - s2FromSat) * t;
-            s2SmoothSolar = s2FromSolar + (s2ToSolar - s2FromSolar) * t;
-          } else {
-            const [sx, sy, sz] = upperStageToThreeCoords(uStageNow);
-            s2PosTmp.set(sx, sy, sz);
-            const [qtx, qty, qtz, qtw] = enuQuaternionToThree(
-              uStageNow.qw,
-              uStageNow.qx,
-              uStageNow.qy,
-              uStageNow.qz
-            );
-            s2QuatTmp.set(qtx, qty, qtz, qtw).normalize();
-            s2SmoothMvac = uStageNow.mvac_throttle;
-            s2SmoothFairing = uStageNow.fairing_sep_progress;
-            s2SmoothSat = uStageNow.sat_deploy_progress ?? 0;
-            s2SmoothSolar = uStageNow.solar_deploy_progress ?? 0;
-          }
-          upperStageAssembly.group.position.copy(s2PosTmp);
-          upperStageAssembly.group.quaternion.copy(s2QuatTmp);
-          upperStageAssembly.update({
-            mvacThrottle: s2SmoothMvac,
-            fairingSepProgress: s2SmoothFairing,
-            satDeployProgress: s2SmoothSat,
-            solarDeployProgress: s2SmoothSolar,
-            timeS: latest.sim_time_s ?? nowMs * 0.001,
-          });
-          s2UpTmp.set(0, 1, 0).applyQuaternion(s2QuatTmp).normalize();
-          s2FocusPos.copy(s2PosTmp).addScaledVector(s2UpTmp, 8.2);
-          if (s2SmoothSat > 0.02) {
-            upperStageAssembly.getSatelliteWorldPosition(s2SatWorldTmp);
-            const satBlend = Math.min(1, s2SmoothSat * 1.45);
-            s2FocusPos.lerp(s2SatWorldTmp, satBlend);
-          }
-          stage2Ready = true;
-        } else {
-          upperStageAssembly.group.visible = false;
-        }
-
-        const isTrackingStage2 = activeStreamRef.current === "stage2" && stage2Ready;
-        if (activeStreamRef.current !== lastActiveStream) {
-          lastActiveStream = activeStreamRef.current;
-          followInitialized = false;
-          followAutoOrient = true;
-        }
-        if (isTrackingStage2) {
-          predArcLine.visible = false;
-          impactRing.visible = false;
-          apogeeMarker.visible = false;
         }
 
         // Camera Modes: Follow uses exact delta-tracking + altitude-adaptive surface tilt
@@ -2678,18 +2862,19 @@ export function BoosterViewport3D({
         }
 
         // Show elongated yellow directional triangle whenever camera zooms far enough out
-        // (> 520 m) that the 41 m booster becomes small/imperceptible — oriented strictly along
-        // the rocket's 3D nose direction and facing the camera around that axis.
-        const camDistToBooster = camera.position.distanceTo(smoothPos);
+        // (> 520 m) that the active spacecraft (Stage 1 or Stage 2) becomes small/imperceptible.
+        const beaconPos = isTrackingStage2 ? s2PosTmp : smoothPos;
+        const beaconQuat = isTrackingStage2 ? s2QuatTmp : smoothQuat;
+        const camDistToBooster = camera.position.distanceTo(beaconPos);
         if (camDistToBooster > 520) {
           orbitalBeacon.visible = true;
-          orbitalBeacon.position.copy(smoothPos);
+          orbitalBeacon.position.copy(beaconPos);
 
-          markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-          markerToCam.copy(camera.position).sub(smoothPos).normalize();
+          markerNoseDir.set(0, 1, 0).applyQuaternion(beaconQuat).normalize();
+          markerToCam.copy(camera.position).sub(beaconPos).normalize();
           markerRight.crossVectors(markerNoseDir, markerToCam);
           if (markerRight.lengthSq() < 1e-5) {
-            markerRight.set(1, 0, 0).applyQuaternion(smoothQuat);
+            markerRight.set(1, 0, 0).applyQuaternion(beaconQuat);
           }
           markerRight.normalize();
           markerFaceNormal.crossVectors(markerRight, markerNoseDir).normalize();
@@ -2712,37 +2897,61 @@ export function BoosterViewport3D({
       const trailAcc = persistentTrailRef.current;
       const persistedPts = trailAcc.points;
       const count = Math.min(persistedPts.length, TRAIL_MAX_POINTS);
+      const trailIsStage2 = trailAcc.stream === "stage2" && Boolean(telemetryRef.current?.upper_stage?.present);
       if (!showOrbitRef.current || count < 2) {
         trailLine.visible = false;
         trailTipLine.visible = false;
         trailHasHistEnd = false;
         if (count < 2) lastTrailCount = count;
       } else {
-        // Anchor trailOrigin ONCE per run at the active landing pad (LZ-1 or ASDS-01) so
-        // historical points remain bit-for-bit stationary in world space with sub-mm precision!
-        if (!trailAnchorInit || trailAnchorRunId !== trailAcc.runId) {
-          const isAsdsTrail =
-            trailAcc.runId === ASDS_OCISLY_RUN_ID ||
-            telemetryRef.current?.ocean_deck?.target_pad === "ASDS-01";
-          const ax = isAsdsTrail ? ASDS_OCISLY_X_M : 0;
-          const az = isAsdsTrail ? -ASDS_OCISLY_Y_M : 0;
-          trailOrigin.set(ax, earthSurfaceYAt(ax, az, 0), az);
+        const activeTrailPos = trailIsStage2 ? s2PosTmp : smoothPos;
+        const activeTrailQuat = trailIsStage2 ? s2QuatTmp : smoothQuat;
+        const activeTrailVel = trailIsStage2 ? s2VelTmp : currVelThree;
+
+        // Anchor trailOrigin cleanly per (runId, stream); for 300 km LEO Stage 2 quantize
+        // anchor to 50 km grid around Stage 2 so float32 precision stays sub-centimeter even at 3,000 km!
+        const s2QuantX = Math.round(activeTrailPos.x / 50_000) * 50_000;
+        const s2QuantY = Math.round(activeTrailPos.y / 50_000) * 50_000;
+        const s2QuantZ = Math.round(activeTrailPos.z / 50_000) * 50_000;
+        const s2AnchorShifted =
+          trailIsStage2 &&
+          (Math.abs(s2QuantX - trailOrigin.x) > 100 ||
+            Math.abs(s2QuantY - trailOrigin.y) > 100 ||
+            Math.abs(s2QuantZ - trailOrigin.z) > 100);
+
+        if (
+          !trailAnchorInit ||
+          trailAnchorRunId !== trailAcc.runId ||
+          trailAnchorStream !== trailAcc.stream ||
+          s2AnchorShifted
+        ) {
+          if (trailIsStage2) {
+            trailOrigin.set(s2QuantX, s2QuantY, s2QuantZ);
+          } else {
+            const isAsdsTrail =
+              trailAcc.runId === ASDS_OCISLY_RUN_ID ||
+              telemetryRef.current?.ocean_deck?.target_pad === "ASDS-01";
+            const ax = isAsdsTrail ? ASDS_OCISLY_X_M : 0;
+            const az = isAsdsTrail ? -ASDS_OCISLY_Y_M : 0;
+            trailOrigin.set(ax, earthSurfaceYAt(ax, az, 0), az);
+          }
           trailLine.position.copy(trailOrigin);
           trailTipLine.position.copy(trailOrigin);
           trailAnchorInit = true;
           trailAnchorRunId = trailAcc.runId;
+          trailAnchorStream = trailAcc.stream;
           lastTrailCount = -1;
           lastTrailRunId = "";
           trailHasHistEnd = false;
         }
 
-        const boosterLocalX = smoothPos.x - trailOrigin.x;
-        const boosterLocalY = smoothPos.y - trailOrigin.y;
-        const boosterLocalZ = smoothPos.z - trailOrigin.z;
-        const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
-        const tCapSMin = baseY - nozzleLen + radius;
-        const tCapSMax = topY - radius;
-        const tCapClearR = radius + 1.8;
+        const boosterLocalX = activeTrailPos.x - trailOrigin.x;
+        const boosterLocalY = activeTrailPos.y - trailOrigin.y;
+        const boosterLocalZ = activeTrailPos.z - trailOrigin.z;
+        const trailAxis = markerNoseDir.set(0, 1, 0).applyQuaternion(activeTrailQuat).normalize();
+        const tCapSMin = trailIsStage2 ? -3.2 : baseY - nozzleLen + radius;
+        const tCapSMax = trailIsStage2 ? 24.0 : topY - radius;
+        const tCapClearR = radius + (trailIsStage2 ? 2.4 : 1.8);
         const trailDistCap = (lx: number, ly: number, lz: number): number => {
           const dx = lx - boosterLocalX;
           const dy = ly - boosterLocalY;
@@ -2752,18 +2961,17 @@ export function BoosterViewport3D({
           return Math.hypot(dx - trailAxis.x * s, dy - trailAxis.y * s, dz - trailAxis.z * s);
         };
 
-        // Determine the last historical point strictly BEHIND the booster & outside its capsule
-        // so high-speed 4x/8x playback NEVER folds backward onto smoothPos!
-        const velMag = currVelThree.length();
-        const velDirX = velMag > 0.5 ? currVelThree.x / velMag : 0;
-        const velDirY = velMag > 0.5 ? currVelThree.y / velMag : 0;
-        const velDirZ = velMag > 0.5 ? currVelThree.z / velMag : 0;
+        // Determine the last historical point strictly BEHIND the active vehicle & outside its capsule
+        // so high-speed 4x/8x playback NEVER folds backward onto smoothPos/s2PosTmp!
+        const velMag = activeTrailVel.length();
+        const velDirX = velMag > 0.5 ? activeTrailVel.x / velMag : 0;
+        const velDirY = velMag > 0.5 ? activeTrailVel.y / velMag : 0;
+        const velDirZ = velMag > 0.5 ? activeTrailVel.z / velMag : 0;
 
         let committedCount = count;
         if (smoothInitialized) {
           while (committedCount > 0) {
-            const [px, py, pz] = persistedPts[committedCount - 1];
-            const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+            const [vx, vy, vz] = persistedPts[committedCount - 1];
             const lx = vx - trailOrigin.x;
             const ly = vy - trailOrigin.y;
             const lz = vz - trailOrigin.z;
@@ -2782,14 +2990,16 @@ export function BoosterViewport3D({
           }
         }
 
-        // Rebuild immutable historical `trailLine` ONLY when committed history length changes
+        // Rebuild immutable historical `trailLine` ONLY when committed history length or stream changes
         if (
           committedCount !== lastTrailCount ||
           trailAcc.runId !== lastTrailRunId ||
+          trailAcc.stream !== lastTrailStream ||
           (!trailLine.visible && committedCount >= 2)
         ) {
           lastTrailCount = committedCount;
           lastTrailRunId = trailAcc.runId;
+          lastTrailStream = trailAcc.stream;
           lastTrailSimTime = trailAcc.lastSimTime;
 
           if (committedCount >= 2) {
@@ -2798,8 +3008,7 @@ export function BoosterViewport3D({
             let prevY = 0;
             let prevZ = 0;
             for (let i = 0; i < committedCount; i++) {
-              const [px, py, pz] = persistedPts[i];
-              const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+              const [vx, vy, vz] = persistedPts[i];
               const lx = vx - trailOrigin.x;
               const ly = vy - trailOrigin.y;
               const lz = vz - trailOrigin.z;
@@ -2868,8 +3077,7 @@ export function BoosterViewport3D({
             trailLine.visible = false;
             trailHasHistEnd = false;
             if (committedCount === 1) {
-              const [px, py, pz] = persistedPts[0];
-              const [vx, vy, vz] = enuToThreeCurvedCoords(px, py, pz);
+              const [vx, vy, vz] = persistedPts[0];
               trailLastHistLocal.set(vx - trailOrigin.x, vy - trailOrigin.y, vz - trailOrigin.z);
               trailHasHistEnd = true;
             }
@@ -2955,29 +3163,43 @@ export function BoosterViewport3D({
         upperStagePipCam.lookAt(s2LookTarget);
       }
 
-      // Animate LC-39A Strongback Umbilical Tower retraction at Liftoff (T+1.2s -> T+6.0s)
+      // Animate LC-39A Strongback Umbilical Tower retraction smoothly at 60 FPS (T+1.0s -> T+5.8s)
       const isLaunchRun = telemetryRef.current?.run_id === FULL_LAUNCH_RTLS_RUN_ID;
-      const launchT = telemetryRef.current?.sim_time_s ?? 0;
-      const retractFrac = isLaunchRun ? Math.max(0, Math.min(1, (launchT - 1.1) / 4.2)) : 0.15;
+      const rawRetract = isLaunchRun ? Math.max(0, Math.min(1, (smoothSimTimeS - 1.0) / 4.8)) : 0.15;
+      const retractFrac =
+        rawRetract < 0.5
+          ? 4 * rawRetract * rawRetract * rawRetract
+          : 1 - Math.pow(-2 * rawRetract + 2, 3) / 2;
       launchPadAssembly.update(retractFrac, performance.now() * 0.001);
 
-      // Render Magenta Full Planned Trajectory Ribbon (mutually exclusive with Orbit!)
+      // Render Magenta Full Planned Trajectory Ribbon for the ACTIVE stage (mutually exclusive with Orbit!)
       const plannedFrames = plannedTrajectoryRef.current;
+      const plannedStream: MissionStreamMode =
+        activeStreamRef.current === "stage2" &&
+        Boolean(plannedFrames[0]?.upper_stage?.present)
+          ? "stage2"
+          : "stage1";
       if (!showTrajectoryRef.current || plannedFrames.length < 2) {
         plannedTrajLine.visible = false;
       } else {
         const pRunId = plannedFrames[0]?.run_id ?? "";
         const pLen = plannedFrames.length;
-        if (pRunId !== lastPlannedRunId || pLen !== lastPlannedCount || !plannedTrajLine.visible) {
+        if (
+          pRunId !== lastPlannedRunId ||
+          pLen !== lastPlannedCount ||
+          plannedStream !== lastPlannedStream ||
+          !plannedTrajLine.visible
+        ) {
           lastPlannedRunId = pRunId;
           lastPlannedCount = pLen;
-          const isAsdsPlan = pRunId === ASDS_OCISLY_RUN_ID;
+          lastPlannedStream = plannedStream;
+          const isAsdsPlan = pRunId === ASDS_OCISLY_RUN_ID && plannedStream === "stage1";
           const pax = isAsdsPlan ? ASDS_OCISLY_X_M : 0;
           const paz = isAsdsPlan ? -ASDS_OCISLY_Y_M : 0;
           const pay = earthSurfaceYAt(pax, paz, 0);
           plannedTrajLine.position.set(pax, pay, paz);
 
-          // Downsample & deduplicate full planned flight path cleanly
+          // Downsample & deduplicate full planned flight path cleanly for Stage 1 or Stage 2
           const stepStride = Math.max(1, Math.floor(pLen / 900));
           let pw = 0;
           let pPrevX = 0;
@@ -2985,7 +3207,7 @@ export function BoosterViewport3D({
           let pPrevZ = 0;
           for (let i = 0; i < pLen; i += stepStride) {
             const f = plannedFrames[i];
-            const [vx, vy, vz] = enuToThreeCurvedCoords(f.pose.x, f.pose.y, f.pose.z);
+            const [vx, vy, vz] = framePointThreeForStream(f, plannedStream);
             const lx = vx - pax;
             const ly = vy - pay;
             const lz = vz - paz;
@@ -2999,13 +3221,9 @@ export function BoosterViewport3D({
               pw++;
             }
           }
-          // Always include exact final landing point
+          // Always include exact final trajectory point (LZ-1/ASDS landing or 300 km LEO orbital deploy)
           const lastF = plannedFrames[pLen - 1];
-          const [lvx, lvy, lvz] = enuToThreeCurvedCoords(
-            lastF.pose.x,
-            lastF.pose.y,
-            lastF.pose.z
-          );
+          const [lvx, lvy, lvz] = framePointThreeForStream(lastF, plannedStream);
           if (
             pw === 0 ||
             Math.hypot(lvx - pax - pPrevX, lvy - pay - pPrevY, lvz - paz - pPrevZ) >= 0.5
