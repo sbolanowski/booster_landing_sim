@@ -25,6 +25,7 @@ export default function CockpitPage() {
   const [screen, setScreen] = useState<CockpitScreen>("arena");
   const [showBellyPip, setShowBellyPip] = useState(true);
   const [builderOpen, setBuilderOpen] = useState(false);
+  const [targetFps, setTargetFps] = useState<30 | 60>(60);
 
   const isReplayScreen = screen === "replay";
   const live = useLiveStreams(!isReplayScreen);
@@ -97,6 +98,8 @@ export default function CockpitPage() {
         telemetryEncoding={live.telemetryEncoding}
         camWsConnected={live.camWsConnected}
         onOpenMissionBuilder={() => setBuilderOpen(true)}
+        targetFps={targetFps}
+        onToggleTargetFps={() => setTargetFps((fps) => (fps === 60 ? 30 : 60))}
       />
 
       <main className="min-h-0 flex-1 overflow-hidden">
@@ -120,6 +123,7 @@ export default function CockpitPage() {
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
                 liveTelemetryRef={!isReplayScreen ? live.liveTelemetryRef : undefined}
+                targetFps={targetFps}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
@@ -154,6 +158,7 @@ export default function CockpitPage() {
                 cameras={live.cameras}
                 expectedMarkerIds={expectedMarkers}
                 showCameraPipControls={!live.isReplayOnly}
+                targetFps={targetFps}
               />
             </div>
 
@@ -161,6 +166,7 @@ export default function CockpitPage() {
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
                 liveTelemetryRef={!isReplayScreen ? live.liveTelemetryRef : undefined}
+                targetFps={targetFps}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
@@ -193,7 +199,9 @@ export default function CockpitPage() {
           />
         )}
 
-        {screen === "replay" && <ReplayView config={live.config} replay={replay} />}
+        {screen === "replay" && (
+          <ReplayView config={live.config} replay={replay} targetFps={targetFps} />
+        )}
       </main>
 
       <MissionBuilderModal

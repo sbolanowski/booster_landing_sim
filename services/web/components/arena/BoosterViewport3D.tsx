@@ -86,6 +86,8 @@ interface BoosterViewport3DProps {
   /** Active mission broadcast stream (`stage1` Booster RTLS vs `stage2` 300 km Orbital Deploy). */
   activeStream?: MissionStreamMode;
   onSelectStream?: (stream: MissionStreamMode) => void;
+  /** Target WebGL frame rate cap (`60` default, `30` Eco thermal mode). */
+  targetFps?: 30 | 60;
   hideBottomLegend?: boolean;
   bottomOverlay?: ReactNode;
   /** Optional compact control rendered at the far left of the 3D viewport header bar. */
@@ -534,6 +536,7 @@ export function BoosterViewport3D({
   defaultCameraMode = "orbit",
   activeStream = "stage1",
   onSelectStream,
+  targetFps = 60,
   hideBottomLegend = false,
   bottomOverlay = null,
   leftHeaderControl = null,
@@ -566,6 +569,7 @@ export function BoosterViewport3D({
   const showBellyRef = useRef<boolean>(false);
   const showUpperStageRef = useRef<boolean>(false);
   const activeStreamRef = useRef<MissionStreamMode>(activeStream);
+  const targetFpsRef = useRef<30 | 60>(targetFps);
 
   camerasRef.current = cameras;
   plannedTrajectoryRef.current = plannedTrajectory ?? [];
@@ -575,6 +579,7 @@ export function BoosterViewport3D({
   showBellyRef.current = showBellyCam;
   showUpperStageRef.current = showUpperStageCam;
   activeStreamRef.current = activeStream;
+  targetFpsRef.current = targetFps;
 
   // Persistent episode trajectory accumulator in Three.js world coordinates (strictly monotonic)
   const persistentTrailRef = useRef<{
@@ -696,13 +701,15 @@ export function BoosterViewport3D({
     );
     camera.position.set(...VIEWPORT_DEFAULTS.initialCameraPos);
 
-    // Logarithmic depth buffer eliminates z-fighting across 0.35 m -> 65,000 km planet scale
+    // Logarithmic depth buffer eliminates z-fighting across 0.35 m -> 65,000 km planet scale.
+    // Use `powerPreference: "default"` + capped DPR + 2x MSAA to avoid unnecessary Mac GPU heat.
     const renderer = new THREE.WebGLRenderer({
       antialias: true,
       logarithmicDepthBuffer: true,
-      powerPreference: "high-performance",
+      powerPreference: "default",
     });
-    const clampedDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+    let currentDprCap = targetFpsRef.current === 30 ? 1.25 : 1.5;
+    const clampedDpr = Math.min(window.devicePixelRatio || 1, currentDprCap);
     renderer.setPixelRatio(clampedDpr);
     renderer.setSize(container.clientWidth, container.clientHeight);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -711,7 +718,7 @@ export function BoosterViewport3D({
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
 
-    // Lightweight HDR selective bloom pipeline (half-resolution bloom pass, threshold > 1.04)
+    // Lightweight HDR selective bloom pipeline (half-resolution bloom pass, threshold > 1.22)
     // so ONLY HDR flames, Mach shock diamonds, plasma, MVac & beacons bloom — zero white blowout.
     let composer: EffectComposer | null = null;
     let composerTarget: THREE.WebGLRenderTarget | null = null;
@@ -722,7 +729,7 @@ export function BoosterViewport3D({
         const bh = Math.max(1, container.clientHeight);
         composerTarget = new THREE.WebGLRenderTarget(bw, bh, {
           type: THREE.HalfFloatType,
-          samples: 4,
+          samples: 2,
         });
         composer = new EffectComposer(renderer, composerTarget);
         composer.setPixelRatio(clampedDpr);
@@ -1883,6 +1890,8 @@ export function BoosterViewport3D({
     };
     document.addEventListener("visibilitychange", onVisibilityChange);
 
+    let lastAppliedFpsCap: 30 | 60 = targetFpsRef.current;
+
     const animate = () => {
       if (isTabHidden) {
         animId = 0;
@@ -1890,6 +1899,23 @@ export function BoosterViewport3D({
       }
       animId = window.requestAnimationFrame(animate);
       const nowMs = performance.now();
+
+      // Strict FPS frame pacing (60 FPS default / 30 FPS Eco) prevents 120 Hz ProMotion waste!
+      const fpsCap = targetFpsRef.current;
+      if (fpsCap !== lastAppliedFpsCap) {
+        lastAppliedFpsCap = fpsCap;
+        currentDprCap = fpsCap === 30 ? 1.25 : 1.5;
+        const nextDpr = Math.min(window.devicePixelRatio || 1, currentDprCap);
+        renderer.setPixelRatio(nextDpr);
+        if (composer) {
+          composer.setPixelRatio(nextDpr);
+        }
+      }
+      const minFrameMs = 1000 / fpsCap - 1.5;
+      if (nowMs - lastFrameMs < minFrameMs) {
+        return;
+      }
+
       const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 

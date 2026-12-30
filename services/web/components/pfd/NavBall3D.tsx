@@ -10,6 +10,7 @@ interface NavBall3DProps {
   telemetry: TelemetryFrame | null;
   /** Optional full-rate telemetry ref bypassing React HUD throttling for 60 FPS SLERP. */
   liveTelemetryRef?: MutableRefObject<TelemetryFrame | null>;
+  targetFps?: 30 | 60;
   padCenter?: [number, number, number];
   sizePx?: number;
 }
@@ -270,6 +271,7 @@ function projectEnuDirToNavBall(
 export function NavBall3D({
   telemetry,
   liveTelemetryRef,
+  targetFps = 60,
   padCenter = [0, 0, 0],
   sizePx = 320,
 }: NavBall3DProps) {
@@ -280,6 +282,8 @@ export function NavBall3D({
     liveTelemetryRef
   );
   liveTelemetryPropRef.current = liveTelemetryRef;
+  const targetFpsRef = useRef<30 | 60>(targetFps);
+  targetFpsRef.current = targetFps;
   const padCenterRef = useRef<[number, number, number]>(padCenter);
   padCenterRef.current = padCenter;
 
@@ -428,6 +432,10 @@ export function NavBall3D({
       }
       animId = window.requestAnimationFrame(tick);
       const nowMs = performance.now();
+      const minFrameMs = 1000 / targetFpsRef.current - 1.5;
+      if (nowMs - lastFrameMs < minFrameMs) {
+        return;
+      }
       const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 

@@ -21,6 +21,8 @@ interface TopAvionicsBarProps {
   telemetryEncoding?: "msgpack" | "json";
   camWsConnected: boolean;
   onOpenMissionBuilder?: () => void;
+  targetFps?: 30 | 60;
+  onToggleTargetFps?: () => void;
 }
 
 /** Top SpaceX Mission Control bar with LOX/RP-1 propellant gauge, ARM PROPULSION, and FTS caution. */
@@ -37,6 +39,8 @@ export function TopAvionicsBar({
   telemetryEncoding = "msgpack",
   camWsConnected,
   onOpenMissionBuilder,
+  targetFps = 60,
+  onToggleTargetFps,
 }: TopAvionicsBarProps) {
   const isReplayScreen = screen === "replay";
   const propulsionArmed = liveTelemetry?.safety.propulsion_armed ?? false;
@@ -220,6 +224,25 @@ export function TopAvionicsBar({
         >
           Studio →
         </Link>
+
+        {onToggleTargetFps && (
+          <button
+            type="button"
+            onClick={onToggleTargetFps}
+            title={
+              targetFps === 30
+                ? "Eco thermal mode (30 FPS cap) — click to switch to 60 FPS"
+                : "Smooth mode (60 FPS cap) — click to switch to 30 FPS Eco mode"
+            }
+            className={`w-[58px] shrink-0 whitespace-nowrap rounded border px-2 py-1 text-center text-[9.5px] font-extrabold tracking-wider transition ${
+              targetFps === 30
+                ? "border-emerald-400/75 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.3)] hover:bg-emerald-500/30"
+                : "border-neon/65 bg-sapphire/25 text-neon-bright hover:border-neon hover:bg-neon/30 hover:text-white"
+            }`}
+          >
+            {targetFps} FPS
+          </button>
+        )}
       </div>
     </header>
   );

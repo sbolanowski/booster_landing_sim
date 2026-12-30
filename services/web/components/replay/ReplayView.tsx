@@ -12,13 +12,14 @@ import type { ReplayPlayerState } from "@/lib/hooks/useReplayPlayer";
 interface ReplayViewProps {
   config: PublicConfig | null;
   replay: ReplayPlayerState;
+  targetFps?: 30 | 60;
 }
 
 /**
  * Full-screen Replay & Flight Plans layout pairing an animated collapsible left mission
  * panel with a full-height 3D Falcon Twin and SpaceX live webcast bottom overlay.
  */
-export function ReplayView({ config, replay }: ReplayViewProps) {
+export function ReplayView({ config, replay, targetFps = 60 }: ReplayViewProps) {
   const [panelCollapsed, setPanelCollapsed] = useState(false);
   const [activeStream, setActiveStream] = useState<MissionStreamMode>("stage1");
 
@@ -86,6 +87,7 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
           defaultCameraMode="follow"
           activeStream={effectiveStream}
           onSelectStream={hasUpperStage ? setActiveStream : undefined}
+          targetFps={targetFps}
           hideBottomLegend
           className="h-full"
           leftHeaderControl={
