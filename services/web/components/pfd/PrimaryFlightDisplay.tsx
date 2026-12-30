@@ -1,5 +1,7 @@
 "use client";
 
+import type { MutableRefObject } from "react";
+
 import { NavBall3D } from "@/components/pfd/NavBall3D";
 import {
   computeBoosterKinematics,
@@ -14,6 +16,8 @@ import { formatDistanceParts, formatSpeedParts } from "@/lib/units";
 
 interface PrimaryFlightDisplayProps {
   telemetry: TelemetryFrame | null;
+  /** Optional full-rate telemetry ref bypassing React HUD throttling for 60 FPS NavBall3D. */
+  liveTelemetryRef?: MutableRefObject<TelemetryFrame | null>;
   padCenter?: [number, number, number];
   padToleranceM?: number;
   /** Optional commanded throttle percentage `[0, 100]` shown as setpoint notch on the left arc. */
@@ -169,6 +173,7 @@ function annularSectorPath(
  */
 export function PrimaryFlightDisplay({
   telemetry,
+  liveTelemetryRef,
   padCenter = [0, 0, 0],
   padToleranceM = 4.5,
   throttleSetpointPct,
@@ -633,7 +638,12 @@ export function PrimaryFlightDisplay({
             height: `${navH.toFixed(2)}%`,
           }}
         >
-          <NavBall3D telemetry={telemetry} padCenter={padCenter} sizePx={320} />
+          <NavBall3D
+            telemetry={telemetry}
+            liveTelemetryRef={liveTelemetryRef}
+            padCenter={padCenter}
+            sizePx={320}
+          />
         </div>
       </div>
 

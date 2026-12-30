@@ -119,6 +119,7 @@ export default function CockpitPage() {
             <div className="col-span-12 flex min-h-0 flex-col gap-2 overflow-hidden lg:col-span-4">
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
+                liveTelemetryRef={!isReplayScreen ? live.liveTelemetryRef : undefined}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
@@ -159,6 +160,7 @@ export default function CockpitPage() {
             <div className="col-span-12 flex min-h-0 flex-col gap-2 overflow-hidden lg:col-span-4">
               <PrimaryFlightDisplay
                 telemetry={activeTelemetry}
+                liveTelemetryRef={!isReplayScreen ? live.liveTelemetryRef : undefined}
                 padCenter={live.config?.landing_pad.center_m}
                 padToleranceM={live.config?.landing_pad.landing_tolerance_radius_m}
                 throttleSetpointPct={control.effectiveThrottlePct}
