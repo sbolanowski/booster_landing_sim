@@ -1,7 +1,7 @@
 "use client";
 
 import { decode as decodeMsgpack } from "@msgpack/msgpack";
-import { useEffect, useRef, useState } from "react";
+import { type MutableRefObject, useEffect, useRef, useState } from "react";
 
 import { fetchHealth, fetchPublicConfig } from "@/lib/apiClient";
 import {
@@ -17,6 +17,9 @@ import type {
   TelemetryFrame,
 } from "@/lib/contracts";
 
+/** HUD React state commit interval (15 Hz); Three.js reads `liveTelemetryRef` at full WS rate. */
+const HUD_COMMIT_INTERVAL_MS = 66;
+
 export interface LiveStreamsState {
   health: HealthResponse | null;
   config: PublicConfig | null;
@@ -25,6 +28,8 @@ export interface LiveStreamsState {
   telemetryEncoding: "msgpack" | "json";
   camWsConnected: boolean;
   liveTelemetry: TelemetryFrame | null;
+  /** Latest full-rate telemetry frame ref for zero-re-render 60 FPS Three.js consumption. */
+  liveTelemetryRef: MutableRefObject<TelemetryFrame | null>;
   liveHistory: TelemetryFrame[];
   cameras: CameraBundle | null;
 }
@@ -90,6 +95,10 @@ export function useLiveStreams(camerasActive = true): LiveStreamsState {
   const [liveTelemetry, setLiveTelemetry] = useState<TelemetryFrame | null>(null);
   const [liveHistory, setLiveHistory] = useState<TelemetryFrame[]>([]);
   const [cameras, setCameras] = useState<CameraBundle | null>(null);
+  const liveTelemetryRef = useRef<TelemetryFrame | null>(null);
+  const historyRingRef = useRef<TelemetryFrame[]>([]);
+  const lastHudCommitMsRef = useRef<number>(0);
+  const encodingRef = useRef<"msgpack" | "json">("msgpack");
   const activeBlobUrlsRef = useRef<string[]>([]);
   const prevBlobUrlsRef = useRef<string[]>([]);
 
@@ -147,23 +156,53 @@ export function useLiveStreams(camerasActive = true): LiveStreamsState {
       telemWs.onmessage = (event) => {
         try {
           let frame: TelemetryFrame;
+          let enc: "msgpack" | "json";
           if (event.data instanceof ArrayBuffer) {
             frame = decodeMsgpack(new Uint8Array(event.data)) as TelemetryFrame;
-            setTelemetryEncoding("msgpack");
+            enc = "msgpack";
           } else {
             frame = JSON.parse(String(event.data)) as TelemetryFrame;
-            setTelemetryEncoding("json");
+            enc = "json";
           }
-          setLiveTelemetry(frame);
-          setLiveHistory((prev) => {
-            if (prev.length > 0 && prev[prev.length - 1].run_id !== frame.run_id) {
-              return [frame];
-            }
-            const next = [...prev, frame];
-            return next.length > TELEMETRY_HISTORY_MAX_POINTS
-              ? next.slice(next.length - TELEMETRY_HISTORY_MAX_POINTS)
-              : next;
-          });
+          if (enc !== encodingRef.current) {
+            encodingRef.current = enc;
+            setTelemetryEncoding(enc);
+          }
+
+          const prev = liveTelemetryRef.current;
+          liveTelemetryRef.current = frame;
+
+          // Update bounded history ring in-place (zero full-array copy on intermediate packets)
+          const ring = historyRingRef.current;
+          if (ring.length > 0 && ring[ring.length - 1].run_id !== frame.run_id) {
+            ring.length = 0;
+          }
+          ring.push(frame);
+          if (ring.length > TELEMETRY_HISTORY_MAX_POINTS) {
+            ring.splice(0, ring.length - TELEMETRY_HISTORY_MAX_POINTS);
+          }
+
+          // Flush immediately on discrete safety/mode/run changes; otherwise throttle HUD to 15 Hz
+          const nowMs = performance.now();
+          const discreteChange =
+            prev === null ||
+            prev.run_id !== frame.run_id ||
+            prev.mode !== frame.mode ||
+            prev.reentry_phase !== frame.reentry_phase ||
+            prev.recording !== frame.recording ||
+            prev.safety.fts_active !== frame.safety.fts_active ||
+            prev.safety.propulsion_armed !== frame.safety.propulsion_armed ||
+            prev.safety.attitude_override !== frame.safety.attitude_override ||
+            prev.safety.sas_mode !== frame.safety.sas_mode ||
+            prev.surfaces.legs_state !== frame.surfaces.legs_state ||
+            prev.surfaces.grid_fins_state !== frame.surfaces.grid_fins_state ||
+            prev.last_landing?.sim_time_s !== frame.last_landing?.sim_time_s;
+
+          if (discreteChange || nowMs - lastHudCommitMsRef.current >= HUD_COMMIT_INTERVAL_MS) {
+            lastHudCommitMsRef.current = nowMs;
+            setLiveTelemetry(frame);
+            setLiveHistory(ring.slice());
+          }
         } catch {
           // Ignore malformed payloads
         }
@@ -261,6 +300,7 @@ export function useLiveStreams(camerasActive = true): LiveStreamsState {
     telemetryEncoding,
     camWsConnected,
     liveTelemetry,
+    liveTelemetryRef,
     liveHistory,
     cameras,
   };

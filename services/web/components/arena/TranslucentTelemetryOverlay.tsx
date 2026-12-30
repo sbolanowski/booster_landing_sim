@@ -1,5 +1,7 @@
 "use client";
 
+import { memo, useEffect, useRef } from "react";
+
 import { THEME_COLORS } from "@/lib/constants";
 import type { TelemetryFrame } from "@/lib/contracts";
 import { formatSpeedParts } from "@/lib/units";
@@ -23,22 +25,38 @@ interface MiniOverlayChartProps {
   minSpan?: number;
 }
 
-function buildPolyline(values: number[], minVal: number, maxVal: number): string {
-  if (values.length < 2) return "";
-  const w = 220;
-  const h = 44;
+const MINI_W = 220;
+const MINI_H = 44;
+
+function drawSeries(
+  ctx: CanvasRenderingContext2D,
+  values: number[],
+  minVal: number,
+  maxVal: number,
+  color: string,
+  lineWidth: number,
+  alpha: number
+) {
+  if (values.length < 2) return;
   const denomX = Math.max(1, values.length - 1);
   const spanY = Math.max(1e-6, maxVal - minVal);
-  return values
-    .map((val, idx) => {
-      const x = (idx / denomX) * w;
-      const y = h - 3 - ((val - minVal) / spanY) * (h - 6);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    })
-    .join(" ");
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineJoin = "round";
+  ctx.beginPath();
+  for (let i = 0; i < values.length; i++) {
+    const x = (i / denomX) * MINI_W;
+    const y = MINI_H - 3 - ((values[i] - minVal) / spanY) * (MINI_H - 6);
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
-function MiniOverlayChart({
+const MiniOverlayChart = memo(function MiniOverlayChart({
   title,
   primaryLabel,
   primaryValue,
@@ -50,17 +68,75 @@ function MiniOverlayChart({
   secondarySeries,
   minSpan = 1.0,
 }: MiniOverlayChartProps) {
-  const pMin = primarySeries.length > 0 ? Math.min(...primarySeries) : 0;
-  let pMax = primarySeries.length > 0 ? Math.max(...primarySeries) : minSpan;
-  if (pMax - pMin < minSpan) pMax = pMin + minSpan;
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  let pMin = Infinity;
+  let pMax = -Infinity;
+  for (let i = 0; i < primarySeries.length; i++) {
+    const v = primarySeries[i];
+    if (v < pMin) pMin = v;
+    if (v > pMax) pMax = v;
+  }
+  if (!Number.isFinite(pMin)) {
+    pMin = 0;
+    pMax = minSpan;
+  } else if (pMax - pMin < minSpan) {
+    pMax = pMin + minSpan;
+  }
 
   let sMin = 0;
   let sMax = 1;
   if (secondarySeries && secondarySeries.length > 0) {
-    sMin = Math.min(...secondarySeries);
-    sMax = Math.max(...secondarySeries);
+    sMin = Infinity;
+    sMax = -Infinity;
+    for (let i = 0; i < secondarySeries.length; i++) {
+      const v = secondarySeries[i];
+      if (v < sMin) sMin = v;
+      if (v > sMax) sMax = v;
+    }
     if (sMax - sMin < 1.0) sMax = sMin + 1.0;
   }
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const targetW = Math.round(MINI_W * dpr);
+    const targetH = Math.round(MINI_H * dpr);
+    if (canvas.width !== targetW || canvas.height !== targetH) {
+      canvas.width = targetW;
+      canvas.height = targetH;
+    }
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    ctx.save();
+    ctx.scale(dpr, dpr);
+    ctx.clearRect(0, 0, MINI_W, MINI_H);
+
+    ctx.strokeStyle = "rgba(59,130,246,0.16)";
+    ctx.lineWidth = 1;
+    ctx.setLineDash([3, 3]);
+    ctx.beginPath();
+    ctx.moveTo(0, 22);
+    ctx.lineTo(MINI_W, 22);
+    ctx.stroke();
+
+    ctx.strokeStyle = "rgba(59,130,246,0.22)";
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(0, 42);
+    ctx.lineTo(MINI_W, 42);
+    ctx.stroke();
+
+    if (secondarySeries && secondarySeries.length >= 2) {
+      drawSeries(ctx, secondarySeries, sMin, sMax, secondaryColor, 1.4, 0.88);
+    }
+    if (primarySeries.length >= 2) {
+      drawSeries(ctx, primarySeries, pMin, pMax, primaryColor, 1.8, 1.0);
+    }
+    ctx.restore();
+  }, [primarySeries, secondarySeries, pMin, pMax, sMin, sMax, primaryColor, secondaryColor]);
 
   return (
     <div className="rounded-lg border border-sapphire/40 bg-[#040916]/65 px-2.5 py-1.5 backdrop-blur-sm">
@@ -70,27 +146,7 @@ function MiniOverlayChart({
           {primaryLabel} {primaryValue}
         </span>
       </div>
-      <svg viewBox="0 0 220 44" className="my-1 h-[42px] w-full overflow-visible">
-        <line x1="0" y1="22" x2="220" y2="22" stroke="rgba(59,130,246,0.16)" strokeDasharray="3 3" strokeWidth="1" />
-        <line x1="0" y1="42" x2="220" y2="42" stroke="rgba(59,130,246,0.22)" strokeWidth="1" />
-        {secondarySeries && secondarySeries.length >= 2 && (
-          <polyline
-            fill="none"
-            stroke={secondaryColor}
-            strokeWidth="1.4"
-            strokeOpacity="0.88"
-            points={buildPolyline(secondarySeries, sMin, sMax)}
-          />
-        )}
-        {primarySeries.length >= 2 && (
-          <polyline
-            fill="none"
-            stroke={primaryColor}
-            strokeWidth="1.8"
-            points={buildPolyline(primarySeries, pMin, pMax)}
-          />
-        )}
-      </svg>
+      <canvas ref={canvasRef} className="my-1 block h-[42px] w-full" />
       {secondaryLabel && secondaryValue && (
         <div className="flex items-center justify-between font-mono text-[8px] tabular-nums">
           <span className="text-slate-400">
@@ -103,14 +159,14 @@ function MiniOverlayChart({
       )}
     </div>
   );
-}
+});
 
 /**
  * Translucent left-side flight telemetry charts overlay for the 3D Booster Twin viewport.
  * Displays live G-Force & Max-Q, TPS Heatshield Temp & Heat Flux, Speed & Mach, and
  * Merlin Thrust & Propellant with translucent glass opacity so the 3D scene stays visible.
  */
-export function TranslucentTelemetryOverlay({
+export const TranslucentTelemetryOverlay = memo(function TranslucentTelemetryOverlay({
   history,
   telemetry,
   hasBottomBroadcastOverlay = false,
@@ -118,16 +174,26 @@ export function TranslucentTelemetryOverlay({
   const frames = history.length > 0 ? history : telemetry ? [telemetry] : [];
   const latest = telemetry ?? frames[frames.length - 1] ?? null;
 
-  const gSeries = frames.map((f) => f.aerothermal.g_load_axial);
-  const qSeries = frames.map((f) => f.aerothermal.dynamic_pressure_kpa);
-  const tempSeries = frames.map((f) => f.aerothermal.tps_temp_k);
-  const heatSeries = frames.map((f) => f.aerothermal.heat_flux_kwpm2);
-  const speedSeries = frames.map((f) =>
-    Math.hypot(f.velocity.vx, f.velocity.vy, f.velocity.vz)
-  );
-  const machSeries = frames.map((f) => f.aerothermal.mach);
-  const thrustSeries = frames.map((f) => f.propulsion.thrust_kn);
-  const propSeries = frames.map((f) => f.propulsion.propellant_pct);
+  const n = frames.length;
+  const gSeries = new Array<number>(n);
+  const qSeries = new Array<number>(n);
+  const tempSeries = new Array<number>(n);
+  const heatSeries = new Array<number>(n);
+  const speedSeries = new Array<number>(n);
+  const machSeries = new Array<number>(n);
+  const thrustSeries = new Array<number>(n);
+  const propSeries = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const f = frames[i];
+    gSeries[i] = f.aerothermal.g_load_axial;
+    qSeries[i] = f.aerothermal.dynamic_pressure_kpa;
+    tempSeries[i] = f.aerothermal.tps_temp_k;
+    heatSeries[i] = f.aerothermal.heat_flux_kwpm2;
+    speedSeries[i] = Math.hypot(f.velocity.vx, f.velocity.vy, f.velocity.vz);
+    machSeries[i] = f.aerothermal.mach;
+    thrustSeries[i] = f.propulsion.thrust_kn;
+    propSeries[i] = f.propulsion.propellant_pct;
+  }
 
   const curG = latest?.aerothermal.g_load_axial ?? 1.0;
   const curQ = latest?.aerothermal.dynamic_pressure_kpa ?? 0;
@@ -205,4 +271,4 @@ export function TranslucentTelemetryOverlay({
       />
     </aside>
   );
-}
+});

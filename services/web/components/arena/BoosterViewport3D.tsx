@@ -1,6 +1,6 @@
 "use client";
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MutableRefObject, type ReactNode, useEffect, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Line2 } from "three/examples/jsm/lines/Line2.js";
@@ -56,8 +56,12 @@ export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
 
 interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
+  /** Optional full-rate telemetry ref bypassing React HUD throttling for 60 FPS Three.js. */
+  liveTelemetryRef?: MutableRefObject<TelemetryFrame | null>;
   config: PublicConfig | null;
   trail: TelemetryFrame[];
+  /** Active prefix length of `trail` (avoids per-frame `frames.slice(0, idx + 1)` copies). */
+  trailLength?: number;
   /** Full planned mission trajectory frames (used by the magenta Trajectory overlay). */
   plannedTrajectory?: TelemetryFrame[];
   /** Sliding telemetry history window used by the translucent left-side charts overlay. */
@@ -474,8 +478,10 @@ function createLz1CanvasTexture(
  */
 export function BoosterViewport3D({
   telemetry,
+  liveTelemetryRef,
   config,
   trail,
+  trailLength,
   plannedTrajectory,
   history,
   cameras = null,
@@ -501,6 +507,10 @@ export function BoosterViewport3D({
   const cameraModeRef = useRef<CameraMode>(defaultCameraMode);
   const followSnapNonceRef = useRef<number>(0);
   const telemetryRef = useRef<TelemetryFrame | null>(null);
+  const liveTelemetryPropRef = useRef<MutableRefObject<TelemetryFrame | null> | undefined>(
+    liveTelemetryRef
+  );
+  liveTelemetryPropRef.current = liveTelemetryRef;
   const trailRef = useRef<TelemetryFrame[]>([]);
   const plannedTrajectoryRef = useRef<TelemetryFrame[]>([]);
   const camerasRef = useRef<CameraBundle | null>(cameras);
@@ -530,12 +540,14 @@ export function BoosterViewport3D({
   }, [cameraMode]);
 
   const buildSpacedPoints = (
-    frames: TelemetryFrame[]
+    frames: TelemetryFrame[],
+    activeLen: number
   ): Array<[number, number, number, number]> => {
     const out: Array<[number, number, number, number]> = [];
-    const slice = frames.slice(-TRAIL_MAX_POINTS);
-    for (let i = 0; i < slice.length; i++) {
-      const f = slice[i];
+    const end = Math.min(frames.length, activeLen);
+    const start = Math.max(0, end - TRAIL_MAX_POINTS);
+    for (let i = start; i < end; i++) {
+      const f = frames[i];
       const prev = out[out.length - 1];
       if (
         !prev ||
@@ -547,13 +559,16 @@ export function BoosterViewport3D({
     return out;
   };
 
+  const effectiveTrailLen =
+    trailLength !== undefined ? Math.max(0, Math.min(trail.length, trailLength)) : trail.length;
+
   useEffect(() => {
     telemetryRef.current = telemetry;
     trailRef.current = trail;
     const acc = persistentTrailRef.current;
 
-    if (trail.length > 0) {
-      const lastFrame = trail[trail.length - 1];
+    if (effectiveTrailLen > 0) {
+      const lastFrame = trail[effectiveTrailLen - 1];
       const needsFullRebuild =
         lastFrame.run_id !== acc.runId ||
         lastFrame.sim_time_s < acc.lastSimTime - 0.15 ||
@@ -564,16 +579,16 @@ export function BoosterViewport3D({
         persistentTrailRef.current = {
           runId: lastFrame.run_id,
           lastSimTime: lastFrame.sim_time_s,
-          points: buildSpacedPoints(trail),
+          points: buildSpacedPoints(trail, effectiveTrailLen),
         };
       } else if (lastFrame.sim_time_s > acc.lastSimTime) {
         const pts = acc.points;
         // Scan backward to find first frame newer than acc.lastSimTime (O(delta) instead of O(N))
-        let startIdx = trail.length - 1;
+        let startIdx = effectiveTrailLen - 1;
         while (startIdx > 0 && trail[startIdx - 1].sim_time_s > acc.lastSimTime) {
           startIdx--;
         }
-        for (let i = startIdx; i < trail.length; i++) {
+        for (let i = startIdx; i < effectiveTrailLen; i++) {
           const f = trail[i];
           if (f.sim_time_s <= acc.lastSimTime) continue;
           const last = pts[pts.length - 1];
@@ -618,7 +633,7 @@ export function BoosterViewport3D({
         pts.push([telemetry.pose.x, telemetry.pose.y, telemetry.pose.z, telemetry.sim_time_s]);
       }
     }
-  }, [telemetry, trail]);
+  }, [telemetry, trail, effectiveTrailLen]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -1716,7 +1731,10 @@ export function BoosterViewport3D({
       const frameDt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
       lastFrameMs = nowMs;
 
-      const latest = telemetryRef.current;
+      const latest = liveTelemetryPropRef.current?.current ?? telemetryRef.current;
+      if (latest) {
+        telemetryRef.current = latest;
+      }
 
       if (latest) {
         const [rx, ry, rz] = enuToThreeCurvedCoords(latest.pose.x, latest.pose.y, latest.pose.z);

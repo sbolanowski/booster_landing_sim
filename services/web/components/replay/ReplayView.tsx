@@ -63,7 +63,8 @@ export function ReplayView({ config, replay }: ReplayViewProps) {
         <BoosterViewport3D
           telemetry={replay.currentFrame}
           config={config}
-          trail={replay.trailSlice}
+          trail={replay.frames}
+          trailLength={replay.frames.length > 0 ? replay.currentIndex + 1 : 0}
           plannedTrajectory={replay.frames}
           history={replay.historyWindow}
           showCameraPipControls

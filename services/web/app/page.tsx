@@ -146,6 +146,7 @@ export default function CockpitPage() {
             <div className="col-span-12 min-h-0 lg:col-span-8">
               <BoosterViewport3D
                 telemetry={activeTelemetry}
+                liveTelemetryRef={live.liveTelemetryRef}
                 config={live.config}
                 trail={live.liveHistory}
                 history={live.liveHistory}
