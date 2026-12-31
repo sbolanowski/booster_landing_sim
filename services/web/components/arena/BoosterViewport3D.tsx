@@ -3994,8 +3994,9 @@ export function BoosterViewport3D({
               }}
             />
 
-            {/* Right Pane Overlap-Proof Flex Stack: STAGE 2 Mini-HUD + STAGE 2 Orbital Elements */}
-            <div className="pointer-events-none absolute left-[calc(50%+12px)] top-2.5 z-20 flex flex-col items-start gap-1.5">
+            {/* Right Pane Overlap-Proof Flex Stack: STAGE 2 Mini-HUD + STAGE 2 Orbital Elements
+                Positioned at top-10 so it always clears the top-right Orbit/Telemetry/Cam toolbar */}
+            <div className="pointer-events-none absolute left-[calc(50%+12px)] top-10 z-20 flex flex-col items-start gap-1.5">
               <div className="flex flex-col gap-1 rounded-lg border border-fuchsia-500/65 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
                 <div className="flex items-center gap-1.5">
                   <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]" />
