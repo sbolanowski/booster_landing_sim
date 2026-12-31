@@ -65,7 +65,8 @@ export class AerospaceAudioEngine {
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
 
-    // 1. Procedural 3-second brown/pink-weighted rocket exhaust noise buffer
+    // 1. Procedural 3-second brown/pink-weighted rocket exhaust noise buffer with
+    //    seamless 250 ms cosine boundary crossfade (guarantees zero loop-seam clicks)
     const sr = ctx.sampleRate;
     const len = sr * 3;
     const rocketBuf = ctx.createBuffer(1, len, sr);
@@ -81,6 +82,13 @@ export class AerospaceAudioEngine {
       // Subtle supersonic rocket crackle transients
       const crackle = Math.random() > 0.996 ? (Math.random() * 2 - 1) * 0.85 : 0;
       rocketData[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2) * 1.45 + crackle));
+    }
+    const xfadeSamples = Math.min(Math.floor(sr * 0.25), Math.floor(len / 4));
+    for (let i = 0; i < xfadeSamples; i++) {
+      const w = 0.5 - 0.5 * Math.cos((Math.PI * i) / xfadeSamples);
+      const tailIdx = len - xfadeSamples + i;
+      rocketData[i] = rocketData[i] * w + rocketData[tailIdx] * (1 - w);
+      rocketData[tailIdx] = rocketData[tailIdx] * (1 - w) + rocketData[i] * w;
     }
 
     const merlinSrc = ctx.createBufferSource();
@@ -118,6 +126,13 @@ export class AerospaceAudioEngine {
     const whiteData = whiteBuf.getChannelData(0);
     for (let i = 0; i < whiteData.length; i++) {
       whiteData[i] = Math.random() * 2 - 1;
+    }
+    const wFade = Math.min(Math.floor(sr * 0.05), Math.floor(whiteData.length / 4));
+    for (let i = 0; i < wFade; i++) {
+      const w = 0.5 - 0.5 * Math.cos((Math.PI * i) / wFade);
+      const tailIdx = whiteData.length - wFade + i;
+      whiteData[i] = whiteData[i] * w + whiteData[tailIdx] * (1 - w);
+      whiteData[tailIdx] = whiteData[tailIdx] * (1 - w) + whiteData[i] * w;
     }
 
     // Dynamic pressure aerodynamic rush (Max-Q / hypersonic reentry wind)
@@ -172,9 +187,6 @@ export class AerospaceAudioEngine {
       }
       this.masterGain.gain.setTargetAtTime(0.68, this.ctx.currentTime, 0.05);
     } else {
-      if (typeof window !== "undefined" && "speechSynthesis" in window) {
-        window.speechSynthesis.cancel();
-      }
       if (this.ctx && this.masterGain) {
         this.masterGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.03);
         const ctxRef = this.ctx;
@@ -286,7 +298,40 @@ export class AerospaceAudioEngine {
     this.lastLegsLocked = input.legsLocked;
   }
 
-  public triggerPhaseCallout(phaseKey: string, spokenText?: string): void {
+  private playZeroClickTone(
+    freqHz: number,
+    offsetS: number,
+    durS: number,
+    peakGain: number,
+    type: OscillatorType = "sine"
+  ): void {
+    if (!this.ctx || !this.masterGain) return;
+    const t0 = this.ctx.currentTime + offsetS;
+    const attack = Math.min(0.018, durS * 0.25);
+    const release = Math.min(0.032, durS * 0.45);
+    const tEnd = t0 + durS;
+
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freqHz, t0);
+    // Strict linear 0 -> peak -> 0 envelope with 30 ms zero-amplitude tail before stop (zero DC pop)
+    g.gain.setValueAtTime(0.0, t0);
+    g.gain.linearRampToValueAtTime(peakGain, t0 + attack);
+    g.gain.setValueAtTime(peakGain, Math.max(t0 + attack, tEnd - release));
+    g.gain.linearRampToValueAtTime(0.0, tEnd);
+
+    osc.connect(g);
+    g.connect(this.masterGain);
+    osc.onended = () => {
+      osc.disconnect();
+      g.disconnect();
+    };
+    osc.start(t0);
+    osc.stop(tEnd + 0.03);
+  }
+
+  public triggerPhaseCallout(phaseKey: string, kind: "milestone" | "orbit" | "touchdown" = "milestone"): void {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     if (phaseKey === this.lastCalloutKey) return;
     const wallMs = performance.now();
@@ -295,33 +340,19 @@ export class AerospaceAudioEngine {
     this.lastCalloutKey = phaseKey;
     this.lastCalloutWallMs = wallMs;
 
-    // Clean SpaceX-style dual-tone mission control telemetry chime
-    const now = this.ctx.currentTime;
-    const playPip = (freq: number, offsetS: number, durS: number) => {
-      if (!this.ctx || !this.masterGain) return;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "sine";
-      osc.frequency.setValueAtTime(freq, now + offsetS);
-      g.gain.setValueAtTime(0.0001, now + offsetS);
-      g.gain.exponentialRampToValueAtTime(0.11, now + offsetS + 0.015);
-      g.gain.exponentialRampToValueAtTime(0.0001, now + offsetS + durS);
-      osc.connect(g);
-      g.connect(this.masterGain);
-      osc.start(now + offsetS);
-      osc.stop(now + offsetS + durS + 0.02);
-    };
-    playPip(660, 0.0, 0.11);
-    playPip(990, 0.09, 0.14);
-
-    if (spokenText && typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-      const utter = new SpeechSynthesisUtterance(spokenText);
-      utter.lang = "en-US";
-      utter.rate = 1.12;
-      utter.pitch = 0.96;
-      utter.volume = 0.65;
-      window.speechSynthesis.speak(utter);
+    // Pure WebAudio NASA/SpaceX Quindar mission-control tone signatures (avoids macOS
+    // CoreAudio speechSynthesis end-of-utterance teardown clicks completely).
+    if (kind === "touchdown") {
+      this.playZeroClickTone(660, 0.0, 0.10, 0.10, "sine");
+      this.playZeroClickTone(880, 0.09, 0.10, 0.10, "sine");
+      this.playZeroClickTone(1320, 0.18, 0.18, 0.12, "sine");
+    } else if (kind === "orbit") {
+      // Classic Apollo/SpaceX Quindar intro/outro confirmation tones (2525 Hz -> 2475 Hz, soft)
+      this.playZeroClickTone(1262, 0.0, 0.085, 0.075, "sine");
+      this.playZeroClickTone(1588, 0.095, 0.11, 0.08, "sine");
+    } else {
+      this.playZeroClickTone(784, 0.0, 0.085, 0.085, "sine");
+      this.playZeroClickTone(1046, 0.08, 0.11, 0.09, "sine");
     }
   }
 
@@ -336,20 +367,26 @@ export class AerospaceAudioEngine {
       osc.type = "sine";
       osc.frequency.setValueAtTime(105, t0);
       osc.frequency.exponentialRampToValueAtTime(26, t0 + 0.24);
-      g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.85, t0 + 0.012);
-      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.34);
+      g.gain.setValueAtTime(0.0, t0);
+      g.gain.linearRampToValueAtTime(0.82, t0 + 0.014);
+      g.gain.linearRampToValueAtTime(0.0, t0 + 0.34);
       osc.connect(g);
       g.connect(this.masterGain);
+      osc.onended = () => {
+        osc.disconnect();
+        g.disconnect();
+      };
       osc.start(t0);
       osc.stop(t0 + 0.38);
 
-      // Sharp atmospheric N-wave pressure crack
+      // Sharp atmospheric N-wave pressure crack with smooth zero tail
       const len = Math.floor(this.ctx.sampleRate * 0.22);
       const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
       const data = buf.getChannelData(0);
       for (let i = 0; i < len; i++) {
-        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (this.ctx.sampleRate * 0.045));
+        const env = Math.exp(-i / (this.ctx.sampleRate * 0.045));
+        const tailFade = i > len - 400 ? (len - i) / 400 : 1.0;
+        data[i] = (Math.random() * 2 - 1) * env * tailFade;
       }
       const src = this.ctx.createBufferSource();
       src.buffer = buf;
@@ -358,41 +395,29 @@ export class AerospaceAudioEngine {
       flt.frequency.setValueAtTime(520, t0);
       flt.frequency.exponentialRampToValueAtTime(85, t0 + 0.2);
       const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.75, t0);
-      ng.gain.exponentialRampToValueAtTime(0.001, t0 + 0.22);
+      ng.gain.setValueAtTime(0.0, t0);
+      ng.gain.linearRampToValueAtTime(0.72, t0 + 0.008);
+      ng.gain.linearRampToValueAtTime(0.0, t0 + 0.22);
       src.connect(flt);
       flt.connect(ng);
       ng.connect(this.masterGain);
+      src.onended = () => {
+        src.disconnect();
+        flt.disconnect();
+        ng.disconnect();
+      };
       src.start(t0);
     }
   }
 
   private triggerLegLockChime(): void {
-    if (!this.ctx || !this.masterGain) return;
-    const now = this.ctx.currentTime;
-    const freqs = [880, 1175, 1320];
-    freqs.forEach((f, idx) => {
-      if (!this.ctx || !this.masterGain) return;
-      const t0 = now + idx * 0.065;
-      const osc = this.ctx.createOscillator();
-      const g = this.ctx.createGain();
-      osc.type = "triangle";
-      osc.frequency.setValueAtTime(f, t0);
-      g.gain.setValueAtTime(0.0001, t0);
-      g.gain.exponentialRampToValueAtTime(0.14, t0 + 0.01);
-      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.14);
-      osc.connect(g);
-      g.connect(this.masterGain);
-      osc.start(t0);
-      osc.stop(t0 + 0.16);
-    });
+    this.playZeroClickTone(880, 0.0, 0.09, 0.095, "triangle");
+    this.playZeroClickTone(1175, 0.065, 0.09, 0.095, "triangle");
+    this.playZeroClickTone(1320, 0.13, 0.13, 0.105, "triangle");
   }
 
   public dispose(): void {
     this.enabled = false;
-    if (typeof window !== "undefined" && "speechSynthesis" in window) {
-      window.speechSynthesis.cancel();
-    }
     if (this.ctx) {
       void this.ctx.close();
       this.ctx = null;

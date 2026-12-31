@@ -6,19 +6,24 @@ import { AerospaceAudioEngine } from "@/lib/audio/aerospaceAudio";
 import type { AuditEvent, TelemetryFrame } from "@/lib/contracts";
 import { getActiveMerlinEngines } from "@/lib/units";
 
-function phaseToCallout(title: string): string | null {
+function phaseToToneKind(title: string): "milestone" | "orbit" | "touchdown" | null {
   const u = title.toUpperCase();
-  if (u.includes("LIFTOFF")) return "Liftoff";
-  if (u.includes("STAGE SEP")) return "MECO, Stage Separation";
-  if (u.includes("MVAC") || u.includes("SES-1")) return "MVac Ignition";
-  if (u.includes("FAIRING")) return "Fairing Separation";
-  if (u.includes("BOOSTBACK")) return "Boostback Burn";
-  if (u.includes("ENTRY BURN")) return "Entry Burn Startup";
-  if (u.includes("SECO")) return "SECO-1, Nominal 300 Kilometer Orbit";
-  if (u.includes("SATELLITE")) return "Satellite Deployment Confirmed";
-  if (u.includes("SOLAR")) return "Solar Arrays Deployed";
-  if (u.includes("HOVERSLAM") || u.includes("LANDING BURN")) return "Landing Burn";
-  if (u.includes("TOUCHDOWN")) return "Touchdown Confirmed";
+  if (u.includes("TOUCHDOWN")) return "touchdown";
+  if (u.includes("SECO") || u.includes("SATELLITE") || u.includes("SOLAR") || u.includes("FAIRING")) {
+    return "orbit";
+  }
+  if (
+    u.includes("LIFTOFF") ||
+    u.includes("STAGE SEP") ||
+    u.includes("MVAC") ||
+    u.includes("SES-1") ||
+    u.includes("BOOSTBACK") ||
+    u.includes("ENTRY BURN") ||
+    u.includes("HOVERSLAM") ||
+    u.includes("LANDING BURN")
+  ) {
+    return "milestone";
+  }
   return null;
 }
 
@@ -95,12 +100,12 @@ export function useAerospaceAudio(
         const key = `${telemetry.run_id}:${latestPhaseEv.sim_time_s.toFixed(1)}:${String(latestPhaseEv.payload.phase_title ?? latestPhaseEv.message)}`;
         if (key !== lastPhaseEventKeyRef.current) {
           lastPhaseEventKeyRef.current = key;
-          // Only trigger callout when passing near the event timestamp (not when seeking far past it)
+          // Only trigger mission tone when passing near the event timestamp (not when seeking far past it)
           if (Math.abs(telemetry.sim_time_s - latestPhaseEv.sim_time_s) < 1.8) {
             const title = String(latestPhaseEv.payload.phase_title ?? latestPhaseEv.message);
-            const spoken = phaseToCallout(title);
-            if (spoken) {
-              engine.triggerPhaseCallout(key, spoken);
+            const toneKind = phaseToToneKind(title);
+            if (toneKind) {
+              engine.triggerPhaseCallout(key, toneKind);
             }
           }
         }
