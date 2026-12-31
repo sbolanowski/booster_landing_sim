@@ -164,7 +164,8 @@ export function useReplayPlayer(active: boolean): ReplayPlayerState {
     return frames.slice(start, currentIndex + 1);
   }, [frames, currentIndex]);
 
-  const trailSlice = useMemo(() => frames.slice(0, currentIndex + 1), [frames, currentIndex]);
+  // Zero-copy replay trail: consumers receive full `frames` + `currentIndex + 1` length bound
+  const trailSlice = frames;
 
   const seekToTime = useCallback(
     (simTimeS: number) => {

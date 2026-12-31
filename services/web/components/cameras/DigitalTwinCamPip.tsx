@@ -3,7 +3,7 @@
 import { useState } from "react";
 
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
-import type { CameraBundle } from "@/lib/contracts";
+import { cameraFrameSrc, type CameraBundle } from "@/lib/contracts";
 
 interface DigitalTwinCamPipProps {
   cameras: CameraBundle | null;
@@ -62,7 +62,7 @@ export function DigitalTwinCamPip({ cameras, expectedMarkerIds }: DigitalTwinCam
               <div className="min-h-0 flex-1 bg-black">
                 {cameras ? (
                   <img
-                    src={`data:image/jpeg;base64,${cameras.interstage.jpeg_b64}`}
+                    src={cameraFrameSrc(cameras.interstage)}
                     alt="Interstage downlink feed"
                     className="h-full w-full object-cover"
                   />

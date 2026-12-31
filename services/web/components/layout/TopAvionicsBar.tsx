@@ -21,6 +21,10 @@ interface TopAvionicsBarProps {
   telemetryEncoding?: "msgpack" | "json";
   camWsConnected: boolean;
   onOpenMissionBuilder?: () => void;
+  targetFps?: 30 | 60;
+  onToggleTargetFps?: () => void;
+  audioEnabled?: boolean;
+  onToggleAudio?: () => void;
 }
 
 /** Top SpaceX Mission Control bar with LOX/RP-1 propellant gauge, ARM PROPULSION, and FTS caution. */
@@ -37,6 +41,10 @@ export function TopAvionicsBar({
   telemetryEncoding = "msgpack",
   camWsConnected,
   onOpenMissionBuilder,
+  targetFps = 60,
+  onToggleTargetFps,
+  audioEnabled = false,
+  onToggleAudio,
 }: TopAvionicsBarProps) {
   const isReplayScreen = screen === "replay";
   const propulsionArmed = liveTelemetry?.safety.propulsion_armed ?? false;
@@ -220,6 +228,66 @@ export function TopAvionicsBar({
         >
           Studio →
         </Link>
+
+        {onToggleTargetFps && (
+          <button
+            type="button"
+            onClick={onToggleTargetFps}
+            title={
+              targetFps === 30
+                ? "Eco thermal mode (30 FPS cap) — click to switch to 60 FPS"
+                : "Smooth mode (60 FPS cap) — click to switch to 30 FPS Eco mode"
+            }
+            className={`w-[58px] shrink-0 whitespace-nowrap rounded border px-2 py-1 text-center text-[9.5px] font-extrabold tracking-wider transition ${
+              targetFps === 30
+                ? "border-emerald-400/75 bg-emerald-500/20 text-emerald-300 shadow-[0_0_8px_rgba(16,185,129,0.3)] hover:bg-emerald-500/30"
+                : "border-neon/65 bg-sapphire/25 text-neon-bright hover:border-neon hover:bg-neon/30 hover:text-white"
+            }`}
+          >
+            {targetFps} FPS
+          </button>
+        )}
+
+        {onToggleAudio && (
+          <button
+            type="button"
+            onClick={onToggleAudio}
+            title={
+              audioEnabled
+                ? "Procedural aerospace WebAudio active (Merlin roar, sonic boom, RCS & callouts) — click to mute"
+                : "Procedural aerospace WebAudio muted — click to enable sound effects"
+            }
+            className={`inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded border px-2 py-1 text-[9.5px] font-extrabold tracking-wider transition ${
+              audioEnabled
+                ? "border-sky-400/80 bg-sky-500/25 text-sky-200 shadow-[0_0_8px_rgba(56,189,248,0.35)] hover:bg-sky-500/35 hover:text-white"
+                : "border-sapphire/45 bg-black text-slate-400 hover:border-sapphire hover:text-slate-200"
+            }`}
+          >
+            <svg
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="h-3 w-3 shrink-0"
+            >
+              <path d="M2.5 6h2.8l3.2-2.8v9.6L5.3 10H2.5z" />
+              {audioEnabled ? (
+                <>
+                  <path d="M11 5.5a3.2 3.2 0 0 1 0 5" />
+                  <path d="M12.8 3.6a5.6 5.6 0 0 1 0 8.8" />
+                </>
+              ) : (
+                <>
+                  <path d="M11 5.5l3.5 5" />
+                  <path d="M14.5 5.5L11 10.5" />
+                </>
+              )}
+            </svg>
+            <span>{audioEnabled ? "SFX" : "MUTE"}</span>
+          </button>
+        )}
       </div>
     </header>
   );

@@ -1,7 +1,7 @@
 "use client";
 
 import { THEME_COLORS } from "@/lib/constants";
-import type { CameraFramePayload, PadFiducialSummary } from "@/lib/contracts";
+import { cameraFrameSrc, type CameraFramePayload, type PadFiducialSummary } from "@/lib/contracts";
 
 interface PadVisionCameraViewProps {
   frame: CameraFramePayload | null;
@@ -40,7 +40,7 @@ export function PadVisionCameraView({
   return (
     <div className="relative h-full w-full overflow-hidden bg-black">
       <img
-        src={`data:image/jpeg;base64,${frame.jpeg_b64}`}
+        src={cameraFrameSrc(frame)}
         alt="Belly landing-pad vision feed"
         className="h-full w-full object-cover"
       />

@@ -197,6 +197,14 @@ export interface UpperStageData {
   stage2_mass_kg: number;
   payload_mass_kg: number;
   separation_dist_m: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  altitude_m: number;
+  g_load: number;
+  propellant_pct: number;
+  sat_deploy_progress: number;
+  solar_deploy_progress: number;
 }
 
 export interface ImuData {
@@ -305,6 +313,14 @@ export interface CameraFramePayload {
   width_px: number;
   height_px: number;
   jpeg_b64: string;
+}
+
+/** Resolve an `<img>` src string from either a Blob object URL (MessagePack) or Base64 JPEG. */
+export function cameraFrameSrc(frame: CameraFramePayload): string {
+  if (frame.jpeg_b64.startsWith("blob:") || frame.jpeg_b64.startsWith("data:")) {
+    return frame.jpeg_b64;
+  }
+  return `data:image/jpeg;base64,${frame.jpeg_b64}`;
 }
 
 export interface CameraBundle {
@@ -429,6 +445,14 @@ export interface ReplayRow {
   s2_mass_kg?: number;
   s2_payload_kg?: number;
   s2_sep_dist_m?: number;
+  s2_vx?: number;
+  s2_vy?: number;
+  s2_vz?: number;
+  s2_altitude_m?: number;
+  s2_g_load?: number;
+  s2_propellant_pct?: number;
+  s2_sat_deploy?: number;
+  s2_solar_deploy?: number;
   imu_ax: number;
   imu_ay: number;
   imu_az: number;
@@ -638,6 +662,14 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
           stage2_mass_kg: row.s2_mass_kg ?? 0,
           payload_mass_kg: row.s2_payload_kg ?? 0,
           separation_dist_m: row.s2_sep_dist_m ?? 0,
+          vx: row.s2_vx ?? row.vx,
+          vy: row.s2_vy ?? row.vy,
+          vz: row.s2_vz ?? row.vz,
+          altitude_m: row.s2_altitude_m ?? Math.max(0, row.s2_z ?? row.agl_m ?? 0),
+          g_load: row.s2_g_load ?? 0,
+          propellant_pct: row.s2_propellant_pct ?? 100,
+          sat_deploy_progress: row.s2_sat_deploy ?? 0,
+          solar_deploy_progress: row.s2_solar_deploy ?? 0,
         }
       : null,
     fiducials: markerIds.map((id) => ({

@@ -284,6 +284,14 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
                 "stage2_mass_kg": round(snapshot.upper_stage.stage2_mass_kg, 2),
                 "payload_mass_kg": round(snapshot.upper_stage.payload_mass_kg, 2),
                 "separation_dist_m": round(snapshot.upper_stage.separation_dist_m, 3),
+                "vx": round(snapshot.upper_stage.vx, 3),
+                "vy": round(snapshot.upper_stage.vy, 3),
+                "vz": round(snapshot.upper_stage.vz, 3),
+                "altitude_m": round(snapshot.upper_stage.altitude_m, 2),
+                "g_load": round(snapshot.upper_stage.g_load, 3),
+                "propellant_pct": round(snapshot.upper_stage.propellant_pct, 2),
+                "sat_deploy_progress": round(snapshot.upper_stage.sat_deploy_progress, 4),
+                "solar_deploy_progress": round(snapshot.upper_stage.solar_deploy_progress, 4),
             }
             if snapshot.upper_stage is not None
             else None
@@ -318,6 +326,37 @@ def serialize_camera_bundle(bundle: CameraBundle) -> dict[str, object]:
             "width_px": bundle.belly.width_px,
             "height_px": bundle.belly.height_px,
             "jpeg_b64": base64.b64encode(bundle.belly.jpeg_bytes).decode("ascii"),
+        },
+        "fiducials": [
+            {
+                "marker_id": det.marker_id,
+                "tier": det.tier,
+                "center_px": [round(det.center_px[0], 1), round(det.center_px[1], 1)],
+                "corners_px": [[round(pt[0], 1), round(pt[1], 1)] for pt in det.corners_px],
+                "corner_count": len(det.corners_px),
+            }
+            for det in bundle.fiducial_detections
+        ],
+    }
+
+
+def serialize_camera_bundle_binary(bundle: CameraBundle) -> dict[str, object]:
+    """Convert a `CameraBundle` into a binary MessagePack-ready dict (zero Base64 overhead)."""
+    return {
+        "run_id": bundle.run_id,
+        "seq": bundle.seq,
+        "sim_time_s": round(bundle.sim_time_s, 4),
+        "interstage": {
+            "camera_id": bundle.interstage.camera_id.value,
+            "width_px": bundle.interstage.width_px,
+            "height_px": bundle.interstage.height_px,
+            "jpeg_bytes": bundle.interstage.jpeg_bytes,
+        },
+        "belly": {
+            "camera_id": bundle.belly.camera_id.value,
+            "width_px": bundle.belly.width_px,
+            "height_px": bundle.belly.height_px,
+            "jpeg_bytes": bundle.belly.jpeg_bytes,
         },
         "fiducials": [
             {

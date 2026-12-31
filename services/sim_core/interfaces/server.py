@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ProcessPoolExecutor
 import math
+import multiprocessing
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -18,7 +20,7 @@ from sim_core.application.mission_builder import (
     MissionScenarioSpec,
     run_headless_mission_scenario,
 )
-from sim_core.config import load_app_config
+from sim_core.config import AppConfig, load_app_config
 from sim_core.config.constants import DEFAULT_ARTIFACTS_DIR_ENV
 from sim_core.domain import BoosterCommand
 from sim_core.infrastructure.mujoco import MuJoCoPhysicsEngine
@@ -26,10 +28,15 @@ from sim_core.infrastructure.mujoco.environment_models import (
     ASDS_OCISLY_CENTER_X_M,
     ASDS_OCISLY_CENTER_Y_M,
 )
+from sim_core.infrastructure.native_physics import (
+    cpp_worker_threads,
+    is_cpp_physics_available,
+)
 from sim_core.infrastructure.storage import ParquetEpisodeStore
 from sim_core.infrastructure.vision import OpenCvPadDetector
 from sim_core.interfaces.serialization import (
     serialize_camera_bundle,
+    serialize_camera_bundle_binary,
     serialize_episode_summary,
     serialize_telemetry,
 )
@@ -154,11 +161,51 @@ def _resolve_artifacts_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "artifacts"
 
 
+_WORKER_CACHE: dict[str, tuple[AppConfig, MuJoCoPhysicsEngine, ParquetEpisodeStore]] = {}
+
+
+def _run_headless_mission_worker(
+    artifacts_dir_str: str, spec: MissionScenarioSpec
+) -> dict[str, object]:
+    """Execute a headless 6-DoF Mission Builder run inside an isolated worker process.
+
+    Caches the compiled `MuJoCoPhysicsEngine` per worker so subsequent simulations skip
+    MJCF compilation and avoid competing for the GIL with the live 200 Hz runtime.
+    """
+    cached = _WORKER_CACHE.get(artifacts_dir_str)
+    if cached is None:
+        cfg = load_app_config()
+        art_dir = Path(artifacts_dir_str)
+        phys = MuJoCoPhysicsEngine(config=cfg, artifacts_dir=art_dir)
+        store = ParquetEpisodeStore(artifacts_dir=art_dir, async_flush=False)
+        cached = (cfg, phys, store)
+        _WORKER_CACHE[artifacts_dir_str] = cached
+    cfg, phys, store = cached
+    summary = run_headless_mission_scenario(
+        config=cfg,
+        physics=phys,
+        store=store,
+        spec=spec,
+    )
+    return serialize_episode_summary(summary)
+
+
 def create_sim_core_app() -> FastAPI:
     """Build the internal `sim_core` FastAPI application with managed runtime lifecycle."""
     config = load_app_config()
     artifacts_dir = _resolve_artifacts_dir()
     runtime_holder: dict[str, SimulationRuntime] = {}
+    pool_holder: dict[str, ProcessPoolExecutor | None] = {"pool": None}
+
+    def _get_headless_pool() -> ProcessPoolExecutor:
+        pool = pool_holder["pool"]
+        if pool is None:
+            pool = ProcessPoolExecutor(
+                max_workers=2,
+                mp_context=multiprocessing.get_context("spawn"),
+            )
+            pool_holder["pool"] = pool
+        return pool
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -167,12 +214,14 @@ def create_sim_core_app() -> FastAPI:
             fiducials_config=config.sensors.pad_fiducials,
             jpeg_quality=config.simulation.transport.jpeg_quality,
         )
-        recorder = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
+        recorder = ParquetEpisodeStore(artifacts_dir=artifacts_dir, async_flush=True)
         runtime = SimulationRuntime(
             config=config,
             physics=physics,
             vision=vision,
             recorder=recorder,
+            lazy_cameras=True,
+            idle_sleep=True,
         )
         runtime_holder["runtime"] = runtime
         runtime.start()
@@ -180,6 +229,11 @@ def create_sim_core_app() -> FastAPI:
             yield
         finally:
             runtime.stop()
+            recorder.close()
+            pool = pool_holder["pool"]
+            if pool is not None:
+                pool.shutdown(wait=False, cancel_futures=True)
+                pool_holder["pool"] = None
 
     app = FastAPI(title="booster_landing_sim Core Runtime", version="0.1.0", lifespan=lifespan)
 
@@ -195,6 +249,9 @@ def create_sim_core_app() -> FastAPI:
             "sim_time_s": round(snap.sim_time_s, 3),
             "mode": snap.mode.value,
             "reentry_phase": snap.reentry_phase.value,
+            "physics_idle": runtime.is_physics_idle,
+            "cpp_physics_active": is_cpp_physics_available(),
+            "cpp_worker_threads": cpp_worker_threads(),
         }
 
     @app.get("/internal/state")
@@ -342,18 +399,13 @@ def create_sim_core_app() -> FastAPI:
             grid_fins_deployed=payload.grid_fins_deployed,
             seed=payload.seed,
         )
-        def _execute_headless() -> object:
-            sim_physics = MuJoCoPhysicsEngine(config=config, artifacts_dir=artifacts_dir)
-            sim_store = ParquetEpisodeStore(artifacts_dir=artifacts_dir)
-            summary = run_headless_mission_scenario(
-                config=config,
-                physics=sim_physics,
-                store=sim_store,
-                spec=spec,
-            )
-            return serialize_episode_summary(summary)
-
-        summary_dict = await asyncio.to_thread(_execute_headless)
+        loop = asyncio.get_running_loop()
+        summary_dict = await loop.run_in_executor(
+            _get_headless_pool(),
+            _run_headless_mission_worker,
+            str(artifacts_dir),
+            spec,
+        )
         return {"simulated": True, "summary": summary_dict}
 
     @app.post("/internal/reset")
@@ -391,46 +443,93 @@ def create_sim_core_app() -> FastAPI:
             ),
         }
 
+    telemetry_cache: dict[str, object] = {
+        "seq": -1,
+        "msgpack": b"",
+        "json": {},
+    }
+    camera_cache: dict[str, object] = {
+        "seq": -1,
+        "msgpack": b"",
+        "json": None,
+    }
+
     @app.websocket("/internal/ws/telemetry")
     async def ws_telemetry(
         websocket: WebSocket,
         format: str = Query(default="msgpack"),
     ) -> None:
-        """Stream latest booster telemetry snapshots in MessagePack binary (or JSON)."""
+        """Stream latest booster telemetry snapshots event-driven (MessagePack or JSON)."""
         await websocket.accept()
-        period_s = 1.0 / config.simulation.timing.telemetry_rate_hz
         runtime = runtime_holder["runtime"]
         use_binary = format.lower() == "msgpack"
+        runtime.acquire_telemetry_consumer()
+        last_seq = -1
         try:
             while True:
-                payload = serialize_telemetry(runtime.get_latest_telemetry())
+                snap = await asyncio.to_thread(runtime.wait_for_telemetry, last_seq, 0.25)
+                if snap.seq == last_seq:
+                    continue
+                last_seq = snap.seq
+                if telemetry_cache["seq"] != snap.seq:
+                    payload = serialize_telemetry(snap)
+                    telemetry_cache["seq"] = snap.seq
+                    telemetry_cache["json"] = payload
+                    telemetry_cache["msgpack"] = msgpack.packb(payload, use_bin_type=True)
                 if use_binary:
-                    await websocket.send_bytes(msgpack.packb(payload, use_bin_type=True))
+                    raw_bin = telemetry_cache["msgpack"]
+                    assert isinstance(raw_bin, bytes)
+                    await websocket.send_bytes(raw_bin)
                 else:
-                    await websocket.send_json(payload)
-                await asyncio.sleep(period_s)
+                    await websocket.send_json(telemetry_cache["json"])
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_telemetry_consumer()
 
     @app.websocket("/internal/ws/cameras")
-    async def ws_cameras(websocket: WebSocket) -> None:
-        """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles."""
+    async def ws_cameras(
+        websocket: WebSocket,
+        format: str = Query(default="json"),
+    ) -> None:
+        """Stream latest dual-camera (`interstage` + `belly`) JPEG bundles on demand."""
         await websocket.accept()
-        period_s = 1.0 / config.simulation.timing.camera_rate_hz
         runtime = runtime_holder["runtime"]
+        use_binary = format.lower() == "msgpack"
+        runtime.acquire_camera_consumer()
+        last_seq = -1
         try:
             while True:
-                payload = serialize_camera_bundle(runtime.get_latest_cameras())
-                await websocket.send_json(payload)
-                await asyncio.sleep(period_s)
+                bundle = await asyncio.to_thread(runtime.wait_for_cameras, last_seq, 0.5)
+                if bundle.seq == last_seq:
+                    continue
+                last_seq = bundle.seq
+                if camera_cache["seq"] != bundle.seq:
+                    camera_cache["seq"] = bundle.seq
+                    camera_cache["msgpack"] = b""
+                    camera_cache["json"] = None
+                if use_binary:
+                    if not camera_cache["msgpack"]:
+                        bin_dict = serialize_camera_bundle_binary(bundle)
+                        camera_cache["msgpack"] = msgpack.packb(bin_dict, use_bin_type=True)
+                    raw_bin = camera_cache["msgpack"]
+                    assert isinstance(raw_bin, bytes)
+                    await websocket.send_bytes(raw_bin)
+                else:
+                    if camera_cache["json"] is None:
+                        camera_cache["json"] = serialize_camera_bundle(bundle)
+                    await websocket.send_json(camera_cache["json"])
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_camera_consumer()
 
     @app.websocket("/internal/ws/command")
     async def ws_command(websocket: WebSocket) -> None:
         """Receive low-latency booster commands directly over WebSocket."""
         await websocket.accept()
         runtime = runtime_holder["runtime"]
+        runtime.acquire_telemetry_consumer()
         try:
             while True:
                 data = await websocket.receive_json()
@@ -448,6 +547,8 @@ def create_sim_core_app() -> FastAPI:
                     await websocket.send_json({"ack": True, "client_ts_ms": client_ts_ms})
         except WebSocketDisconnect:
             return
+        finally:
+            runtime.release_telemetry_consumer()
 
     return app
 

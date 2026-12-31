@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { type MutableRefObject, useEffect, useRef } from "react";
 import * as THREE from "three";
 
 import { enuQuaternionToThree } from "@/lib/avionics";
@@ -8,6 +8,9 @@ import type { TelemetryFrame } from "@/lib/contracts";
 
 interface NavBall3DProps {
   telemetry: TelemetryFrame | null;
+  /** Optional full-rate telemetry ref bypassing React HUD throttling for 60 FPS SLERP. */
+  liveTelemetryRef?: MutableRefObject<TelemetryFrame | null>;
+  targetFps?: 30 | 60;
   padCenter?: [number, number, number];
   sizePx?: number;
 }
@@ -237,6 +240,8 @@ function buildNavBallTexture(): THREE.CanvasTexture {
 /**
  * Project a World ENU direction vector onto the perspective-rendered 3D NavBall surface.
  */
+const _tmpNavVec = new THREE.Vector3();
+
 function projectEnuDirToNavBall(
   dirEnu: [number, number, number],
   sphereQuat: THREE.Quaternion,
@@ -246,15 +251,15 @@ function projectEnuDirToNavBall(
   if (norm < 1e-4) {
     return { x: 0, y: 0, visible: false };
   }
-  const vThree = new THREE.Vector3(dirEnu[0] / norm, dirEnu[2] / norm, -dirEnu[1] / norm);
-  vThree.applyQuaternion(sphereQuat);
-  const denom = Math.max(0.5, CAM_Z - vThree.z);
-  const ndcX = vThree.x / (denom * TAN_HALF_FOV);
-  const ndcY = vThree.y / (denom * TAN_HALF_FOV);
+  _tmpNavVec.set(dirEnu[0] / norm, dirEnu[2] / norm, -dirEnu[1] / norm);
+  _tmpNavVec.applyQuaternion(sphereQuat);
+  const denom = Math.max(0.5, CAM_Z - _tmpNavVec.z);
+  const ndcX = _tmpNavVec.x / (denom * TAN_HALF_FOV);
+  const ndcY = _tmpNavVec.y / (denom * TAN_HALF_FOV);
   return {
     x: ndcX * halfPx,
     y: -ndcY * halfPx,
-    visible: vThree.z > 0.14 && Math.hypot(ndcX, ndcY) <= 0.96,
+    visible: _tmpNavVec.z > 0.14 && Math.hypot(ndcX, ndcY) <= 0.96,
   };
 }
 
@@ -263,12 +268,32 @@ function projectEnuDirToNavBall(
  * Vertical standing on LZ-1 centers `+90°` Zenith under the golden boresight wings;
  * perspective projection magnifies center numerals for instant readability.
  */
-export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: NavBall3DProps) {
+export function NavBall3D({
+  telemetry,
+  liveTelemetryRef,
+  targetFps = 60,
+  padCenter = [0, 0, 0],
+  sizePx = 320,
+}: NavBall3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
-  const sphereRef = useRef<THREE.Mesh | null>(null);
-  const rendererRef = useRef<THREE.WebGLRenderer | null>(null);
-  const sceneRef = useRef<THREE.Scene | null>(null);
-  const cameraRef = useRef<THREE.PerspectiveCamera | null>(null);
+  const telemetryRef = useRef<TelemetryFrame | null>(telemetry);
+  telemetryRef.current = telemetry;
+  const liveTelemetryPropRef = useRef<MutableRefObject<TelemetryFrame | null> | undefined>(
+    liveTelemetryRef
+  );
+  liveTelemetryPropRef.current = liveTelemetryRef;
+  const targetFpsRef = useRef<30 | 60>(targetFps);
+  targetFpsRef.current = targetFps;
+  const padCenterRef = useRef<[number, number, number]>(padCenter);
+  padCenterRef.current = padCenter;
+
+  const radialOutGRef = useRef<SVGGElement | null>(null);
+  const radialInGRef = useRef<SVGGElement | null>(null);
+  const normalGRef = useRef<SVGGElement | null>(null);
+  const antinormalGRef = useRef<SVGGElement | null>(null);
+  const progradeGRef = useRef<SVGGElement | null>(null);
+  const retrogradeGRef = useRef<SVGGElement | null>(null);
+  const padDirGRef = useRef<SVGGElement | null>(null);
 
   useEffect(() => {
     const container = mountRef.current;
@@ -293,15 +318,11 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
     renderer.setClearColor(0x000000, 0);
     container.innerHTML = "";
     container.appendChild(renderer.domElement);
-    rendererRef.current = renderer;
 
     const scene = new THREE.Scene();
-    sceneRef.current = scene;
-
     const camera = new THREE.PerspectiveCamera(FOV_DEG, 1, 0.1, 10);
     camera.position.set(0, 0, CAM_Z);
     camera.lookAt(0, 0, 0);
-    cameraRef.current = camera;
 
     const texture = buildNavBallTexture();
     const geom = new THREE.SphereGeometry(1.0, 64, 48);
@@ -310,88 +331,170 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
     const sphere = new THREE.Mesh(geom, mat);
     sphere.quaternion.copy(Q_ZENITH_TO_CAM);
     scene.add(sphere);
-    sphereRef.current = sphere;
+
+    const boosterQuat = new THREE.Quaternion();
+    const targetSphereQuat = Q_ZENITH_TO_CAM.clone();
+    const smoothSphereQuat = Q_ZENITH_TO_CAM.clone();
+    const lastRenderedQuat = new THREE.Quaternion(0, 0, 0, 0);
+    let smoothInit = false;
+    let lastRunId = "";
+    let lastSimTime = -1;
+    let smoothVx = 0;
+    let smoothVy = 0;
+    let smoothVz = 0;
+    let lastFrameMs = performance.now();
+    let animId = 0;
+    const half = sizePx / 2;
+
+    const applyMarker = (
+      el: SVGGElement | null,
+      proj: { x: number; y: number; visible: boolean }
+    ) => {
+      if (!el) return;
+      if (proj.visible) {
+        el.style.display = "";
+        el.setAttribute(
+          "transform",
+          `translate(${(half + proj.x).toFixed(1)}, ${(half + proj.y).toFixed(1)})`
+        );
+      } else {
+        el.style.display = "none";
+      }
+    };
+
+    const syncMarkers = (frame: TelemetryFrame | null) => {
+      const pose = frame?.pose;
+      const pc = padCenterRef.current;
+      const speed = Math.hypot(smoothVx, smoothVy, smoothVz);
+
+      const prograde =
+        frame && speed > 0.35
+          ? projectEnuDirToNavBall([smoothVx, smoothVy, smoothVz], smoothSphereQuat, half)
+          : { x: 0, y: 0, visible: false };
+      const retrograde =
+        frame && speed > 0.35
+          ? projectEnuDirToNavBall([-smoothVx, -smoothVy, -smoothVz], smoothSphereQuat, half)
+          : { x: 0, y: 0, visible: false };
+
+      let normalVec: [number, number, number] = [0, 1, 0];
+      if (pose && speed > 0.35) {
+        const rx = pose.x;
+        const ry = pose.y;
+        const rz = pose.z + 6_371_000;
+        const nx = ry * smoothVz - rz * smoothVy;
+        const ny = rz * smoothVx - rx * smoothVz;
+        const nz = rx * smoothVy - ry * smoothVx;
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 1e-3) {
+          normalVec = [nx / nLen, ny / nLen, nz / nLen];
+        }
+      }
+
+      applyMarker(radialOutGRef.current, projectEnuDirToNavBall([0, 0, 1], smoothSphereQuat, half));
+      applyMarker(radialInGRef.current, projectEnuDirToNavBall([0, 0, -1], smoothSphereQuat, half));
+      applyMarker(normalGRef.current, projectEnuDirToNavBall(normalVec, smoothSphereQuat, half));
+      applyMarker(
+        antinormalGRef.current,
+        projectEnuDirToNavBall(
+          [-normalVec[0], -normalVec[1], -normalVec[2]],
+          smoothSphereQuat,
+          half
+        )
+      );
+      applyMarker(progradeGRef.current, prograde);
+      applyMarker(retrogradeGRef.current, retrograde);
+      applyMarker(
+        padDirGRef.current,
+        pose && pose.agl_m > 2.0
+          ? projectEnuDirToNavBall(
+              [pc[0] - pose.x, pc[1] - pose.y, pc[2] - pose.z],
+              smoothSphereQuat,
+              half
+            )
+          : { x: 0, y: 0, visible: false }
+      );
+    };
+
+    let isHidden = typeof document !== "undefined" ? document.hidden : false;
+    const onVisibilityChange = () => {
+      isHidden = document.hidden;
+      if (!isHidden && animId === 0) {
+        lastFrameMs = performance.now();
+        animId = window.requestAnimationFrame(tick);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    const tick = () => {
+      if (isHidden) {
+        animId = 0;
+        return;
+      }
+      animId = window.requestAnimationFrame(tick);
+      const nowMs = performance.now();
+      const minFrameMs = 1000 / targetFpsRef.current - 1.5;
+      if (nowMs - lastFrameMs < minFrameMs) {
+        return;
+      }
+      const dt = Math.min(0.05, Math.max(0.001, (nowMs - lastFrameMs) / 1000));
+      lastFrameMs = nowMs;
+
+      const latest = liveTelemetryPropRef.current?.current ?? telemetryRef.current;
+      if (latest) {
+        const p = latest.pose;
+        const [tx, ty, tz, tw] = enuQuaternionToThree(p.qw, p.qx, p.qy, p.qz);
+        boosterQuat.set(tx, ty, tz, tw).normalize();
+        targetSphereQuat.copy(Q_ZENITH_TO_CAM).multiply(boosterQuat.invert());
+
+        const v = latest.velocity;
+        const isJump =
+          !smoothInit ||
+          latest.run_id !== lastRunId ||
+          Math.abs(latest.sim_time_s - lastSimTime) > 1.5;
+
+        if (isJump) {
+          smoothSphereQuat.copy(targetSphereQuat);
+          smoothVx = v.vx;
+          smoothVy = v.vy;
+          smoothVz = v.vz;
+          smoothInit = true;
+        } else {
+          // Smooth frame-rate-independent 60 FPS SLERP between incoming packets
+          const alpha = 1 - Math.exp(-22 * dt);
+          smoothSphereQuat.slerp(targetSphereQuat, alpha);
+          smoothVx += (v.vx - smoothVx) * alpha;
+          smoothVy += (v.vy - smoothVy) * alpha;
+          smoothVz += (v.vz - smoothVz) * alpha;
+        }
+        lastRunId = latest.run_id;
+        lastSimTime = latest.sim_time_s;
+      }
+
+      // Skip redundant WebGL draw when stationary on pad (0% idle GPU)
+      if (lastRenderedQuat.angleTo(smoothSphereQuat) > 1e-5 || !smoothInit) {
+        sphere.quaternion.copy(smoothSphereQuat);
+        renderer.render(scene, camera);
+        lastRenderedQuat.copy(smoothSphereQuat);
+      }
+      syncMarkers(latest);
+    };
 
     renderer.render(scene, camera);
+    syncMarkers(liveTelemetryPropRef.current?.current ?? telemetryRef.current);
+    animId = window.requestAnimationFrame(tick);
 
     return () => {
+      window.cancelAnimationFrame(animId);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       geom.dispose();
       mat.dispose();
       texture.dispose();
       renderer.dispose();
-      rendererRef.current = null;
-      sphereRef.current = null;
-      sceneRef.current = null;
-      cameraRef.current = null;
     };
   }, [sizePx]);
 
-  const pose = telemetry?.pose;
-  const [tx, ty, tz, tw] = enuQuaternionToThree(
-    pose?.qw ?? 1,
-    pose?.qx ?? 0,
-    pose?.qy ?? 0,
-    pose?.qz ?? 0
-  );
-  const boosterQuat = new THREE.Quaternion(tx, ty, tz, tw).normalize();
-  const sphereQuat = Q_ZENITH_TO_CAM.clone().multiply(boosterQuat.clone().invert());
-
-  useEffect(() => {
-    const sphere = sphereRef.current;
-    const renderer = rendererRef.current;
-    const scene = sceneRef.current;
-    const camera = cameraRef.current;
-    if (!sphere || !renderer || !scene || !camera) return;
-
-    sphere.quaternion.copy(sphereQuat);
-    renderer.render(scene, camera);
-  });
-
-  const vel = telemetry?.velocity;
-  const speed = vel ? Math.hypot(vel.vx, vel.vy, vel.vz) : 0;
   const half = sizePx / 2;
   const activeSasMode = telemetry?.safety.sas_mode ?? "STABILITY";
-
-  const prograde =
-    vel && speed > 0.35
-      ? projectEnuDirToNavBall([vel.vx, vel.vy, vel.vz], sphereQuat, half)
-      : { x: 0, y: 0, visible: false };
-  const retrograde =
-    vel && speed > 0.35
-      ? projectEnuDirToNavBall([-vel.vx, -vel.vy, -vel.vz], sphereQuat, half)
-      : { x: 0, y: 0, visible: false };
-
-  // Orbital Normal (r_earth x v) & Anti-Normal (fallback North/South when stationary)
-  let normalVec: [number, number, number] = [0, 1, 0];
-  if (pose && vel && speed > 0.35) {
-    const rx = pose.x;
-    const ry = pose.y;
-    const rz = pose.z + 6_371_000;
-    const nx = ry * vel.vz - rz * vel.vy;
-    const ny = rz * vel.vx - rx * vel.vz;
-    const nz = rx * vel.vy - ry * vel.vx;
-    const nLen = Math.hypot(nx, ny, nz);
-    if (nLen > 1e-3) {
-      normalVec = [nx / nLen, ny / nLen, nz / nLen];
-    }
-  }
-  const normal = projectEnuDirToNavBall(normalVec, sphereQuat, half);
-  const antinormal = projectEnuDirToNavBall(
-    [-normalVec[0], -normalVec[1], -normalVec[2]],
-    sphereQuat,
-    half
-  );
-  const radialOut = projectEnuDirToNavBall([0, 0, 1], sphereQuat, half);
-  const radialIn = projectEnuDirToNavBall([0, 0, -1], sphereQuat, half);
-
-  const padDir =
-    pose && pose.agl_m > 2.0
-      ? projectEnuDirToNavBall(
-          [padCenter[0] - pose.x, padCenter[1] - pose.y, padCenter[2] - pose.z],
-          sphereQuat,
-          half
-        )
-      : { x: 0, y: 0, visible: false };
 
   return (
     <div className="relative h-full w-full overflow-hidden rounded-full bg-black">
@@ -412,100 +515,86 @@ export function NavBall3D({ telemetry, padCenter = [0, 0, 0], sizePx = 320 }: Na
         className="pointer-events-none absolute inset-0 h-full w-full"
       >
         {/* Radial Out (Zenith +Z, Cyan) */}
-        {radialOut.visible && (
-          <g transform={`translate(${(half + radialOut.x).toFixed(1)}, ${(half + radialOut.y).toFixed(1)})`}>
-            {activeSasMode === "RADIAL_OUT" && (
-              <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <circle cx="0" cy="0" r="8" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
-            <line x1="-13" y1="-13" x2="-6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="13" y1="-13" x2="6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="-13" y1="13" x2="-6" y2="6" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="13" y1="13" x2="6" y2="6" stroke="#22d3ee" strokeWidth="2" />
-          </g>
-        )}
+        <g ref={radialOutGRef} style={{ display: "none" }}>
+          {activeSasMode === "RADIAL_OUT" && (
+            <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <circle cx="0" cy="0" r="8" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
+          <line x1="-13" y1="-13" x2="-6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="13" y1="-13" x2="6" y2="-6" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="-13" y1="13" x2="-6" y2="6" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="13" y1="13" x2="6" y2="6" stroke="#22d3ee" strokeWidth="2" />
+        </g>
 
         {/* Radial In (Nadir -Z, Cyan) */}
-        {radialIn.visible && (
-          <g transform={`translate(${(half + radialIn.x).toFixed(1)}, ${(half + radialIn.y).toFixed(1)})`}>
-            {activeSasMode === "RADIAL_IN" && (
-              <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <circle cx="0" cy="0" r="8.5" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
-            <line x1="-5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="-5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
-            <line x1="5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
-          </g>
-        )}
+        <g ref={radialInGRef} style={{ display: "none" }}>
+          {activeSasMode === "RADIAL_IN" && (
+            <circle cx="0" cy="0" r="15" fill="none" stroke="#22d3ee" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <circle cx="0" cy="0" r="8.5" fill="none" stroke="#22d3ee" strokeWidth="2.2" />
+          <line x1="-5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="5" y1="-5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="-5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+          <line x1="5" y1="5" x2="0" y2="0" stroke="#22d3ee" strokeWidth="2" />
+        </g>
 
         {/* Normal Marker (Magenta Upward Triangle) */}
-        {normal.visible && (
-          <g transform={`translate(${(half + normal.x).toFixed(1)}, ${(half + normal.y).toFixed(1)})`}>
-            {activeSasMode === "NORMAL" && (
-              <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <polygon points="0,-10 9,7 -9,7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
-            <circle cx="0" cy="2" r="2" fill="#e879f9" />
-          </g>
-        )}
+        <g ref={normalGRef} style={{ display: "none" }}>
+          {activeSasMode === "NORMAL" && (
+            <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <polygon points="0,-10 9,7 -9,7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
+          <circle cx="0" cy="2" r="2" fill="#e879f9" />
+        </g>
 
         {/* Anti-Normal Marker (Magenta Inverted Triangle) */}
-        {antinormal.visible && (
-          <g transform={`translate(${(half + antinormal.x).toFixed(1)}, ${(half + antinormal.y).toFixed(1)})`}>
-            {activeSasMode === "ANTINORMAL" && (
-              <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <polygon points="0,10 9,-7 -9,-7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
-            <line x1="0" y1="10" x2="0" y2="15" stroke="#e879f9" strokeWidth="2" />
-            <line x1="-9" y1="-7" x2="-13" y2="-10" stroke="#e879f9" strokeWidth="2" />
-            <line x1="9" y1="-7" x2="13" y2="-10" stroke="#e879f9" strokeWidth="2" />
-          </g>
-        )}
+        <g ref={antinormalGRef} style={{ display: "none" }}>
+          {activeSasMode === "ANTINORMAL" && (
+            <circle cx="0" cy="0" r="15" fill="none" stroke="#e879f9" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <polygon points="0,10 9,-7 -9,-7" fill="none" stroke="#e879f9" strokeWidth="2.2" />
+          <line x1="0" y1="10" x2="0" y2="15" stroke="#e879f9" strokeWidth="2" />
+          <line x1="-9" y1="-7" x2="-13" y2="-10" stroke="#e879f9" strokeWidth="2" />
+          <line x1="9" y1="-7" x2="13" y2="-10" stroke="#e879f9" strokeWidth="2" />
+        </g>
 
         {/* Prograde Marker */}
-        {prograde.visible && (
-          <g transform={`translate(${(half + prograde.x).toFixed(1)}, ${(half + prograde.y).toFixed(1)})`}>
-            {activeSasMode === "PROGRADE" && (
-              <circle cx="0" cy="0" r="16" fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <circle cx="0" cy="0" r="10" fill="none" stroke="#4ade80" strokeWidth="2.6" />
-            <circle cx="0" cy="0" r="2.2" fill="#4ade80" />
-            <line x1="-16" y1="0" x2="-10" y2="0" stroke="#4ade80" strokeWidth="2.4" />
-            <line x1="10" y1="0" x2="16" y2="0" stroke="#4ade80" strokeWidth="2.4" />
-            <line x1="0" y1="-16" x2="0" y2="-10" stroke="#4ade80" strokeWidth="2.4" />
-          </g>
-        )}
+        <g ref={progradeGRef} style={{ display: "none" }}>
+          {activeSasMode === "PROGRADE" && (
+            <circle cx="0" cy="0" r="16" fill="none" stroke="#4ade80" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <circle cx="0" cy="0" r="10" fill="none" stroke="#4ade80" strokeWidth="2.6" />
+          <circle cx="0" cy="0" r="2.2" fill="#4ade80" />
+          <line x1="-16" y1="0" x2="-10" y2="0" stroke="#4ade80" strokeWidth="2.4" />
+          <line x1="10" y1="0" x2="16" y2="0" stroke="#4ade80" strokeWidth="2.4" />
+          <line x1="0" y1="-16" x2="0" y2="-10" stroke="#4ade80" strokeWidth="2.4" />
+        </g>
 
         {/* Retrograde Marker */}
-        {retrograde.visible && (
-          <g transform={`translate(${(half + retrograde.x).toFixed(1)}, ${(half + retrograde.y).toFixed(1)})`}>
-            {activeSasMode === "RETROGRADE" && (
-              <circle cx="0" cy="0" r="16" fill="none" stroke="#facc15" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <circle cx="0" cy="0" r="10" fill="none" stroke="#facc15" strokeWidth="2.6" />
-            <line x1="-6" y1="-6" x2="6" y2="6" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="6" y1="-6" x2="-6" y2="6" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="-15" y1="7" x2="-9" y2="5" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="15" y1="7" x2="9" y2="5" stroke="#facc15" strokeWidth="2.2" />
-            <line x1="0" y1="-16" x2="0" y2="-10" stroke="#facc15" strokeWidth="2.2" />
-          </g>
-        )}
+        <g ref={retrogradeGRef} style={{ display: "none" }}>
+          {activeSasMode === "RETROGRADE" && (
+            <circle cx="0" cy="0" r="16" fill="none" stroke="#facc15" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <circle cx="0" cy="0" r="10" fill="none" stroke="#facc15" strokeWidth="2.6" />
+          <line x1="-6" y1="-6" x2="6" y2="6" stroke="#facc15" strokeWidth="2.2" />
+          <line x1="6" y1="-6" x2="-6" y2="6" stroke="#facc15" strokeWidth="2.2" />
+          <line x1="-15" y1="7" x2="-9" y2="5" stroke="#facc15" strokeWidth="2.2" />
+          <line x1="15" y1="7" x2="9" y2="5" stroke="#facc15" strokeWidth="2.2" />
+          <line x1="0" y1="-16" x2="0" y2="-10" stroke="#facc15" strokeWidth="2.2" />
+        </g>
 
         {/* LZ-1 Target Pad Diamond */}
-        {padDir.visible && (
-          <g transform={`translate(${(half + padDir.x).toFixed(1)}, ${(half + padDir.y).toFixed(1)})`}>
-            {activeSasMode === "TARGET_PAD" && (
-              <circle cx="0" cy="0" r="15" fill="none" stroke="#93c5fd" strokeWidth="1.6" strokeDasharray="3 2" />
-            )}
-            <polygon
-              points="0,-10 10,0 0,10 -10,0"
-              fill="rgba(31,81,255,0.28)"
-              stroke="#93c5fd"
-              strokeWidth="2.4"
-            />
-          </g>
-        )}
+        <g ref={padDirGRef} style={{ display: "none" }}>
+          {activeSasMode === "TARGET_PAD" && (
+            <circle cx="0" cy="0" r="15" fill="none" stroke="#93c5fd" strokeWidth="1.6" strokeDasharray="3 2" />
+          )}
+          <polygon
+            points="0,-10 10,0 0,10 -10,0"
+            fill="rgba(31,81,255,0.28)"
+            stroke="#93c5fd"
+            strokeWidth="2.4"
+          />
+        </g>
 
         {/* Crisp Flat Golden Rocket Level Reticle (━━┐  ●  ┌━━) */}
         <g transform={`translate(${half}, ${half})`}>

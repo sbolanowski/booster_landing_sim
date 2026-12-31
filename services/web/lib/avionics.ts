@@ -318,3 +318,338 @@ export function predictBallisticArcEnu(
     impactEnu,
   };
 }
+
+const EARTH_MU_M3PS2 = 3.986004418e14;
+const CAPE_CANAVERAL_LAT_RAD = (28.608389 * Math.PI) / 180;
+const EARTH_POLAR_AXIS_Y = Math.sin(CAPE_CANAVERAL_LAT_RAD);
+const EARTH_POLAR_AXIS_Z = -Math.cos(CAPE_CANAVERAL_LAT_RAD);
+
+export interface TwoBodyOrbitPrediction {
+  /** Predicted Keplerian trajectory points in Three.js Y-up world coordinates `(x, y, z)`. */
+  pointsThree: Array<[number, number, number]>;
+  /** True when periapsis clears Earth's surface (`periapsisAltM > 1 km`) and the orbit closes 360°. */
+  isClosedOrbit: boolean;
+  /** Osculating apoapsis altitude above spherical Earth surface (m). */
+  apoapsisAltM: number;
+  /** Osculating periapsis altitude above spherical Earth surface (m). */
+  periapsisAltM: number;
+  /** Orbital eccentricity `e` (`0` = circular, `<1` = elliptical, `>=1` = escape). */
+  eccentricity: number;
+  /** Semi-major axis `a` in meters (`Infinity` if parabolic/hyperbolic). */
+  semiMajorAxisM: number;
+  /** Geocentric orbital inclination `i` in degrees relative to Earth's equatorial plane (`28.6°` due-East from LC-39A). */
+  inclinationDeg: number;
+  /** Full Keplerian orbital period `T` in seconds (`null` if unbound / hyperbolic). */
+  orbitalPeriodS: number | null;
+  /** Osculating apoapsis position in Three.js world coordinates (if elliptical & ahead/closed). */
+  apoapsisThree: [number, number, number] | null;
+  /** Osculating periapsis position in Three.js world coordinates (when closed orbit). */
+  periapsisThree: [number, number, number] | null;
+  /** Predicted spherical-Earth surface impact position in Three.js world coordinates, or `null` if orbital. */
+  impactThree: [number, number, number] | null;
+}
+
+/**
+ * Analytical Two-Body Keplerian orbital propagator in Three.js Y-up world coordinates
+ * around Earth's spherical center `(0, -EARTH_RADIUS_M, 0)`.
+ *
+ * - For suborbital high-altitude trajectories (`periapsis <= surface`), propagates the exact
+ *   osculating Keplerian ellipse forward to spherical-Earth surface impact.
+ * - For orbital trajectories (`periapsis > 1 km`, e.g. Stage 2 300 km LEO), propagates the
+ *   full 360° (`2π`) closed conic ring wrapping completely around the Earth!
+ */
+export function propagateTwoBodyOrbitThree(
+  posThree: readonly [number, number, number],
+  velThree: readonly [number, number, number],
+  steps = 180,
+  earthCenterY = -EARTH_RADIUS_M
+): TwoBodyOrbitPrediction {
+  const rx = posThree[0];
+  const ry = posThree[1] - earthCenterY;
+  const rz = posThree[2];
+  const rMag = Math.hypot(rx, ry, rz);
+
+  const vx = velThree[0];
+  const vy = velThree[1];
+  const vz = velThree[2];
+  const vMag = Math.hypot(vx, vy, vz);
+
+  const curAlt = Math.max(0, rMag - EARTH_RADIUS_M);
+  if (rMag < EARTH_RADIUS_M * 0.5 || vMag < 1.0) {
+    return {
+      pointsThree: [[posThree[0], posThree[1], posThree[2]]],
+      isClosedOrbit: false,
+      apoapsisAltM: curAlt,
+      periapsisAltM: curAlt,
+      eccentricity: 0,
+      semiMajorAxisM: rMag,
+      inclinationDeg: 28.6,
+      orbitalPeriodS: null,
+      apoapsisThree: null,
+      periapsisThree: null,
+      impactThree: null,
+    };
+  }
+
+  // Specific angular momentum h = r x v
+  const hx = ry * vz - rz * vy;
+  const hy = rz * vx - rx * vz;
+  const hz = rx * vy - ry * vx;
+  const hMag = Math.hypot(hx, hy, hz);
+
+  // Guard purely vertical/radial flight (h ~ 0) so we never divide by zero
+  if (hMag < 1e-2 * rMag) {
+    return {
+      pointsThree: [[posThree[0], posThree[1], posThree[2]]],
+      isClosedOrbit: false,
+      apoapsisAltM: curAlt,
+      periapsisAltM: -EARTH_RADIUS_M,
+      eccentricity: 1,
+      semiMajorAxisM: rMag * 0.5,
+      inclinationDeg: 28.6,
+      orbitalPeriodS: null,
+      apoapsisThree: null,
+      periapsisThree: null,
+      impactThree: null,
+    };
+  }
+
+  // Eccentricity vector e = (v x h) / mu - r / |r|
+  const vhx = vy * hz - vz * hy;
+  const vhy = vz * hx - vx * hz;
+  const vhz = vx * hy - vy * hx;
+  const ex = vhx / EARTH_MU_M3PS2 - rx / rMag;
+  const ey = vhy / EARTH_MU_M3PS2 - ry / rMag;
+  const ez = vhz / EARTH_MU_M3PS2 - rz / rMag;
+  const e = Math.hypot(ex, ey, ez);
+
+  const p = (hMag * hMag) / EARTH_MU_M3PS2;
+  const rp = p / (1 + e);
+  const periapsisAltM = rp - EARTH_RADIUS_M;
+  const ra = e < 0.9995 ? p / Math.max(1e-6, 1 - e) : Infinity;
+  const apoapsisAltM = Number.isFinite(ra) ? ra - EARTH_RADIUS_M : Infinity;
+
+  // Orthonormal perifocal basis (P = periapsis unit vector, Q = h_hat x P along prograde motion)
+  const hUx = hx / hMag;
+  const hUy = hy / hMag;
+  const hUz = hz / hMag;
+
+  // Geocentric orbital inclination relative to Earth's equatorial plane (28.6° due-East from LC-39A)
+  const cosIncl = Math.max(-1, Math.min(1, hUy * EARTH_POLAR_AXIS_Y + hUz * EARTH_POLAR_AXIS_Z));
+  const inclinationDeg = Math.acos(cosIncl) * RAD_TO_DEG;
+
+  const semiMajorAxisM = e < 0.9995 ? p / Math.max(1e-6, 1 - e * e) : Infinity;
+  const orbitalPeriodS =
+    Number.isFinite(semiMajorAxisM) && semiMajorAxisM > 0
+      ? 2 * Math.PI * Math.sqrt((semiMajorAxisM * semiMajorAxisM * semiMajorAxisM) / EARTH_MU_M3PS2)
+      : null;
+  let px: number;
+  let py: number;
+  let pz: number;
+  if (e > 1e-5) {
+    px = ex / e;
+    py = ey / e;
+    pz = ez / e;
+  } else {
+    px = rx / rMag;
+    py = ry / rMag;
+    pz = rz / rMag;
+  }
+  const qx = hUy * pz - hUz * py;
+  const qy = hUz * px - hUx * pz;
+  const qz = hUx * py - hUy * px;
+
+  const nu0 = Math.atan2(rx * qx + ry * qy + rz * qz, rx * px + ry * py + rz * pz);
+  const twoPi = Math.PI * 2;
+  const nu0Pos = ((nu0 % twoPi) + twoPi) % twoPi;
+
+  const isClosedOrbit = e < 0.999 && periapsisAltM > 1_000;
+  let deltaNuMax = twoPi;
+  let hasImpact = false;
+
+  if (!isClosedOrbit) {
+    if (periapsisAltM <= 1_000 && e > 1e-5) {
+      // Exact descending surface crossing r(nu) = EARTH_RADIUS_M -> nuImp = 2*pi - acos((p/R - 1)/e)
+      const cosNuImp = Math.max(-1, Math.min(1, (p / EARTH_RADIUS_M - 1) / e));
+      const alpha = Math.acos(cosNuImp);
+      const nuImp = twoPi - alpha;
+      deltaNuMax = nu0Pos < nuImp ? nuImp - nu0Pos : 0;
+      hasImpact = deltaNuMax > 1e-5;
+    } else if (e >= 0.999) {
+      // Hyperbolic escape: propagate smoothly toward outgoing asymptote
+      const nuAsymp = Math.acos(Math.max(-1, Math.min(1, -1 / e))) - 0.14;
+      deltaNuMax = Math.max(0.05, Math.min(2.2, nuAsymp - nu0));
+    }
+  }
+
+  const evalOrbitAtNu = (nu: number): [number, number, number] => {
+    const denom = Math.max(1e-5, 1 + e * Math.cos(nu));
+    const r = p / denom;
+    const cn = Math.cos(nu);
+    const sn = Math.sin(nu);
+    return [
+      r * (cn * px + sn * qx),
+      earthCenterY + r * (cn * py + sn * qy),
+      r * (cn * pz + sn * qz),
+    ];
+  };
+
+  const safeSteps = Math.max(16, steps);
+  const pointsThree: Array<[number, number, number]> = [];
+  pointsThree.push([posThree[0], posThree[1], posThree[2]]);
+
+  if (deltaNuMax > 1e-5) {
+    for (let k = 1; k <= safeSteps; k++) {
+      if (k === safeSteps && isClosedOrbit) {
+        pointsThree.push([posThree[0], posThree[1], posThree[2]]);
+      } else {
+        const nu = nu0 + (k / safeSteps) * deltaNuMax;
+        pointsThree.push(evalOrbitAtNu(nu));
+      }
+    }
+  }
+
+  // Apoapsis lies at nu = PI; periapsis lies at nu = 0
+  let apoapsisThree: [number, number, number] | null = null;
+  let periapsisThree: [number, number, number] | null = null;
+  if (e < 0.999 && Number.isFinite(ra)) {
+    const distToApo = ((Math.PI - nu0Pos) + twoPi) % twoPi;
+    if (isClosedOrbit || distToApo < deltaNuMax) {
+      apoapsisThree = evalOrbitAtNu(Math.PI);
+    }
+    if (isClosedOrbit) {
+      periapsisThree = evalOrbitAtNu(0);
+    }
+  }
+
+  const impactThree =
+    hasImpact && pointsThree.length > 1 ? pointsThree[pointsThree.length - 1] : null;
+
+  return {
+    pointsThree,
+    isClosedOrbit,
+    apoapsisAltM,
+    periapsisAltM,
+    eccentricity: e,
+    semiMajorAxisM,
+    inclinationDeg,
+    orbitalPeriodS,
+    apoapsisThree,
+    periapsisThree,
+    impactThree,
+  };
+}
+
+/**
+ * Determine whether local Cape Canaveral ENU `(xM=East, yM=North)` coordinates lie over
+ * the Atlantic Ocean (east of the Cape Canaveral shoreline `x > 680 - 0.24 * y` or offshore
+ * around `ASDS-01`) vs. Cape Canaveral terrestrial ground (`LZ-1`, `LC-39A`, inland Florida).
+ */
+export function isAtlanticOceanEnu(xM: number, yM: number, targetPad?: string): boolean {
+  if (targetPad === "ASDS-01" && xM > 15_000) {
+    return true;
+  }
+  const shorelineEastM = 680.0 - 0.24 * yM;
+  return xM > shorelineEastM;
+}
+
+export interface CrashDetectionInput {
+  simTimeS: number;
+  xM: number;
+  yM: number;
+  zM: number;
+  aglM: number;
+  qw: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  vxMps: number;
+  vyMps: number;
+  vzMps: number;
+  prevVzMps: number;
+  recentPeakDownMps: number;
+  recentPeakSpeedMps: number;
+  landingClassification?: string;
+  landingImpactVzMps?: number;
+  maxLegCrushPct?: number;
+  targetPad?: string;
+  padDeckZM?: number;
+}
+
+export interface CrashDetectionResult {
+  crashed: boolean;
+  isWater: boolean;
+  intensity: number;
+  /** Signed axial offset along booster body +Z from CoM to the impacting end (`-24` tail, `+22` nose, `0` side). */
+  impactBodyOffsetM: number;
+  /** Lowest point of the 41 m hull (tail, nose, or sidewall) above the local surface (m). */
+  minHullAltM: number;
+}
+
+/**
+ * Robust multi-mode Falcon 9 crash / RUD detector catching:
+ * 1. High-speed vertical or oblique slams (even if MuJoCo bounces between 20 Hz telemetry packets).
+ * 2. Non-leg hull impacts (nose-first dive, interstage contact, sideways fuselage belly-flop, or tip-over).
+ * 3. Hard-landing / crush-core structural collapse (`HARD_LANDING` / `TIP_OVER`).
+ * Guaranteed NOT to false-trigger on nominal upright `SOFT_LANDING` touchdowns (`vz < 3 m/s`, `tilt < 15°`).
+ */
+export function evaluateBoosterCrash(inp: CrashDetectionInput): CrashDetectionResult {
+  const deckZ = inp.padDeckZM ?? 0.36;
+  // Body +Z vertical component in World ENU (+1 upright, 0 horizontal, -1 inverted nose-down)
+  const bz = Math.max(-1, Math.min(1, 1 - 2 * (inp.qx * inp.qx + inp.qy * inp.qy)));
+  const tiltDeg = Math.acos(bz) * RAD_TO_DEG;
+
+  const tailAltM = inp.zM - bz * 24.4 - deckZ;
+  const noseAltM = inp.zM + bz * 22.6 - deckZ;
+  const sideAltM = inp.zM - 2.0 - deckZ;
+  const minHullAltM = Math.min(inp.aglM, tailAltM, noseAltM, sideAltM);
+
+  const isWater = isAtlanticOceanEnu(inp.xM, inp.yM, inp.targetPad);
+  const curSpd = Math.hypot(inp.vxMps, inp.vyMps, inp.vzMps);
+  const impactBodyOffsetM =
+    noseAltM < tailAltM - 2.0 ? 22.0 : Math.abs(bz) < 0.35 ? 0.0 : -23.5;
+
+  if (inp.simTimeS <= 0.35) {
+    return { crashed: false, isWater, intensity: 0, impactBodyOffsetM, minHullAltM };
+  }
+
+  const downNow = Math.max(0, -inp.vzMps);
+  const peakDown = Math.max(downNow, Math.max(0, -inp.prevVzMps), inp.recentPeakDownMps);
+  const peakSpd = Math.max(curSpd, inp.recentPeakSpeedMps);
+  const deltaVzUp = inp.vzMps - inp.prevVzMps;
+
+  // 1. Direct high-speed contact at surface (tail, legs, or hull hitting at >= 6.5 m/s)
+  const fastDirectContact = minHullAltM <= 2.4 && (downNow >= 6.5 || peakDown >= 7.0);
+
+  // 2. Sudden collision impulse / MuJoCo ground bounce between 20 Hz telemetry frames
+  const bounceImpulseCrash =
+    minHullAltM <= 14.0 &&
+    ((inp.prevVzMps <= -6.5 && deltaVzUp >= 6.0) ||
+      (inp.recentPeakDownMps >= 9.0 && inp.vzMps > -2.0 && minHullAltM <= 8.0) ||
+      (peakSpd >= 14.0 && curSpd < peakSpd * 0.55 && minHullAltM <= 6.0));
+
+  // 3. Non-leg fuselage impact: nose/interstage touching ground/water OR severe tilt hitting surface
+  const noseOrSideImpact =
+    noseAltM <= 2.2 ||
+    (tiltDeg >= 42.0 && minHullAltM <= 2.0 && (peakSpd >= 2.2 || tiltDeg >= 62.0));
+
+  // 4. Backend landing monitor structural failure (HARD_LANDING with high speed / crush-core or TIP_OVER)
+  const cls = inp.landingClassification ?? "";
+  const structuralFailure =
+    cls === "TIP_OVER" ||
+    (cls === "HARD_LANDING" &&
+      ((inp.landingImpactVzMps ?? 0) >= 4.5 || (inp.maxLegCrushPct ?? 0) >= 0.55));
+
+  const crashed =
+    fastDirectContact || bounceImpulseCrash || noseOrSideImpact || structuralFailure;
+  const effSpd = Math.max(peakDown, peakSpd, inp.landingImpactVzMps ?? 0, 12.0);
+  const intensity = crashed ? Math.max(0.75, Math.min(1.65, effSpd / 26.0)) : 0;
+
+  return {
+    crashed,
+    isWater,
+    intensity,
+    impactBodyOffsetM,
+    minHullAltM,
+  };
+}

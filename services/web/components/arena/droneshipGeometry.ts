@@ -153,7 +153,7 @@ function createSeamlessAtlanticOceanMaterial(): {
 
         // Realistic Schlick Fresnel: deep Atlantic abyssal navy looking down, subtle sapphire sky sheen at grazing angles
         float ndv = clamp(dot(N, viewDir), 0.0, 1.0);
-        float fresnel = pow(1.0 - ndv, 4.2);
+        float fresnel = pow(max(1.0 - ndv, 1e-4), 4.2);
 
         vec3 deepOcean = vec3(0.014, 0.036, 0.072);
         vec3 swellTint = vec3(0.028, 0.068, 0.128);
@@ -166,8 +166,8 @@ function createSeamlessAtlanticOceanMaterial(): {
         // Soft, realistic broad directional sunlight sheen (ZERO harsh metallic speckles!)
         vec3 halfVec = normalize(uSunDir + viewDir);
         float ndh = clamp(dot(N, halfVec), 0.0, 1.0);
-        float broadSheen = pow(ndh, 24.0) * 0.14 * (0.4 + 0.6 * detailAtten);
-        float crispGlint = pow(ndh, 96.0) * 0.16 * detailAtten;
+        float broadSheen = pow(max(ndh, 1e-4), 24.0) * 0.14 * (0.4 + 0.6 * detailAtten);
+        float crispGlint = pow(max(ndh, 1e-4), 96.0) * 0.16 * detailAtten;
         waterCol += vec3(0.62, 0.78, 0.96) * (broadSheen + crispGlint);
 
         gl_FragColor = vec4(waterCol, edgeAlpha * 0.96);
@@ -477,7 +477,8 @@ export function buildAsdsDroneship(): AsdsDroneshipAssembly {
   );
   const beaconMat = trackMat(
     new THREE.MeshBasicMaterial({
-      color: THEME_COLORS.neonBlueBright,
+      color: new THREE.Color(THEME_COLORS.neonBlueBright).multiplyScalar(1.85),
+      toneMapped: false,
     })
   );
 

@@ -1,5 +1,18 @@
 # syntax=docker/dockerfile:1.7
-# Multi-arch (linux/arm64 + linux/amd64) headless MuJoCo + OpenCV simulation service
+# Stage 1: Compile parallel C++20 6-DoF physics & aerodynamics shared library
+FROM debian:bookworm-slim AS cpp-builder
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt,sharing=locked \
+    apt-get update && apt-get install -y --no-install-recommends g++
+WORKDIR /src
+COPY native/cpp_physics ./native/cpp_physics
+RUN mkdir -p native/cpp_physics/build && \
+    g++ -O3 -std=c++20 -fPIC -shared -pthread \
+      -Inative/cpp_physics/include \
+      native/cpp_physics/src/c_api.cpp \
+      -o native/cpp_physics/build/libbooster_cpp_physics.so
+
+# Stage 2: Multi-arch (linux/arm64 + linux/amd64) headless MuJoCo + OpenCV simulation service
 FROM python:3.12-slim-bookworm
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -8,6 +21,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
     MUJOCO_GL=osmesa \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    OPENCV_NUM_THREADS=2 \
+    LP_NUM_THREADS=2 \
     CONFIG_DIR=/app/configs \
     ARTIFACTS_DIR=/app/artifacts \
     MISSION_CONFIG=missions/phase0_testbench.yaml
@@ -32,10 +51,11 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     rm -f /tmp/requirements-sim.txt
 
 RUN useradd --create-home --uid 1000 booster && \
-    mkdir -p /app/artifacts/episodes /app/artifacts/generated && \
+    mkdir -p /app/artifacts/episodes /app/artifacts/generated /app/native/cpp_physics/build && \
     chown -R booster:booster /app
 
-# Copy source and configs last so code edits rebuild in < 1 second
+# Copy compiled C++20 shared library + Python source and configs
+COPY --from=cpp-builder --chown=booster:booster /src/native/cpp_physics/build/libbooster_cpp_physics.so ./native/cpp_physics/build/libbooster_cpp_physics.so
 COPY --chown=booster:booster services/sim_core ./services/sim_core
 COPY --chown=booster:booster configs ./configs
 
@@ -46,4 +66,4 @@ EXPOSE 8001
 HEALTHCHECK --interval=5s --timeout=3s --start-period=10s --retries=8 \
     CMD curl -fsS http://127.0.0.1:8001/health || exit 1
 
-CMD ["uvicorn", "sim_core.interfaces.server:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["uvicorn", "sim_core.interfaces.server:app", "--host", "0.0.0.0", "--port", "8001", "--loop", "uvloop", "--http", "httptools"]

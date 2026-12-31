@@ -40,24 +40,27 @@ class OpenCvPadDetector:
         self._jpeg_quality = max(45, min(92, int(quality)))
         return self._jpeg_quality
 
+    def encode_jpeg_array(self, rgb_array: np.ndarray) -> bytes:
+        """Encode an RGB uint8 NumPy array directly into JPEG bytes without extra copies."""
+        bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
+        return self._encode_bgr(bgr_array)
+
     def encode_jpeg(self, rgb_bytes: bytes, width_px: int, height_px: int) -> bytes:
         """Encode raw RGB24 bytes into a JPEG payload."""
         rgb_array = np.frombuffer(rgb_bytes, dtype=np.uint8).reshape(
             (height_px, width_px, _RGB_CHANNELS)
         )
-        bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
-        return self._encode_bgr(bgr_array)
+        return self.encode_jpeg_array(rgb_array)
 
-    def detect_and_encode_jpeg(
-        self, rgb_bytes: bytes, width_px: int, height_px: int
+    def detect_and_encode_jpeg_array(
+        self, rgb_array: np.ndarray, run_detection: bool = True
     ) -> tuple[tuple[PadFiducialDetection, ...], bytes]:
-        """Detect macro (IDs 0-3) and micro (IDs 4-7) LZ-1 markers and encode clean JPEG."""
-        rgb_array = np.frombuffer(rgb_bytes, dtype=np.uint8).reshape(
-            (height_px, width_px, _RGB_CHANNELS)
-        )
+        """Detect macro/micro LZ-1 markers (when in range) and encode clean JPEG directly."""
         bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
-        gray = cv2.cvtColor(bgr_array, cv2.COLOR_BGR2GRAY)
+        if not run_detection:
+            return ((), self._encode_bgr(bgr_array))
 
+        gray = cv2.cvtColor(bgr_array, cv2.COLOR_BGR2GRAY)
         corners_list, ids_array, _ = self._detector.detectMarkers(gray)
         detections: list[PadFiducialDetection] = []
 
@@ -82,6 +85,15 @@ class OpenCvPadDetector:
 
         detections.sort(key=lambda item: item.marker_id)
         return (tuple(detections), self._encode_bgr(bgr_array))
+
+    def detect_and_encode_jpeg(
+        self, rgb_bytes: bytes, width_px: int, height_px: int
+    ) -> tuple[tuple[PadFiducialDetection, ...], bytes]:
+        """Detect macro (IDs 0-3) and micro (IDs 4-7) LZ-1 markers and encode clean JPEG."""
+        rgb_array = np.frombuffer(rgb_bytes, dtype=np.uint8).reshape(
+            (height_px, width_px, _RGB_CHANNELS)
+        )
+        return self.detect_and_encode_jpeg_array(rgb_array, run_detection=True)
 
     def _encode_bgr(self, bgr_array: np.ndarray) -> bytes:
         """Encode a BGR OpenCV image array into JPEG bytes."""
