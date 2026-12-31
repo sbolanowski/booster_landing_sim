@@ -36,6 +36,7 @@ import {
   LAUNCH_PAD_Y_M,
   LC39A_LOCAL_EXTENT_M,
 } from "@/components/arena/launchPadGeometry";
+import { OrbitalElementsCard } from "@/components/arena/OrbitalElementsCard";
 import { TranslucentTelemetryOverlay } from "@/components/arena/TranslucentTelemetryOverlay";
 import { buildUpperStageAssembly } from "@/components/arena/upperStageGeometry";
 import { buildBoosterVolumetricVfx } from "@/components/arena/volumetricVfx";
@@ -46,6 +47,7 @@ import {
   enuToThreeCoords,
   predictBallisticArcEnu,
   propagateTwoBodyOrbitThree,
+  type TwoBodyOrbitPrediction,
 } from "@/lib/avionics";
 import {
   DEFAULT_API_BASE_URL,
@@ -546,6 +548,8 @@ export function BoosterViewport3D({
   const interstageSlotRef = useRef<HTMLDivElement | null>(null);
   const bellySlotRef = useRef<HTMLDivElement | null>(null);
   const upperStageSlotRef = useRef<HTMLDivElement | null>(null);
+  const apBadgeRef = useRef<HTMLDivElement | null>(null);
+  const peBadgeRef = useRef<HTMLDivElement | null>(null);
   const [cameraMode, setCameraMode] = useState<CameraMode>(defaultCameraMode);
   const [showOrbit, setShowOrbit] = useState(true);
   const [showTrajectory, setShowTrajectory] = useState(false);
@@ -1748,6 +1752,13 @@ export function BoosterViewport3D({
     apogeeMarker.renderOrder = 12;
     scene.add(apogeeMarker);
 
+    const periapsisMarkerGeom = new THREE.SphereGeometry(1, 16, 12);
+    const periapsisMarkerMat = new THREE.MeshBasicMaterial({ color: "#34d399" });
+    const periapsisMarker = new THREE.Mesh(periapsisMarkerGeom, periapsisMarkerMat);
+    periapsisMarker.visible = false;
+    periapsisMarker.renderOrder = 12;
+    scene.add(periapsisMarker);
+
     const impactRingGeom = new THREE.RingGeometry(0.75, 1.0, 48);
     const impactRingMat = new THREE.MeshBasicMaterial({
       color: "#38bdf8",
@@ -1846,9 +1857,14 @@ export function BoosterViewport3D({
     const s2LocalSideTmp = new THREE.Vector3();
     let lastActiveStream: MissionStreamMode = activeStreamRef.current;
 
-    // Smoothly damped 60/120 FPS Apogee target & exact Predicted-Arc tip lock for Impact Ring
+    // Smoothly damped 60/120 FPS Apogee & Periapsis targets + exact Predicted-Arc tip lock
     const apogeeTargetPos = new THREE.Vector3();
     let apogeeSmoothInit = false;
+    let apogeeLabelAltM = 0;
+    const periapsisTargetPos = new THREE.Vector3();
+    let periapsisSmoothInit = false;
+    let periapsisLabelAltM = 0;
+    const projNodeTmp = new THREE.Vector3();
     const predEndLocal = new THREE.Vector3();
     let predHasImpact = false;
 
@@ -1973,6 +1989,7 @@ export function BoosterViewport3D({
             smoothInitialized = true;
             followInitialized = false;
             apogeeSmoothInit = false;
+            periapsisSmoothInit = false;
             lastPredSeq = -1;
 
             // Snap Stage 2 world-space interpolation state cleanly on seek/reset
@@ -2413,6 +2430,7 @@ export function BoosterViewport3D({
         if (!orbitVisible) {
           predArcLine.visible = false;
           apogeeMarker.visible = false;
+          periapsisMarker.visible = false;
           impactRing.visible = false;
           predHasImpact = false;
         } else if (
@@ -2532,12 +2550,16 @@ export function BoosterViewport3D({
 
             const curAltKepler =
               isTrackingStage2 && uStageNow ? (uStageNow.altitude_m ?? 0) : latest.pose.z;
-            if (!orb.isClosedOrbit && orb.apoapsisThree && orb.apoapsisAltM > curAltKepler + 400) {
+            if (
+              orb.apoapsisThree &&
+              (orb.isClosedOrbit || orb.apoapsisAltM > curAltKepler + 400)
+            ) {
               apogeeTargetPos.set(
                 orb.apoapsisThree[0],
                 orb.apoapsisThree[1],
                 orb.apoapsisThree[2]
               );
+              apogeeLabelAltM = orb.apoapsisAltM;
               if (!apogeeSmoothInit) {
                 apogeeMarker.position.copy(apogeeTargetPos);
                 apogeeSmoothInit = true;
@@ -2546,6 +2568,23 @@ export function BoosterViewport3D({
             } else {
               apogeeMarker.visible = false;
               apogeeSmoothInit = false;
+            }
+
+            if (orb.isClosedOrbit && orb.periapsisThree) {
+              periapsisTargetPos.set(
+                orb.periapsisThree[0],
+                orb.periapsisThree[1],
+                orb.periapsisThree[2]
+              );
+              periapsisLabelAltM = orb.periapsisAltM;
+              if (!periapsisSmoothInit) {
+                periapsisMarker.position.copy(periapsisTargetPos);
+                periapsisSmoothInit = true;
+              }
+              periapsisMarker.visible = true;
+            } else {
+              periapsisMarker.visible = false;
+              periapsisSmoothInit = false;
             }
             impactRing.visible = predArcLine.visible && predHasImpact;
           } else if (latest.pose.agl_m > 1.2 || speed > 1.5) {
@@ -2669,6 +2708,7 @@ export function BoosterViewport3D({
             if (hasRealFutureApogee) {
               const apThree = enuToThree(...pred.apogeeEnu);
               apogeeTargetPos.copy(apThree);
+              apogeeLabelAltM = Math.max(0, pred.apogeeAltM - 24.6);
               if (!apogeeSmoothInit) {
                 apogeeMarker.position.copy(apThree);
                 apogeeSmoothInit = true;
@@ -2678,12 +2718,16 @@ export function BoosterViewport3D({
               apogeeMarker.visible = false;
               apogeeSmoothInit = false;
             }
+            periapsisMarker.visible = false;
+            periapsisSmoothInit = false;
 
             impactRing.visible = predArcLine.visible && predHasImpact;
           } else {
             predArcLine.visible = false;
             apogeeMarker.visible = false;
             apogeeSmoothInit = false;
+            periapsisMarker.visible = false;
+            periapsisSmoothInit = false;
             impactRing.visible = false;
             predHasImpact = false;
           }
@@ -2700,6 +2744,14 @@ export function BoosterViewport3D({
             Math.min(140_000, camera.position.distanceTo(apogeeMarker.position) * 0.007)
           );
           apogeeMarker.scale.setScalar(apScale);
+        }
+        if (periapsisMarker.visible) {
+          periapsisMarker.position.lerp(periapsisTargetPos, markerAlpha);
+          const peScale = Math.max(
+            1.8,
+            Math.min(140_000, camera.position.distanceTo(periapsisMarker.position) * 0.007)
+          );
+          periapsisMarker.scale.setScalar(peScale);
         }
         if (!isTrackingStage2 && latest.pose.z <= 100_000 && predArcLine.visible && predHasImpact) {
           impactRing.visible = true;
@@ -3313,6 +3365,39 @@ export function BoosterViewport3D({
         renderer.render(scene, camera);
       }
 
+      // Project KSP-style 3D Ap / Pe orbital nodes onto crisp zero-re-render floating DOM badges
+      const updateOrbitalBadge = (
+        el: HTMLDivElement | null,
+        marker: THREE.Mesh,
+        prefix: string,
+        altM: number
+      ) => {
+        if (!el) return;
+        const camDist = camera.position.distanceTo(marker.position);
+        // Only show floating orbital Ap/Pe tags when zoomed out to orbital/high-alt scale
+        if (!marker.visible || camDist < 8_000) {
+          el.style.display = "none";
+          return;
+        }
+        projNodeTmp.copy(marker.position).project(camera);
+        if (
+          projNodeTmp.z < -1 ||
+          projNodeTmp.z > 1 ||
+          Math.abs(projNodeTmp.x) > 0.96 ||
+          Math.abs(projNodeTmp.y) > 0.94
+        ) {
+          el.style.display = "none";
+          return;
+        }
+        const sx = (projNodeTmp.x * 0.5 + 0.5) * fullW;
+        const sy = (-projNodeTmp.y * 0.5 + 0.5) * fullH;
+        el.style.display = "block";
+        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 18).toFixed(1)}px, 0) translate(-50%, -100%)`;
+        el.textContent = `${prefix} ${(altM / 1000).toFixed(1)} km`;
+      };
+      updateOrbitalBadge(apBadgeRef.current, apogeeMarker, "Ap", apogeeLabelAltM);
+      updateOrbitalBadge(peBadgeRef.current, periapsisMarker, "Pe", periapsisLabelAltM);
+
       // Render live 60 FPS 3D onboard Interstage / Belly / Upper Stage PiP cameras via WebGL scissor
       const needReplayPip =
         !camerasRef.current && (showInterstageRef.current || showBellyRef.current);
@@ -3350,6 +3435,7 @@ export function BoosterViewport3D({
         const prevPlanned = plannedTrajLine.visible;
         const prevImpact = impactRing.visible;
         const prevApogee = apogeeMarker.visible;
+        const prevPeriapsis = periapsisMarker.visible;
 
         orbitalBeacon.visible = false;
         trailLine.visible = false;
@@ -3358,6 +3444,7 @@ export function BoosterViewport3D({
         plannedTrajLine.visible = false;
         impactRing.visible = false;
         apogeeMarker.visible = false;
+        periapsisMarker.visible = false;
 
         boosterGroup.updateMatrixWorld(true);
         upperStageAssembly.group.updateMatrixWorld(true);
@@ -3425,6 +3512,7 @@ export function BoosterViewport3D({
         plannedTrajLine.visible = prevPlanned;
         impactRing.visible = prevImpact;
         apogeeMarker.visible = prevApogee;
+        periapsisMarker.visible = prevPeriapsis;
       }
     };
     animate();
@@ -3479,6 +3567,8 @@ export function BoosterViewport3D({
       plannedTrajMaterial.dispose();
       apogeeMarkerGeom.dispose();
       apogeeMarkerMat.dispose();
+      periapsisMarkerGeom.dispose();
+      periapsisMarkerMat.dispose();
       impactRingGeom.dispose();
       impactRingMat.dispose();
       orbitalBeaconGeom.dispose();
@@ -3547,16 +3637,34 @@ export function BoosterViewport3D({
   const hasUpperStage = Boolean(telemetry?.upper_stage?.present);
   const isStage2Stream = activeStream === "stage2" && hasUpperStage;
   const uHdr = telemetry?.upper_stage;
+  const activeOrbitalAltM = isStage2Stream && uHdr ? uHdr.altitude_m : (telemetry?.pose.z ?? 0);
+
+  // Compute live analytical Keplerian orbital elements whenever active stage exceeds 100 km
+  let liveKeplerOrbit: TwoBodyOrbitPrediction | null = null;
+  if (telemetry && activeOrbitalAltM > 100_000) {
+    const posK: [number, number, number] =
+      isStage2Stream && uHdr
+        ? upperStageToThreeCoords(uHdr)
+        : enuToThreeCurvedCoords(telemetry.pose.x, telemetry.pose.y, telemetry.pose.z);
+    const velK: [number, number, number] =
+      isStage2Stream && uHdr
+        ? [uHdr.vx ?? 0, uHdr.vz ?? 0, -(uHdr.vy ?? 0)]
+        : [telemetry.velocity.vx, telemetry.velocity.vz, -telemetry.velocity.vy];
+    liveKeplerOrbit = propagateTwoBodyOrbitThree(posK, velK, 36, -EARTH_RADIUS_M);
+  }
+
   const xFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.x : (telemetry?.pose.x ?? 0));
   const yFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.y : (telemetry?.pose.y ?? 0));
   const aglFmt = formatDistanceParts(
     Math.max(0, isStage2Stream && uHdr ? uHdr.altitude_m : (telemetry?.pose.agl_m ?? 0))
   );
-  const apAltM = isStage2Stream && uHdr
-    ? Math.max(uHdr.altitude_m, 300_000)
-    : livePred
-      ? Math.max(0, livePred.apogeeAltM - 24.6)
-      : 0;
+  const apAltM = liveKeplerOrbit
+    ? Math.max(0, liveKeplerOrbit.apoapsisAltM)
+    : isStage2Stream && uHdr
+      ? Math.max(uHdr.altitude_m, 300_000)
+      : livePred
+        ? Math.max(0, livePred.apogeeAltM - 24.6)
+        : 0;
   const apFmt = formatDistanceParts(apAltM);
 
   return (
@@ -3646,6 +3754,37 @@ export function BoosterViewport3D({
       </div>
       <div className="relative min-h-0 flex-1">
         <div ref={containerRef} className="h-full w-full cursor-grab active:cursor-grabbing" />
+
+        {/* Screen-Projected KSP-Style 3D Orbital Apogee (Ap) & Periapsis (Pe) Node Tags */}
+        <div
+          ref={apBadgeRef}
+          style={{ display: "none" }}
+          className="pointer-events-none absolute left-0 top-0 z-20 whitespace-nowrap rounded border border-amber-400/80 bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-amber-300 shadow-[0_0_10px_rgba(250,204,21,0.35)]"
+        />
+        <div
+          ref={peBadgeRef}
+          style={{ display: "none" }}
+          className="pointer-events-none absolute left-0 top-0 z-20 whitespace-nowrap rounded border border-emerald-400/80 bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.35)]"
+        />
+
+        {/* Live Keplerian Orbital Elements Card (> 100 km Kármán Line) */}
+        {liveKeplerOrbit && (
+          <div
+            className={`pointer-events-none absolute left-3 z-20 ${
+              showTelemetryOverlay
+                ? "bottom-[104px]"
+                : hideBottomLegend
+                  ? "top-9"
+                  : "top-3"
+            }`}
+          >
+            <OrbitalElementsCard
+              orbit={liveKeplerOrbit}
+              currentAltM={activeOrbitalAltM}
+              label={isStage2Stream ? "STAGE 2 ORBITAL ELEMENTS" : "ORBITAL ELEMENTS"}
+            />
+          </div>
+        )}
 
         {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
         {hideBottomLegend ? (

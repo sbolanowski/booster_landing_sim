@@ -320,6 +320,9 @@ export function predictBallisticArcEnu(
 }
 
 const EARTH_MU_M3PS2 = 3.986004418e14;
+const CAPE_CANAVERAL_LAT_RAD = (28.608389 * Math.PI) / 180;
+const EARTH_POLAR_AXIS_Y = Math.sin(CAPE_CANAVERAL_LAT_RAD);
+const EARTH_POLAR_AXIS_Z = -Math.cos(CAPE_CANAVERAL_LAT_RAD);
 
 export interface TwoBodyOrbitPrediction {
   /** Predicted Keplerian trajectory points in Three.js Y-up world coordinates `(x, y, z)`. */
@@ -330,8 +333,18 @@ export interface TwoBodyOrbitPrediction {
   apoapsisAltM: number;
   /** Osculating periapsis altitude above spherical Earth surface (m). */
   periapsisAltM: number;
-  /** Osculating apoapsis position in Three.js world coordinates (if elliptical & ahead). */
+  /** Orbital eccentricity `e` (`0` = circular, `<1` = elliptical, `>=1` = escape). */
+  eccentricity: number;
+  /** Semi-major axis `a` in meters (`Infinity` if parabolic/hyperbolic). */
+  semiMajorAxisM: number;
+  /** Geocentric orbital inclination `i` in degrees relative to Earth's equatorial plane (`28.6°` due-East from LC-39A). */
+  inclinationDeg: number;
+  /** Full Keplerian orbital period `T` in seconds (`null` if unbound / hyperbolic). */
+  orbitalPeriodS: number | null;
+  /** Osculating apoapsis position in Three.js world coordinates (if elliptical & ahead/closed). */
   apoapsisThree: [number, number, number] | null;
+  /** Osculating periapsis position in Three.js world coordinates (when closed orbit). */
+  periapsisThree: [number, number, number] | null;
   /** Predicted spherical-Earth surface impact position in Three.js world coordinates, or `null` if orbital. */
   impactThree: [number, number, number] | null;
 }
@@ -368,7 +381,12 @@ export function propagateTwoBodyOrbitThree(
       isClosedOrbit: false,
       apoapsisAltM: curAlt,
       periapsisAltM: curAlt,
+      eccentricity: 0,
+      semiMajorAxisM: rMag,
+      inclinationDeg: 28.6,
+      orbitalPeriodS: null,
       apoapsisThree: null,
+      periapsisThree: null,
       impactThree: null,
     };
   }
@@ -386,7 +404,12 @@ export function propagateTwoBodyOrbitThree(
       isClosedOrbit: false,
       apoapsisAltM: curAlt,
       periapsisAltM: -EARTH_RADIUS_M,
+      eccentricity: 1,
+      semiMajorAxisM: rMag * 0.5,
+      inclinationDeg: 28.6,
+      orbitalPeriodS: null,
       apoapsisThree: null,
+      periapsisThree: null,
       impactThree: null,
     };
   }
@@ -410,6 +433,16 @@ export function propagateTwoBodyOrbitThree(
   const hUx = hx / hMag;
   const hUy = hy / hMag;
   const hUz = hz / hMag;
+
+  // Geocentric orbital inclination relative to Earth's equatorial plane (28.6° due-East from LC-39A)
+  const cosIncl = Math.max(-1, Math.min(1, hUy * EARTH_POLAR_AXIS_Y + hUz * EARTH_POLAR_AXIS_Z));
+  const inclinationDeg = Math.acos(cosIncl) * RAD_TO_DEG;
+
+  const semiMajorAxisM = e < 0.9995 ? p / Math.max(1e-6, 1 - e * e) : Infinity;
+  const orbitalPeriodS =
+    Number.isFinite(semiMajorAxisM) && semiMajorAxisM > 0
+      ? 2 * Math.PI * Math.sqrt((semiMajorAxisM * semiMajorAxisM * semiMajorAxisM) / EARTH_MU_M3PS2)
+      : null;
   let px: number;
   let py: number;
   let pz: number;
@@ -476,12 +509,16 @@ export function propagateTwoBodyOrbitThree(
     }
   }
 
-  // Apoapsis lies at nu = PI; report it when elliptical and ahead of current true anomaly
+  // Apoapsis lies at nu = PI; periapsis lies at nu = 0
   let apoapsisThree: [number, number, number] | null = null;
+  let periapsisThree: [number, number, number] | null = null;
   if (e < 0.999 && Number.isFinite(ra)) {
     const distToApo = ((Math.PI - nu0Pos) + twoPi) % twoPi;
     if (isClosedOrbit || distToApo < deltaNuMax) {
       apoapsisThree = evalOrbitAtNu(Math.PI);
+    }
+    if (isClosedOrbit) {
+      periapsisThree = evalOrbitAtNu(0);
     }
   }
 
@@ -493,7 +530,12 @@ export function propagateTwoBodyOrbitThree(
     isClosedOrbit,
     apoapsisAltM,
     periapsisAltM,
+    eccentricity: e,
+    semiMajorAxisM,
+    inclinationDeg,
+    orbitalPeriodS,
     apoapsisThree,
+    periapsisThree,
     impactThree,
   };
 }

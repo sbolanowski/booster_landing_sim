@@ -131,6 +131,13 @@ describe("aerospace avionics coordinate and heading math", () => {
     expect(orb.impactThree).toBeNull();
     expect(orb.periapsisAltM).toBeCloseTo(altM, -2);
     expect(orb.apoapsisAltM).toBeCloseTo(altM, -2);
+    expect(orb.eccentricity).toBeLessThan(1e-4);
+    expect(orb.inclinationDeg).toBeCloseTo(28.608, 1);
+    expect(orb.orbitalPeriodS).not.toBeNull();
+    expect(orb.orbitalPeriodS!).toBeGreaterThan(5400);
+    expect(orb.orbitalPeriodS!).toBeLessThan(5460);
+    expect(orb.apoapsisThree).not.toBeNull();
+    expect(orb.periapsisThree).not.toBeNull();
     expect(orb.pointsThree.length).toBe(181);
     // Final point closes hermetically back onto start point after wrapping 360° around Earth
     const first = orb.pointsThree[0];
