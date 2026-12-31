@@ -1056,6 +1056,9 @@ class SimulationRuntime:
         )
         # ArUco markers on LZ-1 are physically sub-pixel above 2.5 km AGL; skip CV work
         in_optical_range = agl_m is None or agl_m <= 2500.0
+        aero = self._physics.read_aerothermal()
+        plasma_idx = aero.plasma_index
+        heat_flux = aero.heat_flux_kwpm2
 
         render_batch = getattr(self._physics, "render_cameras_batch", None)
         encode_arr = getattr(self._vision, "encode_jpeg_array", None)
@@ -1066,8 +1069,12 @@ class SimulationRuntime:
             if should_render_belly and belly_pack is not None:
                 belly_rgb, bw, bh = belly_pack
                 # OpenCV JPEG encoding & ArUco detection release the GIL -> run in parallel
-                inter_fut = self._vision_pool.submit(encode_arr, inter_rgb)
-                detections, belly_jpeg = detect_arr(belly_rgb, in_optical_range)
+                inter_fut = self._vision_pool.submit(
+                    encode_arr, inter_rgb, plasma_idx, heat_flux, CameraId.INTERSTAGE
+                )
+                detections, belly_jpeg = detect_arr(
+                    belly_rgb, in_optical_range, plasma_idx, heat_flux
+                )
                 inter_jpeg = inter_fut.result()
                 belly_frame = CameraFrame(
                     camera_id=CameraId.BELLY,
@@ -1078,7 +1085,7 @@ class SimulationRuntime:
                 )
                 self._cached_belly_frame = belly_frame
             else:
-                inter_jpeg = encode_arr(inter_rgb)
+                inter_jpeg = encode_arr(inter_rgb, plasma_idx, heat_flux, CameraId.INTERSTAGE)
                 assert self._cached_belly_frame is not None
                 belly_frame = self._cached_belly_frame
                 with self._mailbox_lock:
