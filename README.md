@@ -6,6 +6,7 @@
 
 [![Status: Heavy Development](https://img.shields.io/badge/Status-Heavy%20Development-F59E0B?style=for-the-badge)](./README.md#roadmap--engineering-phases)
 [![MuJoCo](https://img.shields.io/badge/MuJoCo-3.2%2B%206--DoF-0F52BA?style=for-the-badge)](https://mujoco.org/)
+[![C++20](https://img.shields.io/badge/C%2B%2B20-Parallel%20Physics-00599C?style=for-the-badge&logo=cplusplus&logoColor=white)](./native/cpp_physics)
 [![Python](https://img.shields.io/badge/Python-3.12%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-WebSocket%20%2B%20MsgPack-009688?style=for-the-badge&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
 [![Next.js](https://img.shields.io/badge/Next.js-15%20%7C%20React%2019-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
@@ -37,11 +38,12 @@
 
 1. [Architecture & Tech Stack](#architecture--tech-stack)
 2. [Quick Start & Launch](#quick-start--launch)
-3. [Implemented Features](#implemented-features)
-4. [Visual Showcase & Screenshots](#visual-showcase--screenshots)
-5. [Roadmap & Engineering Phases](#roadmap--engineering-phases)
-6. [Future Development & Research Lines](#future-development--research-lines)
-7. [Developer Quality Gates](#developer-quality-gates)
+3. [Performance, Thermal Efficiency & C++20 Engine](#performance-thermal-efficiency--c20-engine)
+4. [Implemented Features](#implemented-features)
+5. [Visual Showcase & Screenshots](#visual-showcase--screenshots)
+6. [Roadmap & Engineering Phases](#roadmap--engineering-phases)
+7. [Future Development & Research Lines](#future-development--research-lines)
+8. [Developer Quality Gates](#developer-quality-gates)
 
 ---
 
@@ -51,9 +53,10 @@ The platform follows **Clean Architecture** with strict layer isolation: headles
 
 | Layer | Technologies | Responsibilities |
 | :--- | :--- | :--- |
-| **Physics & Vision Core (`sim_core`)** | Python 3.12+, MuJoCo 3.2+ (OSMesa), NumPy, SciPy, OpenCV, PyArrow | 200 Hz 6-DoF booster dynamics, 3D Dryden wind shear, 6-DoF ocean waves, Sutton–Graves aerothermodynamics, 9-Merlin cluster & fuel slosh, crush-core legs, dual offscreen cameras, multi-scale ArUco pad vision, Parquet/JSONL flight recorder. |
-| **Gateway & Telemetry (`api`)** | FastAPI, Uvicorn, Pydantic v2, MessagePack, WebSockets, HTTPX | Zero-MuJoCo REST/WS gateway (`:8200`), drop-oldest backpressure queues, dual-format binary MessagePack & JSON telemetry fan-out, adaptive JPEG camera streaming, Esri satellite map tile cache, custom Mission Builder API. |
-| **Cockpit & Digital Twin (`web`)** | Next.js 15, React 19, TypeScript 5.7, Three.js, Tailwind CSS, Vitest | Zero-scroll 4-screen Mission Control UI (`:3200`): Reentry HUD + 3D KSP NavBall, planet-scale spherical Earth Digital Twin (multi-LOD KSC/Apollo LC-39A imagery), volumetric 3D VFX, Sensors & Vision matrix, Replay & Audit studio. |
+| **Native Parallel Core (`native/cpp_physics`)** | C++20, `std::thread` Pool, Zero-Copy `ctypes` ABI | Zero-dependency native shared library (`libbooster_cpp_physics`) accelerating 6-DoF aerodynamics, grid-fin moments, Sutton–Graves heating, plasma, slosh, ASDS waves, and multi-threaded vectorized RL/Monte Carlo batches (`16M+` steps/sec). |
+| **Physics & Vision Core (`sim_core`)** | Python 3.12+, MuJoCo 3.2+ (`glfw` GPU / OSMesa), NumPy, OpenCV, PyArrow | 200 Hz 6-DoF booster dynamics (`50 Hz × 4` batched substeps + idle auto-pause), 3D Dryden wind shear, 6-DoF ocean waves, 9-Merlin cluster & fuel slosh, crush-core legs, lazy offscreen cameras, multi-scale ArUco pad vision, ZSTD Parquet/JSONL flight recorder. |
+| **Gateway & Telemetry (`api`)** | FastAPI, Uvicorn (`uvloop` + `httptools`), Pydantic v2, MessagePack, WebSockets, GZip | Zero-MuJoCo REST/WS gateway (`:8200`), on-demand upstream relays, drop-oldest backpressure queues, binary MessagePack telemetry & JPEG camera streaming, ETag-cached Esri satellite tiles, isolated-process Mission Builder API. |
+| **Cockpit & Digital Twin (`web`)** | Next.js 15, React 19, TypeScript 5.7, Three.js (GLSL + HDR Bloom), Tailwind CSS, Vitest | Zero-scroll 4-screen Mission Control UI (`:3200`): `60/30 FPS` thermal cap toggle, Reentry HUD + 60 FPS 3D NavBall, planet-scale Earth Digital Twin (multi-LOD KSC/LC-39A imagery), Stage 1/Stage 2 orbital switcher, Keplerian 360° orbit propagator, volumetric VFX, Replay & Audit studio. |
 | **ML, RL & MLOps Pipeline** | Gymnasium, Stable-Baselines3, PyTorch, ONNX Runtime, CVXPY, MLflow | Reproducible Parquet episode datasets, config-hashed experiments, deterministic seeds, upcoming 4-stage Curriculum PPO/SAC + Hybrid Convex-Residual ONNX policies and Monte Carlo qualification. |
 
 ---
@@ -81,14 +84,38 @@ Explore all 5 pre-recorded 6-DoF Falcon 9 flight profiles (`2.5 km RTLS`, `10 km
 DOCKER_BUILDKIT=1 docker compose --profile replay up --build -d
 ```
 
-### Option 3 — Makefile Shortcuts
+### Option 3 — Native Apple Silicon / Host Mode (Lowest Heat & Zero Docker VM)
+
+For daily local development on macOS Apple Silicon (or Linux hosts), run the compiled **C++20 physics library** and **MuJoCo native GPU (`MUJOCO_GL=glfw`)** directly on the host without Docker VM or CPU OSMesa overhead:
 
 ```bash
-make up-phase0   # Build and start full live stack in detached mode
-make up-replay   # Start zero-MuJoCo replay stack
+make dev-native          # Compiles C++20 core + launches native sim_core (:8001), api (:8200) & web (:3200)
+make dev-native-backend  # Native host sim_core + api only
+```
+
+### Option 4 — Makefile Shortcuts
+
+```bash
+make build-cpp   # Compile native/cpp_physics C++20 shared library (< 0.5 s)
+make up-phase0   # Build and start full live Docker stack in detached mode
+make up-replay   # Start zero-MuJoCo replay Docker stack
 make logs        # Follow container logs
 make down        # Stop all services cleanly
 ```
+
+---
+
+## Performance, Thermal Efficiency & C++20 Engine
+
+The simulation stack is engineered to stay cool and responsive on laptops (including 120 Hz Retina/ProMotion Apple Silicon machines) while scaling cleanly to high-throughput parallel RL workloads:
+
+| Optimization Layer | Implemented Technique | Measured Impact |
+| :--- | :--- | :--- |
+| **WebGL GPU & Thermal Control (`web`)** | Top-bar **`60 FPS` ↔ `30 FPS` (Eco)** cap toggle, adaptive DPR (`1.5` / `1.25`), `2×` HalfFloat MSAA, `powerPreference: "default"`, hidden-tab `rAF` pause, pre-allocated zero-GC `Line2` buffers, `<canvas>` sparklines, and decoupled 60 FPS NavBall SLERP. | **-81.6 % GPU load** at `60 FPS` and **-93.6 %** at `30 FPS` Eco vs. uncapped 120 Hz ProMotion (`4×` MSAA, DPR `1.75`). |
+| **Simulation Core (`sim_core`)** | **`50 Hz × 4` batched substepping** (exact 200 Hz physics with 4× fewer VM wakeups), **deep idle auto-pause** (`physics_idle` after 3 s with 0 live clients), lazy on-demand OSMesa rendering, batched dual-camera `mj_forward`, and parallel OpenCV encoding. | **-25 % to -31 % active CPU** in Docker; **~0.1 % CPU (-99 %)** when in Replay & Audit or idle. |
+| **Native Apple Silicon Dev (`Makefile`)** | `make dev-native` runs `sim_core` with native macOS GPU (`MUJOCO_GL=glfw`) instead of CPU OSMesa, eliminating Docker Linux VM overhead. | **-100 % Docker VM overhead** and zero software OpenGL rendering. |
+| **Parallel C++20 Physics (`native/cpp_physics`)** | Zero-dependency **C++20** shared library + persistent `std::thread` pool (`ParallelBoosterEnvBatch`) with zero-copy `ctypes` NumPy buffers (auto-releasing the Python GIL), built natively or via multi-stage `cpp-builder` in Docker. | **`85.8×` faster** than Python in 256-env parallel batches (**`16.4M+` steps/sec** sustained across 15 cores on Apple Silicon). |
+| **Transport & Storage (`api` / `sim_core`)** | Binary **MessagePack** telemetry + raw binary JPEG camera frames (zero Base64 bloat), `uvloop` + `httptools`, on-demand WS hubs, GZip API compression, ETag satellite tile caching, `ProcessPoolExecutor` Mission Builder, and columnar ZSTD Parquet reads. | Eliminates per-frame JSON/Base64 CPU spikes and keeps Mission Builder isolated from the live physics thread. |
 
 ---
 
@@ -100,16 +127,18 @@ make down        # Stop all services cleanly
 - **Atmospheric & Marine Disturbances:** Layered **3D Dryden wind shear (`0–15 km`)** and gusts, plus synchronized **6-DoF Atlantic ocean wave heave, pitch, and roll** driving the offshore **ASDS-01** recovery platform.
 - **Tail-First Reentry Aerothermodynamics:** Compressible Mach drag/lift, Prandtl–Glauert Mach 1.0 condensation cone, Sutton–Graves stagnation heat flux, RF/GPS **plasma blackout** gated strictly to tail-first atmospheric descent, and progressive lower-tank carbon **thermal soot**.
 
-### 2. Planet-Scale 3D Digital Twin & Volumetric VFX (`web`)
-- **Curved 3D Earth (`R = 6,371 km`):** Seamless multi-LOD Esri monochrome satellite imagery from full-planet orbital view down to Cape Canaveral (`LZ-1`, `1.8 km` zoom-17) and the historic **Apollo / Saturn V Launch Complex 39A (`LC-39A`, `2.4 km` zoom-17, `14.93 km` NW of `LZ-1`)**.
-- **Full-Stack Orbital Launch & Stage Separation:** Dedicated 3D **LC-39A** pad with retracting 58 m Strongback tower & hold-down clamps, plus a 6-DoF **Stage 2** with glowing **Merlin Vacuum (MVac)** expansion plume, split composite fairing, LEO satellite payload, and synchronized 60 FPS relative separation interpolation.
-- **Volumetric 3D Shaders & Particles:** Multi-engine Merlin exhaust plumes, 6-channel cold-gas white RCS jets, Prandtl–Glauert Mach 1.0 vapor collar oriented along the true 3D velocity vector, enveloping crimson reentry plasma bow-shock + sparks, radial launch steam / pad dust / Atlantic sea spray, and progressive fuselage soot darkening.
+### 2. Planet-Scale 3D Digital Twin, Orbital Mechanics & Volumetric VFX (`web`)
+- **Curved 3D Earth (`R = 6,371 km`) & Pitch-Black Space:** Seamless multi-LOD Esri monochrome satellite imagery from full-planet orbital view down to Cape Canaveral (`LZ-1`, `1.8 km` zoom-17) and historic **Apollo / Saturn V Launch Complex 39A (`LC-39A`, `2.4 km` zoom-17, `14.93 km` NW of `LZ-1`)**, framed by an analytical curved Rayleigh horizon limb and obsidian starry deep space.
+- **Full 300 km LEO Orbital Launch, Fairing Split & Satellite Deployment:** Dedicated 3D **LC-39A** pad with smooth 60 FPS retracting 58 m Strongback tower & hold-down clamps, plus a 6-DoF **Stage 2** with incandescent radiative **Merlin Vacuum (MVac)** nozzle, **split composite fairing clamshells** separating cleanly in vacuum, and an articulated **communications satellite** (octagonal bus, parabolic tripod dish, and twin telescoping **3×5 cyan folding solar array wings**).
+- **Analytical Two-Body Keplerian 360° Orbit Propagator:** Above `100 km` (and throughout Stage 2 orbital insertion), switches automatically to an exact two-body Keplerian conic propagator that grows smoothly across the globe during MVac burn and **closes hermetically into a full 360° LEO ring around Earth** upon achieving orbital velocity (`300 km`, `7.72 km/s`).
+- **Procedural PBR Materials & Volumetric Shaders:** Procedural Falcon 9 fuselage bump/roughness maps (LOX/RP-1 tank seams, raceways, brushed titanium legs/fins), **GLSL Mach Shock Diamonds** transitioning to a **SpaceX Vacuum Jellyfish** expansion plume, ACES Filmic tone mapping + NaN-safe half-resolution **selective HDR bloom**, 6-channel cold-gas white RCS jets, velocity-aligned Prandtl–Glauert Mach 1.0 vapor cone, crimson reentry plasma + sparks, radial pad steam/sea spray, and progressive fuselage soot darkening.
 
 ### 3. Mission Control Cockpit, Sensors & Replay Studio
-- **Screen 1 — Reentry HUD:** Full-screen onboard video overlay with `-90°..+90°` pitch ladder, vertical/horizontal velocity & altitude tapes, VSI, `TWR`/`TTI`, live Belly Cam PiP, **3D KSP-style NavBall PFD** with 8 SAS vector modes (`STAB`, `PRO`, `RET`, `LZ-1`, `NRM`, `ANRM`, `RAD+`, `RAD-`), `OVR` attitude-limit override, and stepped Merlin throttle deck.
-- **Screen 2 — 3D Booster Twin:** Interactive camera presets (`Free Orbit`, `Follow`, `LZ-1 Pad`/`ASDS-01 Deck`, `Top-Down`, `KSC Coast`, `Full Earth`), live flown path + predicted ballistic arc + apogee/impact markers, mutually exclusive magenta planned `Trajectory` overlay, and translucent in-viewport `Telemetry` charts & onboard 3D PiP cameras (`Interstage`, `Belly`, `Upper Stage`).
-- **Screen 3 — Sensors & Cams:** Dual live OSMesa optical feeds with real-time **OpenCV multi-scale ArUco pad lock** (`4` macro + `4` micro markers), 6-axis IMU, radar altimeter, aerothermal/slosh/sea-state readouts, and 4 real-time Flight Data Recorder charts.
-- **Screen 4 — Replay & Audit + Mission Builder:** 5 built-in 6-DoF flight plans (up to full `573 t` Apollo LC-39A launch -> `70 km / 8,000 km/h` MECO & Stage Separation -> `LZ-1` RTLS), interactive SpaceX-style **Flight Plan Diagrams** & 3-card phase carousel, animated **`Hide Panel` / `Show Panel`** full-width webcast toggle, binary **MessagePack** telemetry streaming, and the **`+ Builder`** modal for launching or saving custom flight scenarios.
+- **Top Avionics Bar:** Live propellant gauge, `ARM PROPULSION`, FTS master caution, binary `BIN`/`CAM`/`CMD` telemetry pills, `+ Builder`, `Studio →`, and an instant **`60 FPS` ↔ `30 FPS` Eco** frame-rate cap toggle.
+- **Screen 1 — Reentry HUD:** Full-screen onboard video overlay with `-90°..+90°` pitch ladder, vertical/horizontal velocity & altitude tapes, VSI, `TWR`/`TTI`, live Belly Cam PiP, **60 FPS 3D KSP-style NavBall PFD** with 8 SAS vector modes (`STAB`, `PRO`, `RET`, `LZ-1`, `NRM`, `ANRM`, `RAD+`, `RAD-`), `OVR` attitude-limit override, and stepped Merlin throttle deck.
+- **Screen 2 — 3D Booster Twin:** Interactive camera presets (`Free Orbit`, `Follow`, `LZ-1 Pad`/`ASDS-01 Deck`, `Top-Down`, `KSC Coast`, `Full Earth`), live flown path + predicted ballistic/Keplerian arc + apogee/impact markers, mutually exclusive magenta planned `Trajectory` overlay, and translucent in-viewport `<canvas>` `Telemetry` charts & onboard 3D PiP cameras (`Interstage`, `Belly`, `Upper Stage`).
+- **Screen 3 — Sensors & Cams:** Dual live GPU/OSMesa optical feeds with real-time **OpenCV multi-scale ArUco pad lock** (`4` macro + `4` micro markers), 6-axis IMU, radar altimeter, aerothermal/slosh/sea-state readouts, and 4 real-time Flight Data Recorder charts.
+- **Screen 4 — Replay & Audit + Mission Builder:** 5 built-in 6-DoF flight plans (up to full `573 t` Apollo LC-39A launch -> `70 km / 8,000 km/h` MECO -> parallel **`STAGE 1 · BOOSTER` LZ-1 RTLS** & **`STAGE 2 · ORBIT 300 KM` fairing/satellite/solar deployment** with live broadcast stream switching), interactive SpaceX-style **Flight Plan Diagrams** (including a dedicated 8-phase 300 km LEO orbital diagram) & 3-card phase carousel, animated **`Hide Panel` / `Show Panel`** full-width webcast toggle, and the **`+ Builder`** modal for launching or saving custom flight scenarios.
 
 ---
 
