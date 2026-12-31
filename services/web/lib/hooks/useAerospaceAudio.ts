@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { AerospaceAudioEngine, type CalloutId } from "@/lib/audio/aerospaceAudio";
+import { computeRocketTiltDeg, isAtlanticOceanEnu } from "@/lib/avionics";
 import type { AuditEvent, TelemetryFrame } from "@/lib/contracts";
 import { getActiveMerlinEngines } from "@/lib/units";
 
@@ -38,6 +39,14 @@ export function useAerospaceAudio(
 ): void {
   const engineRef = useRef<AerospaceAudioEngine | null>(null);
   const lastPhaseEventKeyRef = useRef<string>("");
+  const crashStateRef = useRef<{
+    runId: string;
+    lastSimT: number;
+    prevAgl: number;
+    prevVz: number;
+    prevSpd: number;
+    crashed: boolean;
+  }>({ runId: "", lastSimT: -1, prevAgl: 0, prevVz: 0, prevSpd: 0, crashed: false });
 
   useEffect(() => {
     const engine = new AerospaceAudioEngine();
@@ -85,6 +94,51 @@ export function useAerospaceAudio(
       reentryPhase: telemetry.reentry_phase,
       isPlaying,
     });
+
+    // Detect high-energy ground or Atlantic Ocean crash to trigger detonation (+ splash) audio
+    const cs = crashStateRef.current;
+    const isReset =
+      telemetry.run_id !== cs.runId ||
+      telemetry.sim_time_s < cs.lastSimT - 0.25 ||
+      telemetry.pose.agl_m > 15.0;
+    if (isReset) {
+      cs.runId = telemetry.run_id;
+      cs.crashed = false;
+    }
+    const aglNow = Math.max(0, telemetry.pose.agl_m);
+    const spdNow = Math.hypot(telemetry.velocity.vx, telemetry.velocity.vy, telemetry.velocity.vz);
+    const tiltDeg = computeRocketTiltDeg(
+      telemetry.pose.qw,
+      telemetry.pose.qx,
+      telemetry.pose.qy,
+      telemetry.pose.qz
+    );
+    const landingCls = telemetry.last_landing?.classification ?? "";
+    const crushMax = Math.max(0, ...(telemetry.surfaces.leg_crush_pct ?? [0]));
+    const hardImpact =
+      !cs.crashed &&
+      isPlaying &&
+      telemetry.sim_time_s > 0.4 &&
+      ((aglNow <= 3.0 && cs.prevVz <= -7.0 && (aglNow <= 2.0 || telemetry.velocity.vz > cs.prevVz + 4.5)) ||
+        (aglNow <= 3.0 && cs.prevSpd >= 12.0 && spdNow < cs.prevSpd * 0.65) ||
+        (landingCls === "HARD_LANDING" &&
+          ((telemetry.last_landing?.impact_vz_mps ?? 0) > 5.0 || crushMax >= 0.7)) ||
+        landingCls === "TIP_OVER" ||
+        (tiltDeg > 66 && aglNow < 8.5 && cs.prevSpd > 4.0));
+
+    if (hardImpact) {
+      cs.crashed = true;
+      const isWater = isAtlanticOceanEnu(
+        telemetry.pose.x,
+        telemetry.pose.y,
+        telemetry.ocean_deck?.target_pad
+      );
+      engine.triggerImpactExplosion(isWater);
+    }
+    cs.lastSimT = telemetry.sim_time_s;
+    cs.prevAgl = aglNow;
+    cs.prevVz = telemetry.velocity.vz;
+    cs.prevSpd = spdNow;
 
     // Trigger mission callouts on fresh PHASE_TRANSITION milestones during active playback
     if (enabled && isPlaying && events && events.length > 0) {

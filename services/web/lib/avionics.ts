@@ -539,3 +539,16 @@ export function propagateTwoBodyOrbitThree(
     impactThree,
   };
 }
+
+/**
+ * Determine whether local Cape Canaveral ENU `(xM=East, yM=North)` coordinates lie over
+ * the Atlantic Ocean (east of the Cape Canaveral shoreline `x > 680 - 0.24 * y` or offshore
+ * around `ASDS-01`) vs. Cape Canaveral terrestrial ground (`LZ-1`, `LC-39A`, inland Florida).
+ */
+export function isAtlanticOceanEnu(xM: number, yM: number, targetPad?: string): boolean {
+  if (targetPad === "ASDS-01" && xM > 15_000) {
+    return true;
+  }
+  const shorelineEastM = 680.0 - 0.24 * yM;
+  return xM > shorelineEastM;
+}

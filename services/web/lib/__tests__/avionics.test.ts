@@ -9,6 +9,7 @@ import {
   enuQuaternionToThree,
   enuToLatLon,
   enuToThreeCoords,
+  isAtlanticOceanEnu,
   normalizeHeadingDeg,
   predictBallisticArcEnu,
   propagateTwoBodyOrbitThree,
@@ -155,6 +156,15 @@ describe("aerospace avionics coordinate and heading math", () => {
     const imp = orb.impactThree!;
     const rImp = Math.hypot(imp[0], imp[1] + 6_371_000, imp[2]);
     expect(rImp).toBeCloseTo(6_371_000, -2);
+  });
+
+  it("classifies Cape Canaveral land pads vs Atlantic Ocean coordinates accurately", () => {
+    // LZ-1 and Apollo LC-39A are terrestrial land
+    expect(isAtlanticOceanEnu(0, 0)).toBe(false);
+    expect(isAtlanticOceanEnu(-6020.6, 13665.6)).toBe(false);
+    // East of the Cape Canaveral shoreline and offshore ASDS-01 are Atlantic Ocean
+    expect(isAtlanticOceanEnu(1500, 0)).toBe(true);
+    expect(isAtlanticOceanEnu(120_000, 0, "ASDS-01")).toBe(true);
   });
 });
 

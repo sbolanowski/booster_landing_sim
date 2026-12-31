@@ -75,6 +75,7 @@ export class AerospaceAudioEngine {
   private lastCalloutKey = "";
   private lastBoomWallMs = 0;
   private lastCalloutWallMs = 0;
+  private lastImpactWallMs = 0;
 
   private ensureContext(): boolean {
     if (typeof window === "undefined") return false;
@@ -556,6 +557,109 @@ export class AerospaceAudioEngine {
     this.playZeroClickTone(880, 0.0, 0.09, 0.095, "triangle");
     this.playZeroClickTone(1175, 0.065, 0.09, 0.095, "triangle");
     this.playZeroClickTone(1320, 0.13, 0.13, 0.105, "triangle");
+  }
+
+  /**
+   * Synthesize a dramatic click-free RP-1/LOX crash detonation boom, plus a towering
+   * roaring Atlantic ocean splash & water cascade when `isWater === true`.
+   */
+  public triggerImpactExplosion(isWater: boolean): void {
+    if (!this.enabled || !this.ctx || !this.masterGain) return;
+    const wallMs = performance.now();
+    if (wallMs - this.lastImpactWallMs < 2500) return;
+    this.lastImpactWallMs = wallMs;
+
+    const now = this.ctx.currentTime;
+    const sr = this.ctx.sampleRate;
+
+    // 1. Sub-bass RP-1/LOX shockwave detonation punch (92 Hz -> 18 Hz)
+    const subOsc = this.ctx.createOscillator();
+    const subG = this.ctx.createGain();
+    subOsc.type = "sine";
+    subOsc.frequency.setValueAtTime(92, now);
+    subOsc.frequency.exponentialRampToValueAtTime(18, now + 0.65);
+    subG.gain.setValueAtTime(0.0, now);
+    subG.gain.linearRampToValueAtTime(0.95, now + 0.012);
+    subG.gain.linearRampToValueAtTime(0.0, now + 1.15);
+    subOsc.connect(subG);
+    subG.connect(this.masterGain);
+    subOsc.onended = () => {
+      subOsc.disconnect();
+      subG.disconnect();
+    };
+    subOsc.start(now);
+    subOsc.stop(now + 1.2);
+
+    // 2. Broadband low-passed fireball roar & debris crackle (2.6 s decay, smooth zero tail)
+    const expDur = 2.6;
+    const expLen = Math.floor(sr * expDur);
+    const expBuf = this.ctx.createBuffer(1, expLen, sr);
+    const expData = expBuf.getChannelData(0);
+    let lp = 0;
+    for (let i = 0; i < expLen; i++) {
+      const t = i / sr;
+      const white = Math.random() * 2 - 1;
+      lp = 0.92 * lp + 0.08 * white;
+      const crackle = t < 0.8 && Math.random() > 0.992 ? (Math.random() * 2 - 1) * 0.9 : 0;
+      const env = Math.exp(-t / 0.72);
+      const tailFade = i > expLen - 1200 ? (expLen - i) / 1200 : 1.0;
+      expData[i] = Math.max(-1, Math.min(1, (lp * 2.4 + white * 0.35 + crackle) * env * tailFade));
+    }
+    const expSrc = this.ctx.createBufferSource();
+    expSrc.buffer = expBuf;
+    const expFlt = this.ctx.createBiquadFilter();
+    expFlt.type = "lowpass";
+    expFlt.frequency.setValueAtTime(1250, now);
+    expFlt.frequency.exponentialRampToValueAtTime(110, now + 2.2);
+    const expG = this.ctx.createGain();
+    expG.gain.setValueAtTime(0.0, now);
+    expG.gain.linearRampToValueAtTime(0.92, now + 0.015);
+    expG.gain.linearRampToValueAtTime(0.0, now + expDur);
+    expSrc.connect(expFlt);
+    expFlt.connect(expG);
+    expG.connect(this.masterGain);
+    expSrc.onended = () => {
+      expSrc.disconnect();
+      expFlt.disconnect();
+      expG.disconnect();
+    };
+    expSrc.start(now);
+
+    // 3. Ocean-only towering Atlantic water splash & falling spray cascade
+    if (isWater) {
+      const spDur = 2.8;
+      const spLen = Math.floor(sr * spDur);
+      const spBuf = this.ctx.createBuffer(1, spLen, sr);
+      const spData = spBuf.getChannelData(0);
+      for (let i = 0; i < spLen; i++) {
+        const t = i / sr;
+        // Double-peaked water envelope: initial geyser eruption (0.15s) + falling spray wash (1.1s)
+        const surge1 = Math.exp(-Math.pow((t - 0.16) / 0.22, 2)) * 1.0;
+        const surge2 = Math.exp(-Math.pow((t - 1.05) / 0.68, 2)) * 0.62;
+        const tailFade = i > spLen - 1600 ? (spLen - i) / 1600 : 1.0;
+        spData[i] = (Math.random() * 2 - 1) * (surge1 + surge2) * tailFade;
+      }
+      const spSrc = this.ctx.createBufferSource();
+      spSrc.buffer = spBuf;
+      const spBand = this.ctx.createBiquadFilter();
+      spBand.type = "bandpass";
+      spBand.frequency.setValueAtTime(1650, now + 0.04);
+      spBand.frequency.exponentialRampToValueAtTime(620, now + 2.4);
+      spBand.Q.value = 0.65;
+      const spG = this.ctx.createGain();
+      spG.gain.setValueAtTime(0.0, now + 0.04);
+      spG.gain.linearRampToValueAtTime(0.72, now + 0.14);
+      spG.gain.linearRampToValueAtTime(0.0, now + spDur);
+      spSrc.connect(spBand);
+      spBand.connect(spG);
+      spG.connect(this.masterGain);
+      spSrc.onended = () => {
+        spSrc.disconnect();
+        spBand.disconnect();
+        spG.disconnect();
+      };
+      spSrc.start(now + 0.04);
+    }
   }
 
   public dispose(): void {
