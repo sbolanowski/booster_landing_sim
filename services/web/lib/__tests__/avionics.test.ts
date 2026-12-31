@@ -9,6 +9,7 @@ import {
   enuQuaternionToThree,
   enuToLatLon,
   enuToThreeCoords,
+  evaluateBoosterCrash,
   isAtlanticOceanEnu,
   normalizeHeadingDeg,
   predictBallisticArcEnu,
@@ -165,6 +166,93 @@ describe("aerospace avionics coordinate and heading math", () => {
     // East of the Cape Canaveral shoreline and offshore ASDS-01 are Atlantic Ocean
     expect(isAtlanticOceanEnu(1500, 0)).toBe(true);
     expect(isAtlanticOceanEnu(120_000, 0, "ASDS-01")).toBe(true);
+  });
+
+  it("detects high-speed bounce, nose-first, sideways, and ocean crashes without false positives on soft landings", () => {
+    // 1. Nominal upright SOFT_LANDING on LZ-1 -> MUST NOT crash
+    const soft = evaluateBoosterCrash({
+      simTimeS: 25.0,
+      xM: 0,
+      yM: 0,
+      zM: 24.8,
+      aglM: 0.1,
+      qw: 1,
+      qx: 0,
+      qy: 0,
+      qz: 0,
+      vxMps: 0.2,
+      vyMps: 0.1,
+      vzMps: -1.1,
+      prevVzMps: -1.3,
+      recentPeakDownMps: 1.5,
+      recentPeakSpeedMps: 1.6,
+      landingClassification: "SOFT_LANDING",
+    });
+    expect(soft.crashed).toBe(false);
+
+    // 2. High-speed slam that bounced 5m up between 20 Hz frames -> MUST crash on land
+    const bounce = evaluateBoosterCrash({
+      simTimeS: 12.0,
+      xM: 50,
+      yM: 0,
+      zM: 29.5,
+      aglM: 4.8,
+      qw: 1,
+      qx: 0,
+      qy: 0,
+      qz: 0,
+      vxMps: 2.0,
+      vyMps: 0,
+      vzMps: 12.0, // bounced upward!
+      prevVzMps: -42.0,
+      recentPeakDownMps: 42.0,
+      recentPeakSpeedMps: 44.0,
+    });
+    expect(bounce.crashed).toBe(true);
+    expect(bounce.isWater).toBe(false);
+
+    // 3. Inverted nose-first impact into Atlantic Ocean (CoM still 23 m high!) -> MUST crash + splash
+    const noseOcean = evaluateBoosterCrash({
+      simTimeS: 18.0,
+      xM: 2500,
+      yM: 0,
+      zM: 23.4,
+      aglM: 0.0,
+      qw: 0,
+      qx: 1,
+      qy: 0,
+      qz: 0, // 180 deg inverted!
+      vxMps: 15,
+      vyMps: 0,
+      vzMps: -35,
+      prevVzMps: -35,
+      recentPeakDownMps: 35,
+      recentPeakSpeedMps: 38,
+    });
+    expect(noseOcean.crashed).toBe(true);
+    expect(noseOcean.isWater).toBe(true);
+    expect(noseOcean.impactBodyOffsetM).toBeGreaterThan(15);
+
+    // 4. Sideways fuselage tip-over onto ground -> MUST crash
+    const sideways = evaluateBoosterCrash({
+      simTimeS: 20.0,
+      xM: 0,
+      yM: 0,
+      zM: 2.3,
+      aglM: 0.0,
+      qw: Math.SQRT1_2,
+      qx: Math.SQRT1_2,
+      qy: 0,
+      qz: 0, // 90 deg horizontal!
+      vxMps: 1.0,
+      vyMps: 0,
+      vzMps: -2.0,
+      prevVzMps: -3.5,
+      recentPeakDownMps: 3.5,
+      recentPeakSpeedMps: 4.0,
+    });
+    expect(sideways.crashed).toBe(true);
+    expect(sideways.isWater).toBe(false);
   });
 });
 

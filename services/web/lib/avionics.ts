@@ -552,3 +552,104 @@ export function isAtlanticOceanEnu(xM: number, yM: number, targetPad?: string): 
   const shorelineEastM = 680.0 - 0.24 * yM;
   return xM > shorelineEastM;
 }
+
+export interface CrashDetectionInput {
+  simTimeS: number;
+  xM: number;
+  yM: number;
+  zM: number;
+  aglM: number;
+  qw: number;
+  qx: number;
+  qy: number;
+  qz: number;
+  vxMps: number;
+  vyMps: number;
+  vzMps: number;
+  prevVzMps: number;
+  recentPeakDownMps: number;
+  recentPeakSpeedMps: number;
+  landingClassification?: string;
+  landingImpactVzMps?: number;
+  maxLegCrushPct?: number;
+  targetPad?: string;
+  padDeckZM?: number;
+}
+
+export interface CrashDetectionResult {
+  crashed: boolean;
+  isWater: boolean;
+  intensity: number;
+  /** Signed axial offset along booster body +Z from CoM to the impacting end (`-24` tail, `+22` nose, `0` side). */
+  impactBodyOffsetM: number;
+  /** Lowest point of the 41 m hull (tail, nose, or sidewall) above the local surface (m). */
+  minHullAltM: number;
+}
+
+/**
+ * Robust multi-mode Falcon 9 crash / RUD detector catching:
+ * 1. High-speed vertical or oblique slams (even if MuJoCo bounces between 20 Hz telemetry packets).
+ * 2. Non-leg hull impacts (nose-first dive, interstage contact, sideways fuselage belly-flop, or tip-over).
+ * 3. Hard-landing / crush-core structural collapse (`HARD_LANDING` / `TIP_OVER`).
+ * Guaranteed NOT to false-trigger on nominal upright `SOFT_LANDING` touchdowns (`vz < 3 m/s`, `tilt < 15°`).
+ */
+export function evaluateBoosterCrash(inp: CrashDetectionInput): CrashDetectionResult {
+  const deckZ = inp.padDeckZM ?? 0.36;
+  // Body +Z vertical component in World ENU (+1 upright, 0 horizontal, -1 inverted nose-down)
+  const bz = Math.max(-1, Math.min(1, 1 - 2 * (inp.qx * inp.qx + inp.qy * inp.qy)));
+  const tiltDeg = Math.acos(bz) * RAD_TO_DEG;
+
+  const tailAltM = inp.zM - bz * 24.4 - deckZ;
+  const noseAltM = inp.zM + bz * 22.6 - deckZ;
+  const sideAltM = inp.zM - 2.0 - deckZ;
+  const minHullAltM = Math.min(inp.aglM, tailAltM, noseAltM, sideAltM);
+
+  const isWater = isAtlanticOceanEnu(inp.xM, inp.yM, inp.targetPad);
+  const curSpd = Math.hypot(inp.vxMps, inp.vyMps, inp.vzMps);
+  const impactBodyOffsetM =
+    noseAltM < tailAltM - 2.0 ? 22.0 : Math.abs(bz) < 0.35 ? 0.0 : -23.5;
+
+  if (inp.simTimeS <= 0.35) {
+    return { crashed: false, isWater, intensity: 0, impactBodyOffsetM, minHullAltM };
+  }
+
+  const downNow = Math.max(0, -inp.vzMps);
+  const peakDown = Math.max(downNow, Math.max(0, -inp.prevVzMps), inp.recentPeakDownMps);
+  const peakSpd = Math.max(curSpd, inp.recentPeakSpeedMps);
+  const deltaVzUp = inp.vzMps - inp.prevVzMps;
+
+  // 1. Direct high-speed contact at surface (tail, legs, or hull hitting at >= 6.5 m/s)
+  const fastDirectContact = minHullAltM <= 2.4 && (downNow >= 6.5 || peakDown >= 7.0);
+
+  // 2. Sudden collision impulse / MuJoCo ground bounce between 20 Hz telemetry frames
+  const bounceImpulseCrash =
+    minHullAltM <= 14.0 &&
+    ((inp.prevVzMps <= -6.5 && deltaVzUp >= 6.0) ||
+      (inp.recentPeakDownMps >= 9.0 && inp.vzMps > -2.0 && minHullAltM <= 8.0) ||
+      (peakSpd >= 14.0 && curSpd < peakSpd * 0.55 && minHullAltM <= 6.0));
+
+  // 3. Non-leg fuselage impact: nose/interstage touching ground/water OR severe tilt hitting surface
+  const noseOrSideImpact =
+    noseAltM <= 2.2 ||
+    (tiltDeg >= 42.0 && minHullAltM <= 2.0 && (peakSpd >= 2.2 || tiltDeg >= 62.0));
+
+  // 4. Backend landing monitor structural failure (HARD_LANDING with high speed / crush-core or TIP_OVER)
+  const cls = inp.landingClassification ?? "";
+  const structuralFailure =
+    cls === "TIP_OVER" ||
+    (cls === "HARD_LANDING" &&
+      ((inp.landingImpactVzMps ?? 0) >= 4.5 || (inp.maxLegCrushPct ?? 0) >= 0.55));
+
+  const crashed =
+    fastDirectContact || bounceImpulseCrash || noseOrSideImpact || structuralFailure;
+  const effSpd = Math.max(peakDown, peakSpd, inp.landingImpactVzMps ?? 0, 12.0);
+  const intensity = crashed ? Math.max(0.75, Math.min(1.65, effSpd / 26.0)) : 0;
+
+  return {
+    crashed,
+    isWater,
+    intensity,
+    impactBodyOffsetM,
+    minHullAltM,
+  };
+}

@@ -42,10 +42,10 @@ import { buildUpperStageAssembly } from "@/components/arena/upperStageGeometry";
 import { buildBoosterVolumetricVfx } from "@/components/arena/volumetricVfx";
 import { PadVisionCameraView } from "@/components/cameras/PadVisionCameraView";
 import {
-  computeRocketTiltDeg,
   enuQuaternionToThree,
   enuToLatLon,
   enuToThreeCoords,
+  evaluateBoosterCrash,
   isAtlanticOceanEnu,
   predictBallisticArcEnu,
   propagateTwoBodyOrbitThree,
@@ -1907,8 +1907,10 @@ export function BoosterViewport3D({
     let lastTrailSimTime = -1;
     let crashTriggeredForRun = false;
     let prevCrashVz = 0;
-    let prevCrashSpd = 0;
+    let recentPeakDownMps = 0;
+    let recentPeakSpeedMps = 0;
     let rudHideAtMs = 0;
+    const crashImpactPosTmp = new THREE.Vector3();
 
     let isTabHidden = typeof document !== "undefined" ? document.hidden : false;
     const onVisibilityChange = () => {
@@ -2007,7 +2009,8 @@ export function BoosterViewport3D({
             lastPredSeq = -1;
             crashTriggeredForRun = false;
             prevCrashVz = latest.velocity.vz;
-            prevCrashSpd = currVelThree.length();
+            recentPeakDownMps = 0;
+            recentPeakSpeedMps = 0;
             volumetricVfx.clearImpact();
             if (rudBannerRef.current) rudBannerRef.current.style.display = "none";
 
@@ -2287,52 +2290,59 @@ export function BoosterViewport3D({
           Math.hypot(latest.pose.x - ASDS_OCISLY_X_M, latest.pose.y - ASDS_OCISLY_Y_M) < 1200;
         const localGroundY = earthSurfaceYAt(smoothPos.x, smoothPos.z, 0.36);
 
-        // Detect high-energy ground or Atlantic Ocean crash (RUD) -> Explosion (+ Water Splash!)
-        if (latest.pose.agl_m > 15.0) {
+        // Detect high-energy ground or Atlantic Ocean crash (legs slam, bounce, nose-dive, sideways tip-over)
+        if (latest.pose.agl_m > 18.0 && latest.pose.z > 40.0) {
           crashTriggeredForRun = false;
         }
-        const tiltDegNow = computeRocketTiltDeg(
-          latest.pose.qw,
-          latest.pose.qx,
-          latest.pose.qy,
-          latest.pose.qz
-        );
         const curSpd3d = Math.hypot(
           latest.velocity.vx,
           latest.velocity.vy,
           latest.velocity.vz
         );
-        const landingCls = latest.last_landing?.classification ?? "";
-        const crushPeak = Math.max(0, ...(latest.surfaces.leg_crush_pct ?? [0]));
-        const didCrashNow =
-          !crashTriggeredForRun &&
-          latest.sim_time_s > 0.4 &&
-          ((latest.pose.agl_m <= 3.0 &&
-            prevCrashVz <= -7.0 &&
-            (latest.pose.agl_m <= 2.0 || latest.velocity.vz > prevCrashVz + 4.5)) ||
-            (latest.pose.agl_m <= 3.0 && prevCrashSpd >= 12.0 && curSpd3d < prevCrashSpd * 0.65) ||
-            (landingCls === "HARD_LANDING" &&
-              ((latest.last_landing?.impact_vz_mps ?? 0) > 5.0 || crushPeak >= 0.7)) ||
-            landingCls === "TIP_OVER" ||
-            (tiltDegNow > 66.0 && latest.pose.agl_m < 8.5 && prevCrashSpd > 4.0));
+        const crashEval = evaluateBoosterCrash({
+          simTimeS: latest.sim_time_s,
+          xM: latest.pose.x,
+          yM: latest.pose.y,
+          zM: latest.pose.z,
+          aglM: latest.pose.agl_m,
+          qw: latest.pose.qw,
+          qx: latest.pose.qx,
+          qy: latest.pose.qy,
+          qz: latest.pose.qz,
+          vxMps: latest.velocity.vx,
+          vyMps: latest.velocity.vy,
+          vzMps: latest.velocity.vz,
+          prevVzMps: prevCrashVz,
+          recentPeakDownMps,
+          recentPeakSpeedMps,
+          landingClassification: latest.last_landing?.classification,
+          landingImpactVzMps: latest.last_landing?.impact_vz_mps,
+          maxLegCrushPct: Math.max(0, ...(latest.surfaces.leg_crush_pct ?? [0])),
+          targetPad: latest.ocean_deck?.target_pad,
+          padDeckZM: latest.ocean_deck?.deck_z_m,
+        });
 
-        if (didCrashNow) {
+        if (!crashTriggeredForRun && crashEval.crashed) {
           crashTriggeredForRun = true;
-          const impactSpd = Math.max(
-            Math.abs(prevCrashVz),
-            prevCrashSpd,
-            latest.last_landing?.impact_vz_mps ?? 0
+          s1UpWorld.set(0, 1, 0).applyQuaternion(smoothQuat).normalize();
+          crashImpactPosTmp
+            .copy(smoothPos)
+            .addScaledVector(s1UpWorld, crashEval.impactBodyOffsetM);
+          const impactGroundY = earthSurfaceYAt(
+            crashImpactPosTmp.x,
+            crashImpactPosTmp.z,
+            0.36
           );
-          const impactIntensity = Math.max(0.7, Math.min(1.55, impactSpd / 28.0));
+          const hitOcean = crashEval.isWater || isOverOcean;
           volumetricVfx.triggerImpact({
-            worldPos: smoothPos,
-            groundSurfaceY: localGroundY,
-            intensity: impactIntensity,
-            isWater: isOverOcean,
+            worldPos: crashImpactPosTmp,
+            groundSurfaceY: impactGroundY,
+            intensity: crashEval.intensity,
+            isWater: hitOcean,
           });
           rudHideAtMs = nowMs + 5500;
           if (rudBannerRef.current) {
-            rudBannerRef.current.textContent = isOverOcean
+            rudBannerRef.current.textContent = hitOcean
               ? "RUD DETECTED • ATLANTIC OCEAN IMPACT & SPLASH"
               : "RUD DETECTED • SURFACE IMPACT EXPLOSION";
             rudBannerRef.current.style.display = "block";
@@ -2342,9 +2352,12 @@ export function BoosterViewport3D({
           rudBannerRef.current.style.display = "none";
           rudHideAtMs = 0;
         }
+        // Maintain decaying 0.45s peak speed memory so high-speed bounces never hide crashes
+        const peakDecay = Math.exp(-frameDt * 2.2);
+        recentPeakDownMps = Math.max(recentPeakDownMps * peakDecay, Math.max(0, -latest.velocity.vz));
+        recentPeakSpeedMps = Math.max(recentPeakSpeedMps * peakDecay, curSpd3d);
         if (packetChanged) {
           prevCrashVz = latest.velocity.vz;
-          prevCrashSpd = curSpd3d;
         }
 
         volumetricVfx.update({

@@ -3,7 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { AerospaceAudioEngine, type CalloutId } from "@/lib/audio/aerospaceAudio";
-import { computeRocketTiltDeg, isAtlanticOceanEnu } from "@/lib/avionics";
+import { evaluateBoosterCrash } from "@/lib/avionics";
 import type { AuditEvent, TelemetryFrame } from "@/lib/contracts";
 import { getActiveMerlinEngines } from "@/lib/units";
 
@@ -42,11 +42,11 @@ export function useAerospaceAudio(
   const crashStateRef = useRef<{
     runId: string;
     lastSimT: number;
-    prevAgl: number;
     prevVz: number;
-    prevSpd: number;
+    peakDown: number;
+    peakSpd: number;
     crashed: boolean;
-  }>({ runId: "", lastSimT: -1, prevAgl: 0, prevVz: 0, prevSpd: 0, crashed: false });
+  }>({ runId: "", lastSimT: -1, prevVz: 0, peakDown: 0, peakSpd: 0, crashed: false });
 
   useEffect(() => {
     const engine = new AerospaceAudioEngine();
@@ -95,50 +95,51 @@ export function useAerospaceAudio(
       isPlaying,
     });
 
-    // Detect high-energy ground or Atlantic Ocean crash to trigger detonation (+ splash) audio
+    // Detect high-energy ground or Atlantic Ocean crash (legs, nose, sideways, or bounce)
     const cs = crashStateRef.current;
     const isReset =
       telemetry.run_id !== cs.runId ||
       telemetry.sim_time_s < cs.lastSimT - 0.25 ||
-      telemetry.pose.agl_m > 15.0;
+      (telemetry.pose.agl_m > 18.0 && telemetry.pose.z > 40.0);
     if (isReset) {
       cs.runId = telemetry.run_id;
       cs.crashed = false;
+      cs.peakDown = 0;
+      cs.peakSpd = 0;
     }
-    const aglNow = Math.max(0, telemetry.pose.agl_m);
     const spdNow = Math.hypot(telemetry.velocity.vx, telemetry.velocity.vy, telemetry.velocity.vz);
-    const tiltDeg = computeRocketTiltDeg(
-      telemetry.pose.qw,
-      telemetry.pose.qx,
-      telemetry.pose.qy,
-      telemetry.pose.qz
-    );
-    const landingCls = telemetry.last_landing?.classification ?? "";
-    const crushMax = Math.max(0, ...(telemetry.surfaces.leg_crush_pct ?? [0]));
-    const hardImpact =
-      !cs.crashed &&
-      isPlaying &&
-      telemetry.sim_time_s > 0.4 &&
-      ((aglNow <= 3.0 && cs.prevVz <= -7.0 && (aglNow <= 2.0 || telemetry.velocity.vz > cs.prevVz + 4.5)) ||
-        (aglNow <= 3.0 && cs.prevSpd >= 12.0 && spdNow < cs.prevSpd * 0.65) ||
-        (landingCls === "HARD_LANDING" &&
-          ((telemetry.last_landing?.impact_vz_mps ?? 0) > 5.0 || crushMax >= 0.7)) ||
-        landingCls === "TIP_OVER" ||
-        (tiltDeg > 66 && aglNow < 8.5 && cs.prevSpd > 4.0));
-
-    if (hardImpact) {
+    const crashEval = evaluateBoosterCrash({
+      simTimeS: telemetry.sim_time_s,
+      xM: telemetry.pose.x,
+      yM: telemetry.pose.y,
+      zM: telemetry.pose.z,
+      aglM: telemetry.pose.agl_m,
+      qw: telemetry.pose.qw,
+      qx: telemetry.pose.qx,
+      qy: telemetry.pose.qy,
+      qz: telemetry.pose.qz,
+      vxMps: telemetry.velocity.vx,
+      vyMps: telemetry.velocity.vy,
+      vzMps: telemetry.velocity.vz,
+      prevVzMps: cs.prevVz,
+      recentPeakDownMps: cs.peakDown,
+      recentPeakSpeedMps: cs.peakSpd,
+      landingClassification: telemetry.last_landing?.classification,
+      landingImpactVzMps: telemetry.last_landing?.impact_vz_mps,
+      maxLegCrushPct: Math.max(0, ...(telemetry.surfaces.leg_crush_pct ?? [0])),
+      targetPad: telemetry.ocean_deck?.target_pad,
+      padDeckZM: telemetry.ocean_deck?.deck_z_m,
+    });
+    if (!cs.crashed && isPlaying && crashEval.crashed) {
       cs.crashed = true;
-      const isWater = isAtlanticOceanEnu(
-        telemetry.pose.x,
-        telemetry.pose.y,
-        telemetry.ocean_deck?.target_pad
-      );
-      engine.triggerImpactExplosion(isWater);
+      engine.triggerImpactExplosion(crashEval.isWater);
     }
+    const dtSim = Math.max(0, Math.min(0.5, telemetry.sim_time_s - cs.lastSimT));
+    const decay = Math.exp(-dtSim * 2.2);
+    cs.peakDown = Math.max(cs.peakDown * decay, Math.max(0, -telemetry.velocity.vz));
+    cs.peakSpd = Math.max(cs.peakSpd * decay, spdNow);
     cs.lastSimT = telemetry.sim_time_s;
-    cs.prevAgl = aglNow;
     cs.prevVz = telemetry.velocity.vz;
-    cs.prevSpd = spdNow;
 
     // Trigger mission callouts on fresh PHASE_TRANSITION milestones during active playback
     if (enabled && isPlaying && events && events.length > 0) {
