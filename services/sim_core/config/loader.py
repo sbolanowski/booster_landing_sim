@@ -47,6 +47,7 @@ from sim_core.config.models import (
     MissionPresetConfig,
     PadFiducialsConfig,
     RadarAltimeterConfig,
+    ReentryInitialStateConfig,
     SensorsConfig,
     SimulationConfig,
     TestbenchControlConfig,
@@ -651,6 +652,36 @@ def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
 def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
     """Parse and validate a mission YAML file into a `MissionPresetConfig`."""
     mission_raw = _require_section(raw, "mission", "mission_file")
+    reentry_state: ReentryInitialStateConfig | None = None
+    reentry_raw = raw.get("reentry_initial_state")
+    if isinstance(reentry_raw, dict):
+        reentry_state = ReentryInitialStateConfig(
+            altitude_m=float(_require_field(reentry_raw, "altitude_m", "reentry_initial_state")),
+            mach=float(_require_field(reentry_raw, "mach", "reentry_initial_state")),
+            flight_path_angle_deg=float(
+                _require_field(reentry_raw, "flight_path_angle_deg", "reentry_initial_state")
+            ),
+            propellant_kg=float(
+                _require_field(reentry_raw, "propellant_kg", "reentry_initial_state")
+            ),
+            grid_fins_deployed=bool(
+                _require_field(reentry_raw, "grid_fins_deployed", "reentry_initial_state")
+            ),
+            entry_burn_start_altitude_m=float(
+                _require_field(
+                    reentry_raw, "entry_burn_start_altitude_m", "reentry_initial_state"
+                )
+            ),
+            entry_burn_duration_s=float(
+                _require_field(reentry_raw, "entry_burn_duration_s", "reentry_initial_state")
+            ),
+            entry_burn_engine_config=int(
+                _require_field(reentry_raw, "entry_burn_engine_config", "reentry_initial_state")
+            ),
+            entry_burn_throttle=float(
+                _require_field(reentry_raw, "entry_burn_throttle", "reentry_initial_state")
+            ),
+        )
     return MissionPresetConfig(
         name=str(_require_field(mission_raw, "name", "mission")),
         phase=int(_require_field(mission_raw, "phase", "mission")),
@@ -663,6 +694,7 @@ def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
             _require_field(mission_raw, "initial_legs_deployed", "mission")
         ),
         enable_sensor_noise=bool(_require_field(mission_raw, "enable_sensor_noise", "mission")),
+        reentry_initial_state=reentry_state,
     )
 
 

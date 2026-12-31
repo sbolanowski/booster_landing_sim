@@ -659,6 +659,38 @@ class LandingZoneConfig:
 
 
 @dataclass(frozen=True)
+class ReentryInitialStateConfig:
+    """High-altitude reentry initial conditions and optional SRP Entry Burn schedule."""
+
+    altitude_m: float
+    mach: float
+    flight_path_angle_deg: float
+    propellant_kg: float
+    grid_fins_deployed: bool
+    entry_burn_start_altitude_m: float
+    entry_burn_duration_s: float
+    entry_burn_engine_config: int
+    entry_burn_throttle: float
+
+    def __post_init__(self) -> None:
+        """Validate reentry initial conditions and SRP schedule bounds."""
+        if self.altitude_m <= 0.0 or self.mach < 0.0:
+            raise ConfigurationError("reentry_initial_state altitude_m > 0 and mach >= 0 required.")
+        if not (-90.0 <= self.flight_path_angle_deg <= 0.0):
+            raise ConfigurationError(
+                "reentry_initial_state flight_path_angle_deg must be in [-90, 0]."
+            )
+        if self.propellant_kg < 0.0:
+            raise ConfigurationError("reentry_initial_state propellant_kg must be >= 0.")
+        if self.entry_burn_engine_config not in (1, 3, 9):
+            raise ConfigurationError(
+                "reentry_initial_state entry_burn_engine_config must be 1, 3, or 9."
+            )
+        if not (0.0 <= self.entry_burn_throttle <= 1.0):
+            raise ConfigurationError("reentry_initial_state entry_burn_throttle must be in [0, 1].")
+
+
+@dataclass(frozen=True)
 class MissionPresetConfig:
     """Mission-level preset parsed from `configs/missions/*.yaml`."""
 
@@ -669,6 +701,7 @@ class MissionPresetConfig:
     testbench_hover_assist: bool
     initial_legs_deployed: bool
     enable_sensor_noise: bool
+    reentry_initial_state: ReentryInitialStateConfig | None = None
 
 
 @dataclass(frozen=True)
