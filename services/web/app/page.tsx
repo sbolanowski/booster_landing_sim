@@ -12,6 +12,7 @@ import { ReplayView } from "@/components/replay/ReplayView";
 import { SensorsSuiteView } from "@/components/sensors/SensorsSuiteView";
 import { setSasMode } from "@/lib/apiClient";
 import type { SasMode } from "@/lib/contracts";
+import { useAerospaceAudio } from "@/lib/hooks/useAerospaceAudio";
 import { useBoosterControl } from "@/lib/hooks/useBoosterControl";
 import { useLiveStreams } from "@/lib/hooks/useLiveStreams";
 import { useReplayPlayer } from "@/lib/hooks/useReplayPlayer";
@@ -26,6 +27,7 @@ export default function CockpitPage() {
   const [showBellyPip, setShowBellyPip] = useState(true);
   const [builderOpen, setBuilderOpen] = useState(false);
   const [targetFps, setTargetFps] = useState<30 | 60>(60);
+  const [audioEnabled, setAudioEnabled] = useState(false);
 
   const isReplayScreen = screen === "replay";
   const live = useLiveStreams(!isReplayScreen);
@@ -69,6 +71,13 @@ export default function CockpitPage() {
   const activeTelemetry = isReplayScreen ? replay.currentFrame : live.liveTelemetry;
   const expectedMarkers = live.config?.landing_pad.all_marker_ids ?? [0, 1, 2, 3, 4, 5, 6, 7];
 
+  useAerospaceAudio(
+    audioEnabled,
+    activeTelemetry,
+    isReplayScreen ? replay.isPlaying : !live.isReplayOnly,
+    isReplayScreen ? replay.events : undefined
+  );
+
   const handleSelectScreen = (next: CockpitScreen) => {
     setScreen(next);
     if (next === "replay") {
@@ -100,6 +109,8 @@ export default function CockpitPage() {
         onOpenMissionBuilder={() => setBuilderOpen(true)}
         targetFps={targetFps}
         onToggleTargetFps={() => setTargetFps((fps) => (fps === 60 ? 30 : 60))}
+        audioEnabled={audioEnabled}
+        onToggleAudio={() => setAudioEnabled((v) => !v)}
       />
 
       <main className="min-h-0 flex-1 overflow-hidden">
