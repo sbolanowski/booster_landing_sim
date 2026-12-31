@@ -3982,7 +3982,7 @@ export function BoosterViewport3D({
           className="pointer-events-none absolute left-0 top-0 z-20 whitespace-nowrap rounded border border-emerald-400/80 bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.35)]"
         />
 
-        {/* SpaceX Split-Screen Center Divider & Dual Stage Mini-HUDs (`DUAL S1+S2`) */}
+        {/* SpaceX Split-Screen Center Divider + Right-Pane HUD Column (`DUAL S1+S2`) */}
         {isDualStream && telemetry && uHdr && (
           <>
             <div
@@ -3994,8 +3994,88 @@ export function BoosterViewport3D({
               }}
             />
 
-            {/* Left Pane Mini-HUD: STAGE 1 BOOSTER RTLS */}
-            <div className="pointer-events-none absolute left-3 top-9 z-20 flex flex-col gap-1 rounded-lg border border-neon/60 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
+            {/* Right Pane Overlap-Proof Flex Stack: STAGE 2 Mini-HUD + STAGE 2 Orbital Elements */}
+            <div className="pointer-events-none absolute left-[calc(50%+12px)] top-2.5 z-20 flex flex-col items-start gap-1.5">
+              <div className="flex flex-col gap-1 rounded-lg border border-fuchsia-500/65 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
+                <div className="flex items-center gap-1.5">
+                  <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]" />
+                  <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-white">
+                    STAGE 2 · 300 KM LEO
+                  </span>
+                </div>
+                <div className="flex items-center gap-2.5 text-[9.5px] font-bold tabular-nums text-slate-200">
+                  <span>
+                    SPD{" "}
+                    <span className="text-fuchsia-300">
+                      {s2SpeedMps >= 1000
+                        ? `${(s2SpeedMps / 1000).toFixed(2)} km/s`
+                        : `${s2SpeedMps.toFixed(0)} m/s`}
+                    </span>
+                  </span>
+                  <span>
+                    ALT{" "}
+                    <span className="text-sky-300">
+                      {formatDistanceParts(Math.max(0, uHdr.altitude_m)).text}
+                    </span>
+                  </span>
+                  <span className="text-emerald-300">
+                    {uHdr.solar_deploy_progress > 0.05
+                      ? `SOLAR ${(uHdr.solar_deploy_progress * 100).toFixed(0)}%`
+                      : uHdr.sat_deploy_progress > 0.05
+                        ? `SAT ${(uHdr.sat_deploy_progress * 100).toFixed(0)}%`
+                        : uHdr.fairing_sep_progress > 0.05 && uHdr.fairing_sep_progress < 0.98
+                          ? "FAIRING SEP"
+                          : uHdr.mvac_throttle > 0.02
+                            ? "MVAC 1/1"
+                            : uHdr.altitude_m > 290_000
+                              ? "SECO-1"
+                              : "STACKED"}
+                  </span>
+                </div>
+              </div>
+
+              {liveKeplerOrbit && (
+                <OrbitalElementsCard
+                  orbit={liveKeplerOrbit}
+                  currentAltM={activeOrbitalAltM}
+                  label="STAGE 2 ORBITAL ELEMENTS"
+                />
+              )}
+            </div>
+          </>
+        )}
+
+        {/* Left-Side Overlap-Proof Flexbox HUD Stack: Legend -> Stage 1 Mini-HUD -> Telemetry + Orbital Card */}
+        <div
+          className={`pointer-events-none absolute left-3 top-2.5 z-20 flex flex-col items-start gap-1.5 overflow-hidden ${
+            bottomOverlay ? "bottom-[124px]" : "bottom-16"
+          }`}
+        >
+          {hideBottomLegend && (showOrbit || showTrajectory) && (
+            <div className="flex shrink-0 items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
+              {showTrajectory ? (
+                <span className="flex items-center gap-1.5 text-fuchsia-300">
+                  <span className="inline-block h-1.5 w-3.5 rounded bg-fuchsia-400" /> PLANNED
+                  TRAJECTORY
+                </span>
+              ) : (
+                <>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
+                  </span>
+                  <span className="flex items-center gap-1">
+                    <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+
+          {isDualStream && telemetry && uHdr && (
+            <div className="flex shrink-0 flex-col gap-1 rounded-lg border border-neon/60 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
               <div className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-neon shadow-[0_0_8px_#1F51FF]" />
                 <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-white">
@@ -4020,96 +4100,30 @@ export function BoosterViewport3D({
                 <span className="text-amber-300">{s1Burn?.activeCount ?? 0}/9 M1D</span>
               </div>
             </div>
+          )}
 
-            {/* Right Pane Mini-HUD: STAGE 2 300 KM LEO */}
-            <div className="pointer-events-none absolute left-[calc(50%+12px)] top-9 z-20 flex flex-col gap-1 rounded-lg border border-fuchsia-500/65 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
-              <div className="flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]" />
-                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-white">
-                  STAGE 2 · 300 KM LEO
-                </span>
-              </div>
-              <div className="flex items-center gap-2.5 text-[9.5px] font-bold tabular-nums text-slate-200">
-                <span>
-                  SPD{" "}
-                  <span className="text-fuchsia-300">
-                    {s2SpeedMps >= 1000
-                      ? `${(s2SpeedMps / 1000).toFixed(2)} km/s`
-                      : `${s2SpeedMps.toFixed(0)} m/s`}
-                  </span>
-                </span>
-                <span>
-                  ALT{" "}
-                  <span className="text-sky-300">
-                    {formatDistanceParts(Math.max(0, uHdr.altitude_m)).text}
-                  </span>
-                </span>
-                <span className="text-emerald-300">
-                  {uHdr.solar_deploy_progress > 0.05
-                    ? `SOLAR ${(uHdr.solar_deploy_progress * 100).toFixed(0)}%`
-                    : uHdr.sat_deploy_progress > 0.05
-                      ? `SAT ${(uHdr.sat_deploy_progress * 100).toFixed(0)}%`
-                      : uHdr.fairing_sep_progress > 0.05 && uHdr.fairing_sep_progress < 0.98
-                        ? "FAIRING SEP"
-                        : uHdr.mvac_throttle > 0.02
-                          ? "MVAC 1/1"
-                          : uHdr.altitude_m > 290_000
-                            ? "SECO-1"
-                            : "STACKED"}
-                </span>
-              </div>
-            </div>
-          </>
-        )}
+          <div className="flex min-h-0 items-start gap-2">
+            {showTelemetryOverlay && (
+              <TranslucentTelemetryOverlay
+                history={history ?? trail}
+                telemetry={telemetry}
+                hasBottomBroadcastOverlay={Boolean(bottomOverlay)}
+                inline
+              />
+            )}
 
-        {/* Live Keplerian Orbital Elements Card (> 100 km Kármán Line) */}
-        {liveKeplerOrbit && (
-          <div
-            className={`pointer-events-none absolute z-20 ${
-              isDualStream
-                ? "left-[calc(50%+12px)] top-[92px]"
-                : showTelemetryOverlay
-                  ? "left-[278px] top-10"
-                  : hideBottomLegend
-                    ? "left-3 top-9"
-                    : "left-3 top-3"
-            }`}
-          >
-            <OrbitalElementsCard
-              orbit={liveKeplerOrbit}
-              currentAltM={activeOrbitalAltM}
-              label={
-                isStage2Stream || isDualStream ? "STAGE 2 ORBITAL ELEMENTS" : "ORBITAL ELEMENTS"
-              }
-            />
+            {liveKeplerOrbit && !isDualStream && (
+              <OrbitalElementsCard
+                orbit={liveKeplerOrbit}
+                currentAltM={activeOrbitalAltM}
+                label={isStage2Stream ? "STAGE 2 ORBITAL ELEMENTS" : "ORBITAL ELEMENTS"}
+              />
+            )}
           </div>
-        )}
+        </div>
 
-        {/* Trajectory Legend + Live Kennedy Space Center Geodetic Badge */}
-        {hideBottomLegend ? (
-          (showOrbit || showTrajectory) && (
-            <div className="pointer-events-none absolute left-3 top-2.5 z-10 flex items-center gap-3 rounded bg-black/70 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/40">
-              {showTrajectory ? (
-                <span className="flex items-center gap-1.5 text-fuchsia-300">
-                  <span className="inline-block h-1.5 w-3.5 rounded bg-fuchsia-400" /> PLANNED
-                  TRAJECTORY
-                </span>
-              ) : (
-                <>
-                  <span className="flex items-center gap-1">
-                    <span className="inline-block h-1.5 w-3 rounded bg-neon" /> FLOWN PATH
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="inline-block h-1.5 w-3 rounded bg-sky-300" /> PREDICTED ARC
-                  </span>
-                  <span className="flex items-center gap-1">
-                    <span className="inline-block h-2 w-2 rounded-full bg-amber-400" /> APOGEE
-                  </span>
-                </>
-              )}
-            </div>
-          )
-        ) : (
+        {/* Bottom-Left Geodetic Badge (Live 3D Booster Twin screen when hideBottomLegend is false) */}
+        {!hideBottomLegend && (
           <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex flex-col gap-1">
             {(showOrbit || showTrajectory) && (
               <div className="flex items-center gap-3 rounded bg-black/80 px-2.5 py-0.5 font-mono text-[8.5px] font-bold text-slate-300 ring-1 ring-sapphire/50">
@@ -4320,16 +4334,6 @@ export function BoosterViewport3D({
             </div>
           )}
         </div>
-
-        {/* Translucent Left-Side Flight Telemetry Charts Drawer */}
-        {showTelemetryOverlay && (
-          <TranslucentTelemetryOverlay
-            history={history ?? trail}
-            telemetry={telemetry}
-            hasBottomBroadcastOverlay={Boolean(bottomOverlay)}
-            topOffsetClass={isDualStream ? "top-[92px]" : "top-10"}
-          />
-        )}
       </div>
     </section>
   );

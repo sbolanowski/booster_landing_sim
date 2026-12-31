@@ -10,7 +10,8 @@ interface TranslucentTelemetryOverlayProps {
   history: TelemetryFrame[];
   telemetry: TelemetryFrame | null;
   hasBottomBroadcastOverlay?: boolean;
-  topOffsetClass?: string;
+  /** When true, renders as a normal flex child inside a parent HUD stack (prevents any absolute overlap). */
+  inline?: boolean;
 }
 
 interface MiniOverlayChartProps {
@@ -171,7 +172,7 @@ export const TranslucentTelemetryOverlay = memo(function TranslucentTelemetryOve
   history,
   telemetry,
   hasBottomBroadcastOverlay = false,
-  topOffsetClass = "top-10",
+  inline = false,
 }: TranslucentTelemetryOverlayProps) {
   const frames = history.length > 0 ? history : telemetry ? [telemetry] : [];
   const latest = telemetry ?? frames[frames.length - 1] ?? null;
@@ -211,9 +212,13 @@ export const TranslucentTelemetryOverlay = memo(function TranslucentTelemetryOve
 
   return (
     <aside
-      className={`pointer-events-none absolute left-3 ${topOffsetClass} z-20 flex w-[256px] flex-col gap-1.5 overflow-hidden select-none ${
-        hasBottomBroadcastOverlay ? "bottom-[124px]" : "bottom-16"
-      }`}
+      className={
+        inline
+          ? "pointer-events-none flex min-h-0 w-[256px] shrink-0 flex-col gap-1.5 overflow-hidden select-none"
+          : `pointer-events-none absolute left-3 top-10 z-20 flex w-[256px] flex-col gap-1.5 overflow-hidden select-none ${
+              hasBottomBroadcastOverlay ? "bottom-[124px]" : "bottom-16"
+            }`
+      }
     >
       <div className="flex items-center justify-between whitespace-nowrap rounded-md border border-sapphire/45 bg-[#040916]/70 px-2.5 py-1 font-mono text-[8.5px] font-bold uppercase tracking-widest text-neon-bright backdrop-blur-sm">
         <span>Flight Telemetry Charts</span>
