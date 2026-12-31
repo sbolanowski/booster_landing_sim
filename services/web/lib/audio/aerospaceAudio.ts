@@ -7,6 +7,33 @@
  * - Aerospace landing-leg lock chime & major mission phase callout tones/voice
  */
 
+export type CalloutId =
+  | "liftoff"
+  | "stage_sep"
+  | "mvac_ign"
+  | "fairing_sep"
+  | "boostback"
+  | "entry_burn"
+  | "seco_orbit"
+  | "sat_deploy"
+  | "solar_deploy"
+  | "landing_burn"
+  | "touchdown";
+
+const ALL_CALLOUT_IDS: readonly CalloutId[] = [
+  "liftoff",
+  "stage_sep",
+  "mvac_ign",
+  "fairing_sep",
+  "boostback",
+  "entry_burn",
+  "seco_orbit",
+  "sat_deploy",
+  "solar_deploy",
+  "landing_burn",
+  "touchdown",
+];
+
 export interface AudioTelemetryInput {
   simTimeS: number;
   runId: string;
@@ -33,6 +60,11 @@ export class AerospaceAudioEngine {
   private aeroFilter: BiquadFilterNode | null = null;
   private aeroGain: GainNode | null = null;
   private rcsGain: GainNode | null = null;
+  private voiceBus: GainNode | null = null;
+  private activeVoiceSrc: AudioBufferSourceNode | null = null;
+  private activeVoiceGain: GainNode | null = null;
+  private calloutBuffers = new Map<CalloutId, AudioBuffer>();
+  private calloutsPreloaded = false;
 
   private enabled = false;
   private initialized = false;
@@ -165,6 +197,25 @@ export class AerospaceAudioEngine {
     rcsGain.connect(compressor);
     rcsSrc.start();
 
+    // 3. SpaceX Mission Control VHF Radio Voice Bus (320-3400 Hz band-limited, click-free)
+    const voiceHp = ctx.createBiquadFilter();
+    voiceHp.type = "highpass";
+    voiceHp.frequency.value = 320;
+    const voiceLp = ctx.createBiquadFilter();
+    voiceLp.type = "lowpass";
+    voiceLp.frequency.value = 3400;
+    const voicePresence = ctx.createBiquadFilter();
+    voicePresence.type = "peaking";
+    voicePresence.frequency.value = 1550;
+    voicePresence.Q.value = 1.1;
+    voicePresence.gain.value = 3.0;
+    const voiceBus = ctx.createGain();
+    voiceBus.gain.value = 0.85;
+    voiceBus.connect(voiceHp);
+    voiceHp.connect(voiceLp);
+    voiceLp.connect(voicePresence);
+    voicePresence.connect(masterGain);
+
     this.ctx = ctx;
     this.masterGain = masterGain;
     this.merlinFilter = merlinFilter;
@@ -174,8 +225,50 @@ export class AerospaceAudioEngine {
     this.aeroFilter = aeroFilter;
     this.aeroGain = aeroGain;
     this.rcsGain = rcsGain;
+    this.voiceBus = voiceBus;
     this.initialized = true;
     return true;
+  }
+
+  private async loadCalloutBuffer(id: CalloutId): Promise<AudioBuffer | null> {
+    const cached = this.calloutBuffers.get(id);
+    if (cached) return cached;
+    if (!this.ctx || typeof fetch === "undefined") return null;
+    try {
+      const res = await fetch(`/audio/callouts/${id}.m4a`);
+      if (!res.ok) return null;
+      const arr = await res.arrayBuffer();
+      const decoded = await this.ctx.decodeAudioData(arr);
+      this.calloutBuffers.set(id, decoded);
+      return decoded;
+    } catch {
+      return null;
+    }
+  }
+
+  private preloadCallouts(): void {
+    if (this.calloutsPreloaded || !this.ctx) return;
+    this.calloutsPreloaded = true;
+    for (const id of ALL_CALLOUT_IDS) {
+      void this.loadCalloutBuffer(id);
+    }
+  }
+
+  private stopActiveVoiceSmoothly(): void {
+    if (!this.ctx || !this.activeVoiceSrc || !this.activeVoiceGain) return;
+    const now = this.ctx.currentTime;
+    const prevSrc = this.activeVoiceSrc;
+    const prevGain = this.activeVoiceGain;
+    this.activeVoiceSrc = null;
+    this.activeVoiceGain = null;
+    try {
+      prevGain.gain.cancelScheduledValues(now);
+      prevGain.gain.setValueAtTime(prevGain.gain.value, now);
+      prevGain.gain.linearRampToValueAtTime(0.0, now + 0.025);
+      prevSrc.stop(now + 0.035);
+    } catch {
+      // Source may have already finished naturally
+    }
   }
 
   public setEnabled(next: boolean): void {
@@ -186,7 +279,9 @@ export class AerospaceAudioEngine {
         void this.ctx.resume();
       }
       this.masterGain.gain.setTargetAtTime(0.68, this.ctx.currentTime, 0.05);
+      this.preloadCallouts();
     } else {
+      this.stopActiveVoiceSmoothly();
       if (this.ctx && this.masterGain) {
         this.masterGain.gain.setTargetAtTime(0.0, this.ctx.currentTime, 0.03);
         const ctxRef = this.ctx;
@@ -331,7 +426,42 @@ export class AerospaceAudioEngine {
     osc.stop(tEnd + 0.03);
   }
 
-  public triggerPhaseCallout(phaseKey: string, kind: "milestone" | "orbit" | "touchdown" = "milestone"): void {
+  private playVoiceBuffer(buf: AudioBuffer, delayS: number): void {
+    if (!this.enabled || !this.ctx || !this.voiceBus) return;
+    this.stopActiveVoiceSmoothly();
+
+    const t0 = this.ctx.currentTime + delayS;
+    const dur = buf.duration;
+    const tEnd = t0 + dur;
+
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.0, t0);
+    g.gain.linearRampToValueAtTime(1.0, t0 + Math.min(0.02, dur * 0.15));
+    g.gain.setValueAtTime(1.0, Math.max(t0 + 0.02, tEnd - 0.06));
+    g.gain.linearRampToValueAtTime(0.0, tEnd);
+
+    src.connect(g);
+    g.connect(this.voiceBus);
+    src.onended = () => {
+      src.disconnect();
+      g.disconnect();
+      if (this.activeVoiceSrc === src) {
+        this.activeVoiceSrc = null;
+        this.activeVoiceGain = null;
+      }
+    };
+    this.activeVoiceSrc = src;
+    this.activeVoiceGain = g;
+    src.start(t0);
+  }
+
+  public triggerPhaseCallout(
+    phaseKey: string,
+    kind: "milestone" | "orbit" | "touchdown" = "milestone",
+    calloutId?: CalloutId
+  ): void {
     if (!this.enabled || !this.ctx || !this.masterGain) return;
     if (phaseKey === this.lastCalloutKey) return;
     const wallMs = performance.now();
@@ -340,19 +470,31 @@ export class AerospaceAudioEngine {
     this.lastCalloutKey = phaseKey;
     this.lastCalloutWallMs = wallMs;
 
-    // Pure WebAudio NASA/SpaceX Quindar mission-control tone signatures (avoids macOS
-    // CoreAudio speechSynthesis end-of-utterance teardown clicks completely).
+    // 1. Crisp zero-click Quindar mission-control intro tone
     if (kind === "touchdown") {
-      this.playZeroClickTone(660, 0.0, 0.10, 0.10, "sine");
-      this.playZeroClickTone(880, 0.09, 0.10, 0.10, "sine");
-      this.playZeroClickTone(1320, 0.18, 0.18, 0.12, "sine");
+      this.playZeroClickTone(660, 0.0, 0.09, 0.09, "sine");
+      this.playZeroClickTone(880, 0.08, 0.09, 0.09, "sine");
+      this.playZeroClickTone(1320, 0.16, 0.14, 0.10, "sine");
     } else if (kind === "orbit") {
-      // Classic Apollo/SpaceX Quindar intro/outro confirmation tones (2525 Hz -> 2475 Hz, soft)
-      this.playZeroClickTone(1262, 0.0, 0.085, 0.075, "sine");
-      this.playZeroClickTone(1588, 0.095, 0.11, 0.08, "sine");
+      this.playZeroClickTone(1262, 0.0, 0.08, 0.065, "sine");
+      this.playZeroClickTone(1588, 0.085, 0.095, 0.07, "sine");
     } else {
-      this.playZeroClickTone(784, 0.0, 0.085, 0.085, "sine");
-      this.playZeroClickTone(1046, 0.08, 0.11, 0.09, "sine");
+      this.playZeroClickTone(784, 0.0, 0.08, 0.075, "sine");
+      this.playZeroClickTone(1046, 0.075, 0.095, 0.08, "sine");
+    }
+
+    // 2. Click-free WebAudio Mission Control VHF radio voice clip (no macOS speechSynthesis pop!)
+    if (calloutId) {
+      const cached = this.calloutBuffers.get(calloutId);
+      if (cached) {
+        this.playVoiceBuffer(cached, 0.18);
+      } else {
+        void this.loadCalloutBuffer(calloutId).then((buf) => {
+          if (buf && this.enabled && this.lastCalloutKey === phaseKey) {
+            this.playVoiceBuffer(buf, 0.04);
+          }
+        });
+      }
     }
   }
 

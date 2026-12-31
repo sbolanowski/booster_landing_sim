@@ -2,27 +2,26 @@
 
 import { useEffect, useRef } from "react";
 
-import { AerospaceAudioEngine } from "@/lib/audio/aerospaceAudio";
+import { AerospaceAudioEngine, type CalloutId } from "@/lib/audio/aerospaceAudio";
 import type { AuditEvent, TelemetryFrame } from "@/lib/contracts";
 import { getActiveMerlinEngines } from "@/lib/units";
 
-function phaseToToneKind(title: string): "milestone" | "orbit" | "touchdown" | null {
+function phaseToCalloutSpec(
+  title: string
+): { kind: "milestone" | "orbit" | "touchdown"; id: CalloutId } | null {
   const u = title.toUpperCase();
-  if (u.includes("TOUCHDOWN")) return "touchdown";
-  if (u.includes("SECO") || u.includes("SATELLITE") || u.includes("SOLAR") || u.includes("FAIRING")) {
-    return "orbit";
-  }
-  if (
-    u.includes("LIFTOFF") ||
-    u.includes("STAGE SEP") ||
-    u.includes("MVAC") ||
-    u.includes("SES-1") ||
-    u.includes("BOOSTBACK") ||
-    u.includes("ENTRY BURN") ||
-    u.includes("HOVERSLAM") ||
-    u.includes("LANDING BURN")
-  ) {
-    return "milestone";
+  if (u.includes("TOUCHDOWN")) return { kind: "touchdown", id: "touchdown" };
+  if (u.includes("SECO")) return { kind: "orbit", id: "seco_orbit" };
+  if (u.includes("SATELLITE")) return { kind: "orbit", id: "sat_deploy" };
+  if (u.includes("SOLAR")) return { kind: "orbit", id: "solar_deploy" };
+  if (u.includes("FAIRING")) return { kind: "orbit", id: "fairing_sep" };
+  if (u.includes("LIFTOFF")) return { kind: "milestone", id: "liftoff" };
+  if (u.includes("STAGE SEP")) return { kind: "milestone", id: "stage_sep" };
+  if (u.includes("MVAC") || u.includes("SES-1")) return { kind: "milestone", id: "mvac_ign" };
+  if (u.includes("BOOSTBACK")) return { kind: "milestone", id: "boostback" };
+  if (u.includes("ENTRY BURN")) return { kind: "milestone", id: "entry_burn" };
+  if (u.includes("HOVERSLAM") || u.includes("LANDING BURN")) {
+    return { kind: "milestone", id: "landing_burn" };
   }
   return null;
 }
@@ -100,12 +99,12 @@ export function useAerospaceAudio(
         const key = `${telemetry.run_id}:${latestPhaseEv.sim_time_s.toFixed(1)}:${String(latestPhaseEv.payload.phase_title ?? latestPhaseEv.message)}`;
         if (key !== lastPhaseEventKeyRef.current) {
           lastPhaseEventKeyRef.current = key;
-          // Only trigger mission tone when passing near the event timestamp (not when seeking far past it)
+          // Only trigger mission callout when passing near the event timestamp (not when seeking far past it)
           if (Math.abs(telemetry.sim_time_s - latestPhaseEv.sim_time_s) < 1.8) {
             const title = String(latestPhaseEv.payload.phase_title ?? latestPhaseEv.message);
-            const toneKind = phaseToToneKind(title);
-            if (toneKind) {
-              engine.triggerPhaseCallout(key, toneKind);
+            const spec = phaseToCalloutSpec(title);
+            if (spec) {
+              engine.triggerPhaseCallout(key, spec.kind, spec.id);
             }
           }
         }
