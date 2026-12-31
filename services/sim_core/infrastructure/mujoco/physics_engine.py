@@ -40,7 +40,6 @@ from sim_core.infrastructure.mujoco.environment_models import (
     evaluate_asds_ocean_deck,
 )
 from sim_core.infrastructure.mujoco.world_builder import build_booster_mjcf_xml
-from sim_core.infrastructure.native_physics import CppAeroEvaluator, is_cpp_physics_available
 from sim_core.infrastructure.vision.cape_map import ensure_cape_canaveral_maps
 from sim_core.infrastructure.vision.lz1_pad import generate_lz1_pad_texture
 
@@ -224,9 +223,6 @@ class MuJoCoPhysicsEngine:
             0.0, self._env_settings.sea_state, self._env_settings.target_pad
         )
         self._tps_temp_k = config.atmosphere.aerothermal_plasma.tps_initial_temp_k
-        self._cpp_aero: CppAeroEvaluator | None = (
-            CppAeroEvaluator(config) if is_cpp_physics_available() else None
-        )
         self._latest_aero = AeroThermalTelemetry(tps_temp_k=self._tps_temp_k)
         self._latest_propulsion = self._build_propulsion_telemetry_unlocked(
             isp_s=config.booster.propulsion.isp_sl_s
@@ -609,60 +605,10 @@ class MuJoCoPhysicsEngine:
             dt=dt,
             settings=self._env_settings,
         )
-        # Only expose full wind force once airborne so stationary booster on pad doesn't slide
+        # Only expose full wind force once airborne so stationary booster on pad doesn't slide.
+        # Single-vehicle 200 Hz Live ticks stay in direct Python/NumPy (1.14 us/step vs 1.77 us
+        # ctypes marshaling); the C++20 parallel engine is reserved for vectorized RL/Monte Carlo batches.
         wind_scale = 1.0 if state.agl_m > 0.6 else 0.0
-        if self._cpp_aero is not None:
-            total_mass = float(self._model.body_mass[self._booster_body_id])
-            c_out = self._cpp_aero.evaluate(
-                alt_m=alt_m,
-                agl_m=state.agl_m,
-                vel_x=vel.x,
-                vel_y=vel.y,
-                vel_z=vel.z,
-                wind_x=wind_enu[0],
-                wind_y=wind_enu[1],
-                wind_z=wind_enu[2],
-                rot_mat_flat=self._data.xmat[self._booster_body_id],
-                grid_fins_rad=self._grid_fins_rad,
-                fins_progress=self._fins_progress,
-                throttle=self._throttle,
-                filtered_thrust_n=self._filtered_thrust_n,
-                total_mass_kg=total_mass,
-                tps_temp_k=self._tps_temp_k,
-                soot_index=self._soot_index,
-                dt=dt,
-            )
-            self._tps_temp_k = float(c_out.tps_temp_k)
-            self._soot_index = float(c_out.soot_index)
-            return (
-                AeroThermalTelemetry(
-                    mach=round(float(c_out.mach), 4),
-                    dynamic_pressure_kpa=round(float(c_out.dynamic_pressure_kpa), 3),
-                    air_density_kgpm3=round(float(c_out.air_density_kgpm3), 5),
-                    aoa_retro_deg=round(float(c_out.aoa_retro_deg), 2),
-                    aero_drag_kn=round(float(c_out.aero_drag_kn), 3),
-                    heat_flux_kwpm2=round(float(c_out.heat_flux_kwpm2), 3),
-                    tps_temp_k=round(self._tps_temp_k, 2),
-                    plasma_index=round(float(c_out.plasma_index), 4),
-                    plasma_blackout=bool(c_out.plasma_blackout),
-                    g_load_axial=round(float(c_out.g_load_axial), 3),
-                    wind_enu_mps=(
-                        round(wind_enu[0], 2),
-                        round(wind_enu[1], 2),
-                        round(wind_enu[2], 2),
-                    ),
-                    wind_gust_mps=round(wind_gust_mps, 2),
-                    soot_index=round(self._soot_index, 4),
-                    prandtl_glauert_index=round(min(1.0, float(c_out.prandtl_glauert_index)), 4),
-                ),
-                (float(c_out.drag_w[0]), float(c_out.drag_w[1]), float(c_out.drag_w[2])),
-                (
-                    float(c_out.fin_torque_b[0]),
-                    float(c_out.fin_torque_b[1]),
-                    float(c_out.fin_torque_b[2]),
-                ),
-            )
-
         v_air_x = vel.x - wind_enu[0] * wind_scale
         v_air_y = vel.y - wind_enu[1] * wind_scale
         v_air_z = vel.z - wind_enu[2] * wind_scale
