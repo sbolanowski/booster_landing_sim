@@ -4056,7 +4056,7 @@ export function BoosterViewport3D({
               isDualStream
                 ? "left-[calc(50%+12px)] top-[92px]"
                 : showTelemetryOverlay
-                  ? "bottom-[104px] left-3"
+                  ? "left-[278px] top-10"
                   : hideBottomLegend
                     ? "left-3 top-9"
                     : "left-3 top-3"
@@ -4314,6 +4314,7 @@ export function BoosterViewport3D({
             history={history ?? trail}
             telemetry={telemetry}
             hasBottomBroadcastOverlay={Boolean(bottomOverlay)}
+            topOffsetClass={isDualStream ? "top-[92px]" : "top-10"}
           />
         )}
       </div>

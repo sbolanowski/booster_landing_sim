@@ -10,6 +10,7 @@ interface TranslucentTelemetryOverlayProps {
   history: TelemetryFrame[];
   telemetry: TelemetryFrame | null;
   hasBottomBroadcastOverlay?: boolean;
+  topOffsetClass?: string;
 }
 
 interface MiniOverlayChartProps {
@@ -170,6 +171,7 @@ export const TranslucentTelemetryOverlay = memo(function TranslucentTelemetryOve
   history,
   telemetry,
   hasBottomBroadcastOverlay = false,
+  topOffsetClass = "top-10",
 }: TranslucentTelemetryOverlayProps) {
   const frames = history.length > 0 ? history : telemetry ? [telemetry] : [];
   const latest = telemetry ?? frames[frames.length - 1] ?? null;
@@ -209,7 +211,7 @@ export const TranslucentTelemetryOverlay = memo(function TranslucentTelemetryOve
 
   return (
     <aside
-      className={`pointer-events-none absolute left-3 top-10 z-20 flex w-[256px] flex-col gap-1.5 overflow-hidden select-none ${
+      className={`pointer-events-none absolute left-3 ${topOffsetClass} z-20 flex w-[256px] flex-col gap-1.5 overflow-hidden select-none ${
         hasBottomBroadcastOverlay ? "bottom-[124px]" : "bottom-16"
       }`}
     >
