@@ -62,6 +62,9 @@ function getMissionSubtitle(
 ): string {
   if (!runId) return "FALCON 9 • LZ-1 RTLS";
   if (runId.includes("full_launch")) {
+    if (activeStream === "dual") {
+      return "DUAL STREAM • STAGE 1 LZ-1 RTLS + STAGE 2 300 KM LEO";
+    }
     return activeStream === "stage2"
       ? "STAGE 2 ORBITAL INSERTION • 300 KM LEO SAT DEPLOY"
       : "LC-39A ORBITAL LAUNCH • STAGE 1 LZ-1 RTLS";
@@ -303,6 +306,12 @@ export function SpaceXBroadcastOverlay({
 }: SpaceXBroadcastOverlayProps) {
   const uStage = telemetry?.upper_stage;
   const isStage2 = activeStream === "stage2" && Boolean(uStage?.present);
+  const isDual = activeStream === "dual" && Boolean(uStage?.present);
+
+  const s2SpeedMps = uStage ? Math.hypot(uStage.vx, uStage.vy, uStage.vz) : 0;
+  const s2AltM = Math.max(0, uStage?.altitude_m ?? 0);
+  const s2SpeedDial = formatSpeedDial(s2SpeedMps);
+  const s2AltDial = formatAltitudeDial(s2AltM);
 
   const vx = isStage2 && uStage ? uStage.vx : (telemetry?.velocity.vx ?? 0);
   const vy = isStage2 && uStage ? uStage.vy : (telemetry?.velocity.vy ?? 0);
@@ -446,10 +455,18 @@ export function SpaceXBroadcastOverlay({
             {onSelectStream && uStage?.present && (
               <button
                 type="button"
-                onClick={() => onSelectStream(isStage2 ? "stage1" : "stage2")}
+                onClick={() =>
+                  onSelectStream(
+                    activeStream === "stage1"
+                      ? "stage2"
+                      : activeStream === "stage2"
+                        ? "dual"
+                        : "stage1"
+                  )
+                }
                 className="pointer-events-auto rounded border border-sapphire/65 bg-black/80 px-1.5 py-0.2 font-mono text-[7.5px] font-bold uppercase tracking-wider text-sky-300 transition hover:border-neon hover:bg-neon/30 hover:text-white"
               >
-                {isStage2 ? "⇄ STAGE 1" : "⇄ STAGE 2"}
+                {isDual ? "⇄ STAGE 1" : isStage2 ? "⇄ DUAL S1+S2" : "⇄ STAGE 2"}
               </button>
             )}
           </div>
@@ -577,43 +594,69 @@ export function SpaceXBroadcastOverlay({
           </svg>
         </div>
 
-        {/* RIGHT WING: G-FORCE Dial + Iconic 9-Engine Octaweb OR Stage 2 MVac/Satellite Ring */}
+        {/* RIGHT WING: Stage 2 Speed+Alt+MVac in DUAL mode, OR G-FORCE + Octaweb/MVac */}
         <div className="relative z-10 flex shrink-0 flex-col items-center">
           <div className="flex items-center gap-2">
-            <BroadcastDial
-              label="G-FORCE"
-              value={gLoad.toFixed(1)}
-              unit="G"
-              fraction={gLoad / 6.0}
-              accentColor="#ffffff"
-            />
-            {isStage2 && uStage ? (
-              <MvacEngineRing
-                mvacThrottle={uStage.mvac_throttle}
-                satDeploy={uStage.sat_deploy_progress}
-                solarDeploy={uStage.solar_deploy_progress}
-              />
+            {isDual && uStage ? (
+              <>
+                <BroadcastDial
+                  label="S2 SPEED"
+                  value={s2SpeedDial.value}
+                  unit={s2SpeedDial.unit}
+                  fraction={s2SpeedMps / 7800}
+                  accentColor="#ffffff"
+                />
+                <BroadcastDial
+                  label="S2 ALT"
+                  value={s2AltDial.value}
+                  unit={s2AltDial.unit}
+                  fraction={s2AltM / 310_000}
+                  accentColor="#e879f9"
+                />
+                <MvacEngineRing
+                  mvacThrottle={uStage.mvac_throttle}
+                  satDeploy={uStage.sat_deploy_progress}
+                  solarDeploy={uStage.solar_deploy_progress}
+                />
+              </>
             ) : (
-              <OctawebEngineRing
-                thrustKn={thrustKn}
-                throttle={throttle}
-                armed={armed}
-                engineConfig={telemetry?.propulsion.engine_config}
-                engineOutIndex={telemetry?.propulsion.engine_out_index}
-              />
+              <>
+                <BroadcastDial
+                  label="G-FORCE"
+                  value={gLoad.toFixed(1)}
+                  unit="G"
+                  fraction={gLoad / 6.0}
+                  accentColor="#ffffff"
+                />
+                {isStage2 && uStage ? (
+                  <MvacEngineRing
+                    mvacThrottle={uStage.mvac_throttle}
+                    satDeploy={uStage.sat_deploy_progress}
+                    solarDeploy={uStage.solar_deploy_progress}
+                  />
+                ) : (
+                  <OctawebEngineRing
+                    thrustKn={thrustKn}
+                    throttle={throttle}
+                    armed={armed}
+                    engineConfig={telemetry?.propulsion.engine_config}
+                    engineOutIndex={telemetry?.propulsion.engine_out_index}
+                  />
+                )}
+              </>
             )}
           </div>
           <span className="-mt-1 font-mono text-[8.5px] font-bold uppercase tracking-[0.18em] text-slate-300/85 tabular-nums">
-            {isStage2 && uStage
+            {(isStage2 || isDual) && uStage
               ? uStage.solar_deploy_progress > 0.05
-                ? `SOLAR ARRAYS ${(uStage.solar_deploy_progress * 100).toFixed(0)}%`
+                ? `STAGE 2 • SOLAR ARRAYS ${(uStage.solar_deploy_progress * 100).toFixed(0)}%`
                 : uStage.sat_deploy_progress > 0.05
-                  ? `SAT DEPLOY ${(uStage.sat_deploy_progress * 100).toFixed(0)}%`
+                  ? `STAGE 2 • SAT DEPLOY ${(uStage.sat_deploy_progress * 100).toFixed(0)}%`
                   : uStage.mvac_throttle > 0.02
-                    ? `1/1 MVAC • ${thrustKn.toFixed(0)} kN`
+                    ? `STAGE 2 • 1/1 MVAC ${(981 * uStage.mvac_throttle).toFixed(0)} kN`
                     : uStage.altitude_m > 290_000
-                      ? "SECO-1 • 300 KM LEO"
-                      : "MVAC STANDBY"
+                      ? "STAGE 2 • SECO-1 300 KM LEO"
+                      : "STAGE 2 • MVAC STANDBY"
               : `${burn.activeCount}/9 MERLIN • ${thrustKn.toFixed(0)} kN`}
           </span>
         </div>

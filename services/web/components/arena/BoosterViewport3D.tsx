@@ -67,7 +67,7 @@ import {
 import { formatDistanceParts, getActiveMerlinEngines } from "@/lib/units";
 
 export type CameraMode = "orbit" | "follow" | "pad" | "top" | "coast" | "globe";
-export type MissionStreamMode = "stage1" | "stage2";
+export type MissionStreamMode = "stage1" | "stage2" | "dual";
 
 interface BoosterViewport3DProps {
   telemetry: TelemetryFrame | null;
@@ -1621,6 +1621,13 @@ export function BoosterViewport3D({
       0.35,
       VIEWPORT_DEFAULTS.farPlaneM
     );
+    const dualStage2Cam = new THREE.PerspectiveCamera(
+      VIEWPORT_DEFAULTS.fovDeg,
+      1,
+      VIEWPORT_DEFAULTS.nearPlaneM,
+      VIEWPORT_DEFAULTS.farPlaneM
+    );
+    const dualS2CamDirTmp = new THREE.Vector3();
     const s2PosTmp = new THREE.Vector3();
     const s2QuatTmp = new THREE.Quaternion();
     const s2UpTmp = new THREE.Vector3();
@@ -3357,46 +3364,132 @@ export function BoosterViewport3D({
 
       const fullW = cachedFullW;
       const fullH = cachedFullH;
-      renderer.setScissorTest(false);
-      renderer.setViewport(0, 0, fullW, fullH);
-      if (composer) {
-        composer.render();
-      } else {
-        renderer.render(scene, camera);
-      }
+      const isDualSplitActive =
+        activeStreamRef.current === "dual" &&
+        upperStageAssembly.group.visible &&
+        fullW >= 200;
 
-      // Project KSP-style 3D Ap / Pe orbital nodes onto crisp zero-re-render floating DOM badges
-      const updateOrbitalBadge = (
-        el: HTMLDivElement | null,
-        marker: THREE.Mesh,
-        prefix: string,
-        altM: number
-      ) => {
-        if (!el) return;
-        const camDist = camera.position.distanceTo(marker.position);
-        // Only show floating orbital Ap/Pe tags when zoomed out to orbital/high-alt scale
-        if (!marker.visible || camDist < 8_000) {
-          el.style.display = "none";
-          return;
+      if (isDualSplitActive) {
+        // SpaceX-Style Simultaneous Split-Screen Broadcast:
+        // Left 50% = Stage 1 Booster RTLS (LZ-1), Right 50% = Stage 2 300 km LEO / Sat Deploy
+        const leftW = Math.floor(fullW / 2);
+        const rightW = fullW - leftW;
+
+        // 1. Render Left Half (Stage 1 Booster)
+        camera.aspect = leftW / Math.max(1, fullH);
+        camera.updateProjectionMatrix();
+        applyAtmosphereForCamPos(camera.position);
+        renderer.setRenderTarget(null);
+        renderer.setScissorTest(true);
+        renderer.setViewport(0, 0, leftW, fullH);
+        renderer.setScissor(0, 0, leftW, fullH);
+        renderer.render(scene, camera);
+
+        // 2. Position & Render Right Half (Stage 2 + Split Fairing + Satellite @ 300 km LEO)
+        s2LocalUpTmp.copy(s2FocusPos).sub(earthMesh.position).normalize();
+        s2LocalSideTmp.set(0, 0, 1);
+        s2LocalEastTmp.crossVectors(s2LocalUpTmp, s2LocalSideTmp).normalize();
+        const satZoomT = Math.min(1, Math.max(0, s2SmoothSat));
+        dualS2CamDirTmp
+          .copy(s2LocalSideTmp)
+          .multiplyScalar(0.84)
+          .addScaledVector(s2LocalEastTmp, 0.36 + 0.14 * satZoomT)
+          .addScaledVector(s2LocalUpTmp, 0.34 - 0.14 * satZoomT)
+          .normalize();
+        const dualDist =
+          s2SmoothSat > 0.05
+            ? 34.0 - 14.0 * Math.min(1, s2SmoothSat)
+            : s2SmoothFairing > 0.05
+              ? 68.0
+              : 54.0;
+        dualStage2Cam.aspect = rightW / Math.max(1, fullH);
+        dualStage2Cam.updateProjectionMatrix();
+        dualStage2Cam.position.copy(s2FocusPos).addScaledVector(dualS2CamDirTmp, dualDist);
+        dualStage2Cam.up.copy(s2LocalUpTmp);
+        dualStage2Cam.lookAt(s2FocusPos);
+
+        // Hide Stage 1 LZ-1 trajectory overlays in the Stage 2 right pane
+        const pTrailD = trailLine.visible;
+        const pTipD = trailTipLine.visible;
+        const pPredD = predArcLine.visible;
+        const pPlanD = plannedTrajLine.visible;
+        const pImpD = impactRing.visible;
+        const pApoD = apogeeMarker.visible;
+        const pPerD = periapsisMarker.visible;
+        const pBcnD = orbitalBeacon.visible;
+        trailLine.visible = false;
+        trailTipLine.visible = false;
+        predArcLine.visible = false;
+        plannedTrajLine.visible = false;
+        impactRing.visible = false;
+        apogeeMarker.visible = false;
+        periapsisMarker.visible = false;
+        orbitalBeacon.visible = false;
+
+        applyAtmosphereForCamPos(dualStage2Cam.position);
+        renderer.setViewport(leftW, 0, rightW, fullH);
+        renderer.setScissor(leftW, 0, rightW, fullH);
+        renderer.render(scene, dualStage2Cam);
+
+        trailLine.visible = pTrailD;
+        trailTipLine.visible = pTipD;
+        predArcLine.visible = pPredD;
+        plannedTrajLine.visible = pPlanD;
+        impactRing.visible = pImpD;
+        apogeeMarker.visible = pApoD;
+        periapsisMarker.visible = pPerD;
+        orbitalBeacon.visible = pBcnD;
+
+        camera.aspect = fullW / Math.max(1, fullH);
+        camera.updateProjectionMatrix();
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, fullW, fullH);
+        applyAtmosphereForCamPos(camera.position);
+
+        if (apBadgeRef.current) apBadgeRef.current.style.display = "none";
+        if (peBadgeRef.current) peBadgeRef.current.style.display = "none";
+      } else {
+        renderer.setScissorTest(false);
+        renderer.setViewport(0, 0, fullW, fullH);
+        if (composer) {
+          composer.render();
+        } else {
+          renderer.render(scene, camera);
         }
-        projNodeTmp.copy(marker.position).project(camera);
-        if (
-          projNodeTmp.z < -1 ||
-          projNodeTmp.z > 1 ||
-          Math.abs(projNodeTmp.x) > 0.96 ||
-          Math.abs(projNodeTmp.y) > 0.94
-        ) {
-          el.style.display = "none";
-          return;
-        }
-        const sx = (projNodeTmp.x * 0.5 + 0.5) * fullW;
-        const sy = (-projNodeTmp.y * 0.5 + 0.5) * fullH;
-        el.style.display = "block";
-        el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 18).toFixed(1)}px, 0) translate(-50%, -100%)`;
-        el.textContent = `${prefix} ${(altM / 1000).toFixed(1)} km`;
-      };
-      updateOrbitalBadge(apBadgeRef.current, apogeeMarker, "Ap", apogeeLabelAltM);
-      updateOrbitalBadge(peBadgeRef.current, periapsisMarker, "Pe", periapsisLabelAltM);
+
+        // Project KSP-style 3D Ap / Pe orbital nodes onto crisp zero-re-render floating DOM badges
+        const updateOrbitalBadge = (
+          el: HTMLDivElement | null,
+          marker: THREE.Mesh,
+          prefix: string,
+          altM: number
+        ) => {
+          if (!el) return;
+          const camDist = camera.position.distanceTo(marker.position);
+          // Only show floating orbital Ap/Pe tags when zoomed out to orbital/high-alt scale
+          if (!marker.visible || camDist < 8_000) {
+            el.style.display = "none";
+            return;
+          }
+          projNodeTmp.copy(marker.position).project(camera);
+          if (
+            projNodeTmp.z < -1 ||
+            projNodeTmp.z > 1 ||
+            Math.abs(projNodeTmp.x) > 0.96 ||
+            Math.abs(projNodeTmp.y) > 0.94
+          ) {
+            el.style.display = "none";
+            return;
+          }
+          const sx = (projNodeTmp.x * 0.5 + 0.5) * fullW;
+          const sy = (-projNodeTmp.y * 0.5 + 0.5) * fullH;
+          el.style.display = "block";
+          el.style.transform = `translate3d(${sx.toFixed(1)}px, ${(sy - 18).toFixed(1)}px, 0) translate(-50%, -100%)`;
+          el.textContent = `${prefix} ${(altM / 1000).toFixed(1)} km`;
+        };
+        updateOrbitalBadge(apBadgeRef.current, apogeeMarker, "Ap", apogeeLabelAltM);
+        updateOrbitalBadge(peBadgeRef.current, periapsisMarker, "Pe", periapsisLabelAltM);
+      }
 
       // Render live 60 FPS 3D onboard Interstage / Belly / Upper Stage PiP cameras via WebGL scissor
       const needReplayPip =
@@ -3636,22 +3729,39 @@ export function BoosterViewport3D({
 
   const hasUpperStage = Boolean(telemetry?.upper_stage?.present);
   const isStage2Stream = activeStream === "stage2" && hasUpperStage;
+  const isDualStream = activeStream === "dual" && hasUpperStage;
   const uHdr = telemetry?.upper_stage;
-  const activeOrbitalAltM = isStage2Stream && uHdr ? uHdr.altitude_m : (telemetry?.pose.z ?? 0);
+  const activeOrbitalAltM =
+    (isStage2Stream || isDualStream) && uHdr ? uHdr.altitude_m : (telemetry?.pose.z ?? 0);
 
   // Compute live analytical Keplerian orbital elements whenever active stage exceeds 100 km
   let liveKeplerOrbit: TwoBodyOrbitPrediction | null = null;
   if (telemetry && activeOrbitalAltM > 100_000) {
+    const useS2ForKepler = (isStage2Stream || isDualStream) && Boolean(uHdr);
     const posK: [number, number, number] =
-      isStage2Stream && uHdr
+      useS2ForKepler && uHdr
         ? upperStageToThreeCoords(uHdr)
         : enuToThreeCurvedCoords(telemetry.pose.x, telemetry.pose.y, telemetry.pose.z);
     const velK: [number, number, number] =
-      isStage2Stream && uHdr
+      useS2ForKepler && uHdr
         ? [uHdr.vx ?? 0, uHdr.vz ?? 0, -(uHdr.vy ?? 0)]
         : [telemetry.velocity.vx, telemetry.velocity.vz, -telemetry.velocity.vy];
     liveKeplerOrbit = propagateTwoBodyOrbitThree(posK, velK, 36, -EARTH_RADIUS_M);
   }
+
+  const s1SpeedMps = telemetry
+    ? Math.hypot(telemetry.velocity.vx, telemetry.velocity.vy, telemetry.velocity.vz)
+    : 0;
+  const s2SpeedMps = uHdr ? Math.hypot(uHdr.vx, uHdr.vy, uHdr.vz) : 0;
+  const s1Burn = telemetry
+    ? getActiveMerlinEngines(
+        telemetry.propulsion.thrust_kn,
+        telemetry.propulsion.throttle,
+        telemetry.safety.propulsion_armed && !telemetry.safety.fts_active,
+        telemetry.propulsion.engine_config,
+        telemetry.propulsion.engine_out_index
+      )
+    : null;
 
   const xFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.x : (telemetry?.pose.x ?? 0));
   const yFmt = formatDistanceParts(isStage2Stream && uHdr ? uHdr.y : (telemetry?.pose.y ?? 0));
@@ -3675,7 +3785,11 @@ export function BoosterViewport3D({
         <div className="flex min-w-0 shrink-0 items-center gap-2">
           {leftHeaderControl}
           <h2 className="shrink-0 whitespace-nowrap text-[11px] font-bold uppercase tracking-wider text-neon">
-            {isStage2Stream ? "3D Orbital Twin" : "3D Booster Twin"}
+            {isDualStream
+              ? "Dual Stream S1+S2"
+              : isStage2Stream
+                ? "3D Orbital Twin"
+                : "3D Booster Twin"}
           </h2>
           {hasUpperStage && onSelectStream && (
             <div className="inline-flex shrink-0 items-center rounded-md border border-sapphire/55 bg-black/80 p-0.5 font-mono text-[9.5px] font-bold">
@@ -3683,12 +3797,12 @@ export function BoosterViewport3D({
                 type="button"
                 onClick={() => onSelectStream("stage1")}
                 className={`whitespace-nowrap rounded px-2 py-0.5 transition ${
-                  !isStage2Stream
+                  !isStage2Stream && !isDualStream
                     ? "bg-neon text-white shadow-[0_0_8px_rgba(31,81,255,0.5)]"
                     : "text-slate-300 hover:text-white"
                 }`}
               >
-                STAGE 1 · BOOSTER
+                STAGE 1
               </button>
               <button
                 type="button"
@@ -3699,7 +3813,19 @@ export function BoosterViewport3D({
                     : "text-fuchsia-200/80 hover:text-white"
                 }`}
               >
-                STAGE 2 · ORBIT 300 KM
+                STAGE 2 · LEO
+              </button>
+              <button
+                type="button"
+                onClick={() => onSelectStream("dual")}
+                title="SpaceX-style split-screen simultaneous Stage 1 RTLS + Stage 2 300 km LEO view"
+                className={`whitespace-nowrap rounded px-2 py-0.5 transition ${
+                  isDualStream
+                    ? "bg-sky-500 text-black shadow-[0_0_10px_rgba(56,189,248,0.6)]"
+                    : "text-sky-200/85 hover:text-white"
+                }`}
+              >
+                DUAL S1+S2
               </button>
             </div>
           )}
@@ -3767,21 +3893,105 @@ export function BoosterViewport3D({
           className="pointer-events-none absolute left-0 top-0 z-20 whitespace-nowrap rounded border border-emerald-400/80 bg-black/85 px-1.5 py-0.5 font-mono text-[9px] font-extrabold text-emerald-300 shadow-[0_0_10px_rgba(52,211,153,0.35)]"
         />
 
+        {/* SpaceX Split-Screen Center Divider & Dual Stage Mini-HUDs (`DUAL S1+S2`) */}
+        {isDualStream && telemetry && uHdr && (
+          <>
+            <div
+              className="pointer-events-none absolute inset-y-0 left-1/2 z-20 w-[2px] -translate-x-1/2"
+              style={{
+                background:
+                  "linear-gradient(to bottom, rgba(31,81,255,0.9), rgba(56,189,248,0.85), rgba(217,70,239,0.9))",
+                boxShadow: "0 0 12px rgba(56,189,248,0.45)",
+              }}
+            />
+
+            {/* Left Pane Mini-HUD: STAGE 1 BOOSTER RTLS */}
+            <div className="pointer-events-none absolute left-3 top-9 z-20 flex flex-col gap-1 rounded-lg border border-neon/60 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-neon shadow-[0_0_8px_#1F51FF]" />
+                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-white">
+                  STAGE 1 · BOOSTER RTLS
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 text-[9.5px] font-bold tabular-nums text-slate-200">
+                <span>
+                  SPD{" "}
+                  <span className="text-sky-300">
+                    {s1SpeedMps >= 1000
+                      ? `${(s1SpeedMps / 1000).toFixed(2)} km/s`
+                      : `${s1SpeedMps.toFixed(0)} m/s`}
+                  </span>
+                </span>
+                <span>
+                  AGL{" "}
+                  <span className="text-neon-bright">
+                    {formatDistanceParts(Math.max(0, telemetry.pose.agl_m)).text}
+                  </span>
+                </span>
+                <span className="text-amber-300">{s1Burn?.activeCount ?? 0}/9 M1D</span>
+              </div>
+            </div>
+
+            {/* Right Pane Mini-HUD: STAGE 2 300 KM LEO */}
+            <div className="pointer-events-none absolute left-[calc(50%+12px)] top-9 z-20 flex flex-col gap-1 rounded-lg border border-fuchsia-500/65 bg-black/75 px-2.5 py-1.5 font-mono backdrop-blur-sm">
+              <div className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-fuchsia-400 shadow-[0_0_8px_#e879f9]" />
+                <span className="text-[9.5px] font-extrabold uppercase tracking-[0.14em] text-white">
+                  STAGE 2 · 300 KM LEO
+                </span>
+              </div>
+              <div className="flex items-center gap-2.5 text-[9.5px] font-bold tabular-nums text-slate-200">
+                <span>
+                  SPD{" "}
+                  <span className="text-fuchsia-300">
+                    {s2SpeedMps >= 1000
+                      ? `${(s2SpeedMps / 1000).toFixed(2)} km/s`
+                      : `${s2SpeedMps.toFixed(0)} m/s`}
+                  </span>
+                </span>
+                <span>
+                  ALT{" "}
+                  <span className="text-sky-300">
+                    {formatDistanceParts(Math.max(0, uHdr.altitude_m)).text}
+                  </span>
+                </span>
+                <span className="text-emerald-300">
+                  {uHdr.solar_deploy_progress > 0.05
+                    ? `SOLAR ${(uHdr.solar_deploy_progress * 100).toFixed(0)}%`
+                    : uHdr.sat_deploy_progress > 0.05
+                      ? `SAT ${(uHdr.sat_deploy_progress * 100).toFixed(0)}%`
+                      : uHdr.fairing_sep_progress > 0.05 && uHdr.fairing_sep_progress < 0.98
+                        ? "FAIRING SEP"
+                        : uHdr.mvac_throttle > 0.02
+                          ? "MVAC 1/1"
+                          : uHdr.altitude_m > 290_000
+                            ? "SECO-1"
+                            : "STACKED"}
+                </span>
+              </div>
+            </div>
+          </>
+        )}
+
         {/* Live Keplerian Orbital Elements Card (> 100 km Kármán Line) */}
         {liveKeplerOrbit && (
           <div
-            className={`pointer-events-none absolute left-3 z-20 ${
-              showTelemetryOverlay
-                ? "bottom-[104px]"
-                : hideBottomLegend
-                  ? "top-9"
-                  : "top-3"
+            className={`pointer-events-none absolute z-20 ${
+              isDualStream
+                ? "left-[calc(50%+12px)] top-[92px]"
+                : showTelemetryOverlay
+                  ? "bottom-[104px] left-3"
+                  : hideBottomLegend
+                    ? "left-3 top-9"
+                    : "left-3 top-3"
             }`}
           >
             <OrbitalElementsCard
               orbit={liveKeplerOrbit}
               currentAltM={activeOrbitalAltM}
-              label={isStage2Stream ? "STAGE 2 ORBITAL ELEMENTS" : "ORBITAL ELEMENTS"}
+              label={
+                isStage2Stream || isDualStream ? "STAGE 2 ORBITAL ELEMENTS" : "ORBITAL ELEMENTS"
+              }
             />
           </div>
         )}
