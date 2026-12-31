@@ -202,6 +202,7 @@ class AeroThermalSchema(BaseModel):
     heat_flux_kwpm2: float
     tps_temp_k: float
     plasma_index: float
+    plasma_frequency_ghz: float = 0.0
     plasma_blackout: bool
     g_load_axial: float
     wind_enu_mps: list[float] = Field(default_factory=lambda: [0.0, 0.0, 0.0])

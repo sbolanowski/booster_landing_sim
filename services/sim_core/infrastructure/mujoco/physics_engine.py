@@ -30,6 +30,7 @@ from sim_core.domain.value_objects import (
     Vector3,
 )
 from sim_core.infrastructure.aero.aerodynamics import CompressibleBoosterAeroModel
+from sim_core.infrastructure.aero.aerothermal import AerothermalPlasmaModel
 from sim_core.infrastructure.aero.atmosphere import AtmosphereSample, UsStandardAtmosphere1976
 from sim_core.infrastructure.aero.propulsion import MassProperties, RocketPropulsionModel
 from sim_core.infrastructure.mujoco.environment_models import (
@@ -234,6 +235,11 @@ class MuJoCoPhysicsEngine:
             aero_config=config.atmosphere.aerodynamics,
             booster_config=config.booster,
         )
+        self._aerothermal_model = AerothermalPlasmaModel(
+            atp_config=config.atmosphere.aerothermal_plasma,
+            reference_area_m2=config.atmosphere.aerodynamics.reference_area_m2,
+            gamma=config.atmosphere.isa.heat_capacity_ratio_gamma,
+        )
         self._wind_model = DrydenWindModel(seed=config.mission.default_seed)
         self._slosh_model = FuelSloshModel()
         self._crush_core = CrushCoreLegModel()
@@ -272,6 +278,8 @@ class MuJoCoPhysicsEngine:
             self._wind_model.reset(seed)
             self._slosh_model.reset()
             self._crush_core.reset()
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
             self._rcs_thrusters = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             self._soot_index = 0.0
             self._slosh_offset_m = (0.0, 0.0)
@@ -280,7 +288,8 @@ class MuJoCoPhysicsEngine:
             self._ocean_deck_state = evaluate_asds_ocean_deck(
                 0.0, self._env_settings.sea_state, self._env_settings.target_pad
             )
-            self._tps_temp_k = self._config.atmosphere.aerothermal_plasma.tps_initial_temp_k
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
 
             mujoco.mj_resetData(self._model, self._data)
             self._data.xfrc_applied[:] = 0.0
@@ -402,6 +411,8 @@ class MuJoCoPhysicsEngine:
             self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
             self._slosh_model.reset()
             self._crush_core.reset()
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
             self._rcs_thrusters = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             self._soot_index = 0.0
             self._slosh_offset_m = (0.0, 0.0)
@@ -615,10 +626,7 @@ class MuJoCoPhysicsEngine:
         tuple[float, float, float],
         AtmosphereSample,
     ]:
-        """Evaluate US-76 ISA, 3D Dryden wind shear, C1 compressible Mach 0-7 aero & heating."""
-        aero_cfg = self._config.atmosphere.aerodynamics
-        atp_cfg = self._config.atmosphere.aerothermal_plasma
-
+        """Evaluate US-76 ISA, 3D Dryden wind shear, C1 compressible Mach 0-7 aero & plasma."""
         alt_m = max(0.0, state.pose.position.z)
         atm = self._atmosphere.sample(alt_m)
         rho = atm.density_kgpm3
@@ -678,63 +686,21 @@ class MuJoCoPhysicsEngine:
         )
         fin_torque_b = aero_eval.torque_body_nm
 
-        # Octaweb stagnation heating, reentry plasma & SRP carbon soot ONLY occur during
-        # tail-first atmospheric descent (engines pointing into oncoming hypersonic airflow).
-        is_tail_first_reentry = vel.z < -25.0 and aoa_retro_deg < 80.0
-
-        # Sutton-Graves stagnation convective heat flux (W/m^2 -> kW/m^2) with SRP attenuation
-        srp_factor = (
-            atp_cfg.srp_entry_burn_heat_attenuation
-            if (is_tail_first_reentry and self._throttle > 0.2 and mach > 2.0)
-            else 1.0
+        atp_eval = self._aerothermal_model.step(
+            altitude_m=alt_m,
+            air_density_kgpm3=rho,
+            ambient_temp_k=temp_k,
+            airspeed_mps=speed,
+            mach=mach,
+            vz_mps=vel.z,
+            aoa_retro_deg=aoa_retro_deg,
+            throttle=self._throttle,
+            dt=dt,
         )
-        raw_q_dot_wpm2 = (
-            atp_cfg.sutton_graves_k
-            * math.sqrt(rho / atp_cfg.effective_blunt_radius_m)
-            * (speed**3)
-            * srp_factor
-        )
-        q_dot_wpm2 = raw_q_dot_wpm2 if is_tail_first_reentry else raw_q_dot_wpm2 * 0.05
-        q_dot_kwpm2 = q_dot_wpm2 * 1e-3
+        self._tps_temp_k = atp_eval.tps_temp_k
+        self._soot_index = atp_eval.soot_index
 
-        # Lumped octaweb TPS thermal balance with Stefan-Boltzmann radiative cooling
-        rad_cooling_wpm2 = (
-            atp_cfg.tps_emissivity
-            * _STEFAN_BOLTZMANN
-            * max(0.0, self._tps_temp_k**4 - temp_k**4)
-        )
-        net_heat_w = (q_dot_wpm2 - rad_cooling_wpm2) * aero_cfg.reference_area_m2
-        self._tps_temp_k = max(
-            temp_k,
-            self._tps_temp_k + (net_heat_w / atp_cfg.tps_thermal_mass_j_pk) * dt,
-        )
-
-        # Progressive carbon soot accumulation on lower fuselage from Entry Burn & reentry heating
-        if dt > 0.0 and is_tail_first_reentry:
-            heat_soot_rate = max(0.0, (q_dot_kwpm2 - 15.0) / 420.0) * 0.045
-            srp_soot_rate = (
-                0.042 * self._throttle if (self._throttle > 0.15 and mach > 1.15) else 0.0
-            )
-            self._soot_index = min(1.0, self._soot_index + (heat_soot_rate + srp_soot_rate) * dt)
-
-        # Prandtl-Glauert Mach 1.0 transonic vapor cone intensity in humid lower atmosphere (<18 km)
-        pg_mach = math.exp(-0.5 * ((mach - 1.0) / 0.055) ** 2)
-        pg_alt = math.exp(-alt_m / 7500.0) if alt_m < 18_000.0 else 0.0
-        pg_index = pg_mach * pg_alt
-        if pg_index < 0.025:
-            pg_index = 0.0
-
-        # Normalized ionized plasma sheath index & RF/GPS blackout threshold (reentry only!)
-        if not is_tail_first_reentry or q_dot_kwpm2 <= atp_cfg.plasma_onset_heat_flux_kwpm2:
-            plasma_idx = 0.0
-        else:
-            span = atp_cfg.plasma_full_sheath_heat_flux_kwpm2 - atp_cfg.plasma_onset_heat_flux_kwpm2
-            plasma_idx = min(1.0, (q_dot_kwpm2 - atp_cfg.plasma_onset_heat_flux_kwpm2) / span)
-
-        plasma_blackout = plasma_idx >= 0.45
-        total_mass = self._propulsion_model.compute_mass_properties(
-            self._propellant_kg
-        ).total_mass_kg
+        total_mass = mp.total_mass_kg
         g_load = (
             (self._filtered_thrust_n + drag_mag_n)
             / (total_mass * self._config.booster.propulsion.standard_gravity_mps2)
@@ -749,15 +715,16 @@ class MuJoCoPhysicsEngine:
                 air_density_kgpm3=round(rho, 5),
                 aoa_retro_deg=round(aoa_retro_deg, 2),
                 aero_drag_kn=round(drag_mag_n * 1e-3, 3),
-                heat_flux_kwpm2=round(q_dot_kwpm2, 3),
-                tps_temp_k=round(self._tps_temp_k, 2),
-                plasma_index=round(plasma_idx, 4),
-                plasma_blackout=plasma_blackout,
+                heat_flux_kwpm2=round(atp_eval.heat_flux_kwpm2, 3),
+                tps_temp_k=round(atp_eval.tps_temp_k, 2),
+                plasma_index=round(atp_eval.plasma_index, 4),
+                plasma_frequency_ghz=round(atp_eval.plasma_frequency_ghz, 4),
+                plasma_blackout=atp_eval.plasma_blackout,
                 g_load_axial=round(g_load, 3),
                 wind_enu_mps=(round(wind_enu[0], 2), round(wind_enu[1], 2), round(wind_enu[2], 2)),
                 wind_gust_mps=round(wind_gust_mps, 2),
-                soot_index=round(self._soot_index, 4),
-                prandtl_glauert_index=round(min(1.0, pg_index), 4),
+                soot_index=round(atp_eval.soot_index, 4),
+                prandtl_glauert_index=round(atp_eval.prandtl_glauert_index, 4),
             ),
             drag_w,
             fin_torque_b,

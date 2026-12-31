@@ -153,6 +153,7 @@ export interface AeroThermalData {
   heat_flux_kwpm2: number;
   tps_temp_k: number;
   plasma_index: number;
+  plasma_frequency_ghz?: number;
   plasma_blackout: boolean;
   g_load_axial: number;
   wind_enu_mps?: [number, number, number] | number[];
@@ -408,6 +409,7 @@ export interface ReplayRow {
   heat_flux_kwpm2?: number;
   tps_temp_k?: number;
   plasma_index?: number;
+  plasma_frequency_ghz?: number;
   plasma_blackout?: boolean;
   g_load_axial?: number;
   wind_e_mps?: number;
@@ -577,6 +579,7 @@ export function replayRowToTelemetryFrame(runId: string, row: ReplayRow): Teleme
       heat_flux_kwpm2: row.heat_flux_kwpm2 ?? 0,
       tps_temp_k: row.tps_temp_k ?? 293.15,
       plasma_index: row.plasma_index ?? 0,
+      plasma_frequency_ghz: row.plasma_frequency_ghz ?? 0,
       plasma_blackout: row.plasma_blackout ?? false,
       g_load_axial: row.g_load_axial ?? 1.0,
       wind_enu_mps: [row.wind_e_mps ?? 0, row.wind_n_mps ?? 0, row.wind_u_mps ?? 0],

@@ -139,6 +139,10 @@ class SimulationRuntime:
         self._prev_vision_locked: bool = False
         self._prev_propellant_low: bool = False
         self._prev_propellant_depleted: bool = False
+        self._prev_plasma_blackout: bool = False
+        self._prev_tps_overheat: bool = False
+        self._running_max_q_kpa: float = 0.0
+        self._max_q_reported: bool = False
 
         self._latest_telemetry: TelemetrySnapshot | None = None
         self._latest_cameras: CameraBundle | None = None
@@ -960,6 +964,10 @@ class SimulationRuntime:
             self._prev_vision_locked = False
             self._prev_propellant_low = False
             self._prev_propellant_depleted = False
+            self._prev_plasma_blackout = False
+            self._prev_tps_overheat = False
+            self._running_max_q_kpa = 0.0
+            self._max_q_reported = False
             if auto_record:
                 self._start_recording_internal(sim_time_s=0.0)
                 self._recorder.record_event(
@@ -991,6 +999,10 @@ class SimulationRuntime:
             self._prev_vision_locked = False
             self._prev_propellant_low = False
             self._prev_propellant_depleted = False
+            self._prev_plasma_blackout = False
+            self._prev_tps_overheat = False
+            self._running_max_q_kpa = 0.0
+            self._max_q_reported = False
             self._publish_initial_state(include_cameras=False)
 
         if pending_rec is not None:
@@ -1212,3 +1224,89 @@ class SimulationRuntime:
                 )
             )
         self._prev_vision_locked = vision_locked
+
+        # Aerothermal & Plasma Sheath audit events (Phase 1)
+        aero = snapshot.aerothermal
+        if aero.dynamic_pressure_kpa > self._running_max_q_kpa:
+            self._running_max_q_kpa = aero.dynamic_pressure_kpa
+        elif (
+            not self._max_q_reported
+            and self._running_max_q_kpa >= 5.0
+            and aero.dynamic_pressure_kpa < 0.95 * self._running_max_q_kpa
+        ):
+            self._max_q_reported = True
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=snapshot.sim_time_s,
+                    wall_time_ms=snapshot.wall_time_ms,
+                    event_type=EventType.MAX_Q_REACHED,
+                    message=(
+                        f"Max-Q aerodynamic peak passed: "
+                        f"{self._running_max_q_kpa:.1f} kPa at Mach {aero.mach:.2f}."
+                    ),
+                    payload={
+                        "max_q_kpa": round(self._running_max_q_kpa, 2),
+                        "mach": round(aero.mach, 2),
+                        "altitude_m": round(snapshot.booster.pose.position.z, 1),
+                    },
+                )
+            )
+
+        blackout = aero.plasma_blackout
+        if blackout and not self._prev_plasma_blackout:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=snapshot.sim_time_s,
+                    wall_time_ms=snapshot.wall_time_ms,
+                    event_type=EventType.PLASMA_BLACKOUT_ENTERED,
+                    message=(
+                        f"RF/GPS blackout entered: f_p={aero.plasma_frequency_ghz:.2f} GHz "
+                        f">= 1.58 GHz at Mach {aero.mach:.2f}."
+                    ),
+                    payload={
+                        "plasma_frequency_ghz": round(aero.plasma_frequency_ghz, 3),
+                        "mach": round(aero.mach, 2),
+                        "altitude_m": round(snapshot.booster.pose.position.z, 1),
+                        "heat_flux_kwpm2": round(aero.heat_flux_kwpm2, 2),
+                    },
+                )
+            )
+        elif not blackout and self._prev_plasma_blackout:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=snapshot.sim_time_s,
+                    wall_time_ms=snapshot.wall_time_ms,
+                    event_type=EventType.PLASMA_BLACKOUT_CLEARED,
+                    message=(
+                        f"RF/GPS blackout cleared: f_p={aero.plasma_frequency_ghz:.2f} GHz "
+                        f"at Mach {aero.mach:.2f}."
+                    ),
+                    payload={
+                        "plasma_frequency_ghz": round(aero.plasma_frequency_ghz, 3),
+                        "mach": round(aero.mach, 2),
+                        "altitude_m": round(snapshot.booster.pose.position.z, 1),
+                    },
+                )
+            )
+        self._prev_plasma_blackout = blackout
+
+        tps_warn_threshold = self._config.atmosphere.aerothermal_plasma.tps_max_safe_temp_k * 0.85
+        tps_overheat = aero.tps_temp_k >= tps_warn_threshold
+        if tps_overheat and not self._prev_tps_overheat:
+            self._recorder.record_event(
+                AuditEvent(
+                    sim_time_s=snapshot.sim_time_s,
+                    wall_time_ms=snapshot.wall_time_ms,
+                    event_type=EventType.TPS_OVERHEAT_WARNING,
+                    message=(
+                        f"Octaweb TPS temperature exceeded warning threshold: "
+                        f"{aero.tps_temp_k:.0f} K."
+                    ),
+                    payload={
+                        "tps_temp_k": round(aero.tps_temp_k, 1),
+                        "warning_threshold_k": round(tps_warn_threshold, 1),
+                        "heat_flux_kwpm2": round(aero.heat_flux_kwpm2, 2),
+                    },
+                )
+            )
+        self._prev_tps_overheat = tps_overheat
