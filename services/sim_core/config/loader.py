@@ -25,6 +25,7 @@ from sim_core.config.models import (
     AeroThermalPlasmaConfig,
     AppConfig,
     AtmosphereConfig,
+    AtmosphereLayerConfig,
     AvionicsBusConfig,
     BoosterConfig,
     BoosterControlSurfacesConfig,
@@ -328,6 +329,24 @@ def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
     aero_raw = _require_section(raw, "aerodynamics", "atmosphere")
     atp_raw = _require_section(raw, "aerothermal_plasma", "atmosphere")
 
+    layers_raw = _require_field(isa_raw, "layers", "atmosphere.isa_reference")
+    if not isinstance(layers_raw, list | tuple) or len(layers_raw) == 0:
+        raise ConfigurationError("atmosphere.isa_reference.layers must be a non-empty list.")
+    layers: list[AtmosphereLayerConfig] = []
+    for idx, layer_item in enumerate(layers_raw):
+        if not isinstance(layer_item, dict):
+            raise ConfigurationError(
+                f"atmosphere.isa_reference.layers[{idx}] must be a YAML mapping."
+            )
+        src = f"atmosphere.isa_reference.layers[{idx}]"
+        layers.append(
+            AtmosphereLayerConfig(
+                name=str(_require_field(layer_item, "name", src)),
+                base_geopotential_m=float(_require_field(layer_item, "base_geopotential_m", src)),
+                lapse_rate_kpm=float(_require_field(layer_item, "lapse_rate_kpm", src)),
+            )
+        )
+
     return AtmosphereConfig(
         isa=IsaReferenceConfig(
             sea_level_pressure_pa=float(
@@ -351,6 +370,24 @@ def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
             earth_mean_radius_m=float(
                 _require_field(isa_raw, "earth_mean_radius_m", "atmosphere.isa_reference")
             ),
+            standard_gravity_mps2=float(
+                _require_field(isa_raw, "standard_gravity_mps2", "atmosphere.isa_reference")
+            ),
+            geopotential_earth_radius_m=float(
+                _require_field(
+                    isa_raw, "geopotential_earth_radius_m", "atmosphere.isa_reference"
+                )
+            ),
+            sutherland_beta_kg_m_s_k05=float(
+                _require_field(isa_raw, "sutherland_beta_kg_m_s_k05", "atmosphere.isa_reference")
+            ),
+            sutherland_temp_k=float(
+                _require_field(isa_raw, "sutherland_temp_k", "atmosphere.isa_reference")
+            ),
+            max_standard_altitude_m=float(
+                _require_field(isa_raw, "max_standard_altitude_m", "atmosphere.isa_reference")
+            ),
+            layers=tuple(layers),
         ),
         aerodynamics=AeroCoefficientsConfig(
             reference_area_m2=float(

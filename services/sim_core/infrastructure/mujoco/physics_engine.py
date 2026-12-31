@@ -29,6 +29,7 @@ from sim_core.domain.value_objects import (
     Twist3D,
     Vector3,
 )
+from sim_core.infrastructure.aero.atmosphere import AtmosphereSample, UsStandardAtmosphere1976
 from sim_core.infrastructure.mujoco.environment_models import (
     ASDS_OCISLY_CENTER_X_M,
     ASDS_OCISLY_CENTER_Y_M,
@@ -211,6 +212,7 @@ class MuJoCoPhysicsEngine:
         self._engine_config: int = 1
         self._engine_out_index: int | None = None
         self._env_settings = EnvironmentSettings()
+        self._atmosphere = UsStandardAtmosphere1976(config.atmosphere.isa)
         self._wind_model = DrydenWindModel(seed=config.mission.default_seed)
         self._slosh_model = FuelSloshModel()
         self._crush_core = CrushCoreLegModel()
@@ -457,7 +459,7 @@ class MuJoCoPhysicsEngine:
             self._env_settings.sea_state,
             self._env_settings.target_pad,
         )
-        aero_snapshot, aero_force_w, grid_fin_torque_b = (
+        aero_snapshot, aero_force_w, grid_fin_torque_b, atm = (
             self._compute_aero_and_plasma_unlocked(state, dt)
         )
         self._latest_aero = aero_snapshot
@@ -494,8 +496,14 @@ class MuJoCoPhysicsEngine:
                 command=command,
                 aero_force_w=aero_force_w,
                 grid_fin_torque_b=grid_fin_torque_b,
+                atm=atm,
                 dt=dt,
             )
+
+        # Apply exact inverse-square planetary gravity relief (MuJoCo uses constant -g0 along Z)
+        g_relief = self._atmosphere.standard_gravity_mps2 - atm.gravity_mps2
+        if g_relief > 0.0:
+            wrench[2] += float(self._model.body_mass[self._booster_body_id]) * g_relief
 
         contact_wrench = self._compute_deck_and_crush_core_wrench_unlocked(state)
         wrench += contact_wrench
@@ -583,19 +591,22 @@ class MuJoCoPhysicsEngine:
 
     def _compute_aero_and_plasma_unlocked(
         self, state: BoosterState, dt: float
-    ) -> tuple[AeroThermalTelemetry, tuple[float, float, float], tuple[float, float, float]]:
-        """Evaluate ISA density, 3D Dryden wind shear, Grid-Fin aero torques, heating & soot."""
-        isa = self._config.atmosphere.isa
+    ) -> tuple[
+        AeroThermalTelemetry,
+        tuple[float, float, float],
+        tuple[float, float, float],
+        AtmosphereSample,
+    ]:
+        """Evaluate 1976 US-76 ISA, 3D Dryden wind shear, Grid-Fin aero torques, heating & soot."""
         aero_cfg = self._config.atmosphere.aerodynamics
         atp_cfg = self._config.atmosphere.aerothermal_plasma
         surf_cfg = self._config.booster.surfaces
 
         alt_m = max(0.0, state.pose.position.z)
-        rho = isa.sea_level_density_kgpm3 * math.exp(-alt_m / isa.scale_height_m)
-        temp_k = max(216.65, isa.sea_level_temperature_k - 0.0065 * min(11000.0, alt_m))
-        sound_speed = math.sqrt(
-            isa.heat_capacity_ratio_gamma * isa.specific_gas_constant_j_pkgk * temp_k
-        )
+        atm = self._atmosphere.sample(alt_m)
+        rho = atm.density_kgpm3
+        temp_k = atm.temperature_k
+        sound_speed = atm.speed_of_sound_mps
 
         vel = state.twist.linear
         # 3D altitude-layered wind shear (0-15 km) + MIL-F-8785C Dryden turbulence & gusts
@@ -756,13 +767,14 @@ class MuJoCoPhysicsEngine:
             ),
             drag_w,
             fin_torque_b,
+            atm,
         )
 
     def _evaluate_aerothermal_unlocked(
         self, state: BoosterState, dt: float
     ) -> AeroThermalTelemetry:
         """Read initial aerothermal snapshot without mutating thermal history."""
-        snap, _, _ = self._compute_aero_and_plasma_unlocked(state, dt)
+        snap, _, _, _ = self._compute_aero_and_plasma_unlocked(state, dt)
         return snap
 
     def _active_engine_set_unlocked(self) -> set[int]:
@@ -783,17 +795,18 @@ class MuJoCoPhysicsEngine:
         command: BoosterCommand,
         aero_force_w: tuple[float, float, float],
         grid_fin_torque_b: tuple[float, float, float],
+        atm: AtmosphereSample,
         dt: float,
     ) -> tuple[np.ndarray, float]:
         """Compute 1/3/9 Merlin TVC thrust, engine-out asymmetry, sloshing, Grid Fins & N2 RCS."""
         tb = self._config.simulation.testbench_control
         prop_cfg = self._config.booster.propulsion
         surf_cfg = self._config.booster.surfaces
-        isa_cfg = self._config.atmosphere.isa
 
         total_mass = self._sync_mass_properties_unlocked()
-        alt_m = max(0.0, state.pose.position.z)
-        pressure_ratio = math.exp(-alt_m / isa_cfg.scale_height_m)
+        pressure_ratio = max(
+            0.0, min(1.0, atm.pressure_pa / self._atmosphere.sea_level_pressure_pa)
+        )
         single_max_thrust_n = prop_cfg.max_thrust_vac_n - pressure_ratio * (
             prop_cfg.max_thrust_vac_n - prop_cfg.max_thrust_sl_n
         )

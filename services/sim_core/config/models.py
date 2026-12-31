@@ -311,8 +311,35 @@ class BoosterConfig:
 
 
 @dataclass(frozen=True)
+class AtmosphereLayerConfig:
+    """Single geopotential layer of the 1976 US Standard Atmosphere."""
+
+    name: str
+    base_geopotential_m: float
+    lapse_rate_kpm: float
+
+    def __post_init__(self) -> None:
+        """Validate layer name and base geopotential altitude."""
+        if not self.name:
+            raise ConfigurationError("atmosphere layer name must be non-empty.")
+        if self.base_geopotential_m < 0.0:
+            raise ConfigurationError("atmosphere layer base_geopotential_m must be >= 0.")
+
+
+_DEFAULT_US76_LAYERS: tuple[AtmosphereLayerConfig, ...] = (
+    AtmosphereLayerConfig("troposphere", 0.0, -0.0065),
+    AtmosphereLayerConfig("tropopause", 11000.0, 0.0),
+    AtmosphereLayerConfig("stratosphere_lower", 20000.0, 0.0010),
+    AtmosphereLayerConfig("stratosphere_upper", 32000.0, 0.0028),
+    AtmosphereLayerConfig("stratopause", 47000.0, 0.0),
+    AtmosphereLayerConfig("mesosphere_lower", 51000.0, -0.0028),
+    AtmosphereLayerConfig("mesosphere_upper", 71000.0, -0.0020),
+)
+
+
+@dataclass(frozen=True)
 class IsaReferenceConfig:
-    """1976 US Standard Atmosphere reference constants."""
+    """1976 US Standard Atmosphere reference constants and 7-layer lapse profile."""
 
     sea_level_pressure_pa: float
     sea_level_temperature_k: float
@@ -321,16 +348,32 @@ class IsaReferenceConfig:
     specific_gas_constant_j_pkgk: float
     heat_capacity_ratio_gamma: float
     earth_mean_radius_m: float
+    standard_gravity_mps2: float = 9.80665
+    geopotential_earth_radius_m: float = 6356766.0
+    sutherland_beta_kg_m_s_k05: float = 1.458e-6
+    sutherland_temp_k: float = 110.4
+    max_standard_altitude_m: float = 86000.0
+    layers: tuple[AtmosphereLayerConfig, ...] = _DEFAULT_US76_LAYERS
 
     def __post_init__(self) -> None:
-        """Validate atmospheric gas constants."""
+        """Validate atmospheric gas constants and layer monotonicity."""
         if (
             self.sea_level_pressure_pa <= 0.0
             or self.sea_level_temperature_k <= 0.0
             or self.sea_level_density_kgpm3 <= 0.0
             or self.scale_height_m <= 0.0
+            or self.standard_gravity_mps2 <= 0.0
+            or self.geopotential_earth_radius_m <= 0.0
+            or self.max_standard_altitude_m <= 0.0
         ):
             raise ConfigurationError("ISA reference sea-level constants must be positive.")
+        if not self.layers or self.layers[0].base_geopotential_m != 0.0:
+            raise ConfigurationError("ISA layers must be non-empty and start at 0.0 m.")
+        for idx in range(1, len(self.layers)):
+            if self.layers[idx].base_geopotential_m <= self.layers[idx - 1].base_geopotential_m:
+                raise ConfigurationError(
+                    "ISA layer base_geopotential_m values must be strictly increasing."
+                )
 
 
 @dataclass(frozen=True)
