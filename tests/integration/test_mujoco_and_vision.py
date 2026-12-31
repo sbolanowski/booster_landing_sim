@@ -49,7 +49,7 @@ def test_booster_stands_on_four_legs_climbs_with_tvc_and_locks_multiscale_lz1_pa
         assert len(inter_jpeg) > 1000
 
         # Ignite Merlin engine at 70% direct throttle and climb ~32 m above LZ-1
-        for _ in range(round(3.6 / dt)):
+        for _ in range(round(3.2 / dt)):
             engine.step(BoosterCommand(throttle_cmd=0.70), propulsion_disabled=False)
         for _ in range(round(0.8 / dt)):
             engine.step(BoosterCommand(throttle_cmd=0.48), propulsion_disabled=False)

@@ -29,6 +29,7 @@ from sim_core.domain.value_objects import (
     Twist3D,
     Vector3,
 )
+from sim_core.infrastructure.aero.aerodynamics import CompressibleBoosterAeroModel
 from sim_core.infrastructure.aero.atmosphere import AtmosphereSample, UsStandardAtmosphere1976
 from sim_core.infrastructure.aero.propulsion import MassProperties, RocketPropulsionModel
 from sim_core.infrastructure.mujoco.environment_models import (
@@ -137,6 +138,7 @@ class MuJoCoPhysicsEngine:
         self._inertia_buf = np.zeros(3, dtype=np.float64)
         self._accel_w_buf = np.zeros(3, dtype=np.float64)
         self._tau_b_buf = np.zeros(3, dtype=np.float64)
+        self._force_b_buf = np.zeros(3, dtype=np.float64)
         self._vel_air_b_buf = np.zeros(3, dtype=np.float64)
         self._last_plume_alpha: float = -1.0
         self._surface_geom_ids = frozenset(
@@ -227,6 +229,10 @@ class MuJoCoPhysicsEngine:
         self._propulsion_model = RocketPropulsionModel(
             booster_config=config.booster,
             sea_level_pressure_pa=config.atmosphere.isa.sea_level_pressure_pa,
+        )
+        self._aero_model = CompressibleBoosterAeroModel(
+            aero_config=config.atmosphere.aerodynamics,
+            booster_config=config.booster,
         )
         self._wind_model = DrydenWindModel(seed=config.mission.default_seed)
         self._slosh_model = FuelSloshModel()
@@ -609,10 +615,9 @@ class MuJoCoPhysicsEngine:
         tuple[float, float, float],
         AtmosphereSample,
     ]:
-        """Evaluate 1976 US-76 ISA, 3D Dryden wind shear, Grid-Fin aero torques, heating & soot."""
+        """Evaluate US-76 ISA, 3D Dryden wind shear, C1 compressible Mach 0-7 aero & heating."""
         aero_cfg = self._config.atmosphere.aerodynamics
         atp_cfg = self._config.atmosphere.aerothermal_plasma
-        surf_cfg = self._config.booster.surfaces
 
         alt_m = max(0.0, state.pose.position.z)
         atm = self._atmosphere.sample(alt_m)
@@ -621,6 +626,7 @@ class MuJoCoPhysicsEngine:
         sound_speed = atm.speed_of_sound_mps
 
         vel = state.twist.linear
+        ang_b = state.twist.angular
         # 3D altitude-layered wind shear (0-15 km) + MIL-F-8785C Dryden turbulence & gusts
         wind_enu, wind_gust_mps = self._wind_model.step(
             alt_m=alt_m,
@@ -629,74 +635,48 @@ class MuJoCoPhysicsEngine:
             settings=self._env_settings,
         )
         # Only expose full wind force once airborne so stationary booster on pad doesn't slide.
-        # Single-vehicle 200 Hz Live ticks stay in direct Python/NumPy (1.14 us/step vs 1.77 us
-        # ctypes marshaling); the C++20 parallel engine is reserved for vectorized RL/Monte Carlo batches.
         wind_scale = 1.0 if state.agl_m > 0.6 else 0.0
         v_air_x = vel.x - wind_enu[0] * wind_scale
         v_air_y = vel.y - wind_enu[1] * wind_scale
         v_air_z = vel.z - wind_enu[2] * wind_scale
         speed = math.sqrt(v_air_x * v_air_x + v_air_y * v_air_y + v_air_z * v_air_z)
-        mach = speed / sound_speed if sound_speed > 0.0 else 0.0
-        q_pa = 0.5 * rho * speed * speed
 
-        if mach < 0.85:
-            cd = aero_cfg.subsonic_axial_cd
-        elif mach < 1.30:
-            blend = (mach - 0.85) / 0.45
-            cd = aero_cfg.subsonic_axial_cd + blend * (
-                aero_cfg.transonic_peak_axial_cd - aero_cfg.subsonic_axial_cd
-            )
-        else:
-            cd = aero_cfg.supersonic_axial_cd
+        rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
+        self._vel_air_b_buf[0] = v_air_x
+        self._vel_air_b_buf[1] = v_air_y
+        self._vel_air_b_buf[2] = v_air_z
+        v_air_b = rot_mat.T @ self._vel_air_b_buf
 
-        drag_mag_n = q_pa * cd * aero_cfg.reference_area_m2
-        fin_torque_b = (0.0, 0.0, 0.0)
-        if speed > 1e-4:
-            inv_spd = -drag_mag_n / speed
-            drag_w = (v_air_x * inv_spd, v_air_y * inv_spd, v_air_z * inv_spd)
-            rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-            body_z_w = rot_mat[:, 2]
-            retro_dot = -(
-                float(body_z_w[0]) * v_air_x
-                + float(body_z_w[1]) * v_air_y
-                + float(body_z_w[2]) * v_air_z
-            ) / speed
-            aoa_retro_deg = math.acos(max(-1.0, min(1.0, retro_dot))) * _RADIANS_TO_DEGREES
+        mp = self._propulsion_model.compute_mass_properties(self._propellant_kg)
+        aero_eval = self._aero_model.evaluate(
+            vel_air_body_mps=(float(v_air_b[0]), float(v_air_b[1]), float(v_air_b[2])),
+            ang_vel_body_radps=(ang_b.x, ang_b.y, ang_b.z),
+            air_density_kgpm3=rho,
+            speed_of_sound_mps=sound_speed,
+            com_z_from_base_m=mp.com_z_from_base_m,
+            grid_fins_rad=(
+                self._grid_fins_rad[0],
+                self._grid_fins_rad[1],
+                self._grid_fins_rad[2],
+                self._grid_fins_rad[3],
+            ),
+            grid_fins_progress=self._fins_progress,
+        )
+        mach = aero_eval.mach
+        q_pa = aero_eval.dynamic_pressure_pa
+        aoa_retro_deg = aero_eval.aoa_retro_deg
+        drag_mag_n = aero_eval.total_aero_force_mag_n
 
-            # Real 4-Grid-Fin aerodynamic lift & pitch/yaw/roll control moments as a function of
-            # dynamic pressure q, AoA, fin deflection, and deployment progress.
-            if self._fins_progress > 0.05 and q_pa > 15.0:
-                self._vel_air_b_buf[0] = v_air_x
-                self._vel_air_b_buf[1] = v_air_y
-                self._vel_air_b_buf[2] = v_air_z
-                v_air_b = rot_mat.T @ self._vel_air_b_buf
-                fin_area_m2 = surf_cfg.grid_fin_span_m * surf_cfg.grid_fin_chord_m
-                cl_alpha = 2.4 if mach < 0.9 else (3.1 if mach < 1.35 else 1.85)
-                lever_z = surf_cfg.grid_fin_z_from_com_m
-                lever_r = self._config.booster.geometry.fuselage_radius_m + 0.5 * surf_cfg.grid_fin_span_m
-                q_eff = min(q_pa, 95_000.0) * fin_area_m2 * cl_alpha * self._fins_progress
-
-                # Passive weathercock restoring moment from body crossflow on upper grid fins
-                aoa_x = math.atan2(float(v_air_b[0]), max(8.0, abs(float(v_air_b[2]))))
-                aoa_y = math.atan2(float(v_air_b[1]), max(8.0, abs(float(v_air_b[2]))))
-                # Active differential fin deflections (+X/+Y/-X/-Y) generate pitch/roll/yaw torque
-                diff_roll_fin = 0.5 * (self._grid_fins_rad[0] - self._grid_fins_rad[2])
-                diff_pitch_fin = 0.5 * (self._grid_fins_rad[1] - self._grid_fins_rad[3])
-                common_yaw_fin = 0.25 * sum(self._grid_fins_rad)
-
-                tau_fin_roll_b = max(
-                    -480_000.0, min(480_000.0, q_eff * lever_z * (diff_roll_fin - 0.18 * aoa_y))
-                )
-                tau_fin_pitch_b = max(
-                    -480_000.0, min(480_000.0, q_eff * lever_z * (diff_pitch_fin + 0.18 * aoa_x))
-                )
-                tau_fin_yaw_b = max(
-                    -180_000.0, min(180_000.0, q_eff * lever_r * 4.0 * common_yaw_fin)
-                )
-                fin_torque_b = (tau_fin_roll_b, tau_fin_pitch_b, tau_fin_yaw_b)
-        else:
-            drag_w = (0.0, 0.0, 0.0)
-            aoa_retro_deg = 0.0
+        self._force_b_buf[0] = aero_eval.force_body_n[0]
+        self._force_b_buf[1] = aero_eval.force_body_n[1]
+        self._force_b_buf[2] = aero_eval.force_body_n[2]
+        aero_force_w_arr = rot_mat @ self._force_b_buf
+        drag_w = (
+            float(aero_force_w_arr[0]),
+            float(aero_force_w_arr[1]),
+            float(aero_force_w_arr[2]),
+        )
+        fin_torque_b = aero_eval.torque_body_nm
 
         # Octaweb stagnation heating, reentry plasma & SRP carbon soot ONLY occur during
         # tail-first atmospheric descent (engines pointing into oncoming hypersonic airflow).
@@ -1078,11 +1058,18 @@ class MuJoCoPhysicsEngine:
                 round(max(0.0, -rcs_roll_norm) if abs(rcs_roll_norm) > 0.04 else 0.0, 3),
             ]
 
-        tau_roll_b = tau_roll_cmd + 0.15 * grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
-        tau_pitch_b = (
-            tau_pitch_cmd + 0.15 * grid_fin_torque_b[1] + slosh_torque_b[1] + eng_out_tau_y
+        # Apply full physical aerodynamic torque (shifting CP-CoM moment, aero damping, 4 grid fins)
+        aero_tau_gain = 0.35 if self._config.mission.testbench_hover_assist else 1.0
+        tau_roll_b = (
+            tau_roll_cmd + aero_tau_gain * grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
         )
-        tau_yaw_b = tau_yaw_cmd + 0.15 * grid_fin_torque_b[2]
+        tau_pitch_b = (
+            tau_pitch_cmd
+            + aero_tau_gain * grid_fin_torque_b[1]
+            + slosh_torque_b[1]
+            + eng_out_tau_y
+        )
+        tau_yaw_b = tau_yaw_cmd + aero_tau_gain * grid_fin_torque_b[2]
 
         fx_w = (
             self._filtered_thrust_n * float(body_z_world[0])
