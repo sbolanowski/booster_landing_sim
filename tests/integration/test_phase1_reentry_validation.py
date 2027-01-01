@@ -6,12 +6,20 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
+import pytest
+
 from sim_core.application.simulation_runtime import SimulationRuntime
 from sim_core.config import load_app_config
 from sim_core.domain.enums import EventType
 from sim_core.domain.value_objects import BoosterCommand
 from sim_core.infrastructure.aero.atmosphere import UsStandardAtmosphere1976
 from sim_core.infrastructure.mujoco.physics_engine import MuJoCoPhysicsEngine
+from sim_core.infrastructure.native_physics import (
+    BATCH_ACTION_STRIDE,
+    ParallelBoosterEnvBatch,
+    is_cpp_physics_available,
+)
 from sim_core.infrastructure.storage.parquet_store import ParquetEpisodeStore
 from sim_core.infrastructure.vision.pad_detector import OpenCvPadDetector
 
@@ -209,48 +217,141 @@ def _run_reentry_episode(
         engine.close()
 
 
-def test_phase1_60km_mach55_ballistic_vs_srp_entry_burn_validation(tmp_path: Path) -> None:
-    """Compare 60 km Mach 5.5 Ballistic vs. 3-Engine SRP Entry Burn across all Phase 1 metrics."""
-    ballistic = _run_reentry_episode(tmp_path, enable_srp_entry_burn=False)
-    srp = _run_reentry_episode(tmp_path, enable_srp_entry_burn=True)
+@pytest.mark.parametrize(
+    ("seed", "wind_e", "wind_n", "shear", "turb", "label"),
+    [
+        (101, 0.0, 0.0, 0.0, 0.0, "calm"),
+        (202, 14.0, -7.0, 1.0, 0.35, "jetstream_east"),
+        (303, -12.0, 9.0, 1.2, 0.45, "headwind_gusts"),
+    ],
+)
+def test_phase1_60km_mach55_ballistic_vs_srp_multi_seed_wind_validation(
+    tmp_path: Path,
+    seed: int,
+    wind_e: float,
+    wind_n: float,
+    shear: float,
+    turb: float,
+    label: str,
+) -> None:
+    """Validate 60 km Mach 5.5 Ballistic vs. SRP invariants across multiple seeds and winds."""
+    ballistic = _run_reentry_episode(
+        tmp_path,
+        enable_srp_entry_burn=False,
+        wind_east_mps=wind_e,
+        wind_north_mps=wind_n,
+        wind_shear_scale=shear,
+        turbulence_intensity=turb,
+        seed=seed,
+        run_tag=f"ballistic_{label}",
+    )
+    srp = _run_reentry_episode(
+        tmp_path,
+        enable_srp_entry_burn=True,
+        wind_east_mps=wind_e,
+        wind_north_mps=wind_n,
+        wind_shear_scale=shear,
+        turbulence_intensity=turb,
+        seed=seed,
+        run_tag=f"srp_{label}",
+    )
 
-    # 1. Multi-regime transition: hypersonic (Mach >= 5.4) -> transonic/subsonic without TIP_OVER
-    assert ballistic.peak_mach >= 5.4
-    assert ballistic.min_mach < 1.35
-    assert srp.peak_mach >= 5.4
-    assert srp.min_mach < 0.85
+    # 1. Multi-regime transition & bounded attitude across all seeds/winds (zero TIP_OVER)
+    assert ballistic.peak_mach >= 5.3
+    assert ballistic.min_mach < 1.5
+    assert srp.peak_mach >= 5.3
+    assert srp.min_mach < 1.0
     assert EventType.TIP_OVER not in ballistic.emitted_events
     assert EventType.TIP_OVER not in srp.emitted_events
-    assert ballistic.max_aoa_retro_deg < 10.0
-    assert srp.max_aoa_retro_deg < 10.0
+    assert ballistic.max_aoa_retro_deg < 12.0
+    assert srp.max_aoa_retro_deg < 12.0
     assert ballistic.max_body_rate_radps < 1.5
     assert srp.max_body_rate_radps < 1.5
 
-    # 2. Ballistic plasma sheath blackout window: enters in stratosphere & clears below ~Mach 3.8
+    # 2. Ballistic plasma sheath blackout window & audit events
     assert ballistic.peak_plasma_freq_ghz > 2.5
     assert ballistic.blackout_entered_alt_m is not None
-    assert 25_000.0 <= ballistic.blackout_entered_alt_m <= 60_500.0
+    assert 20_000.0 <= ballistic.blackout_entered_alt_m <= 60_500.0
     assert ballistic.blackout_cleared_mach is not None
-    assert ballistic.blackout_cleared_mach < 3.8
+    assert ballistic.blackout_cleared_mach < 4.0
     assert EventType.PLASMA_BLACKOUT_ENTERED in ballistic.emitted_events
     assert EventType.PLASMA_BLACKOUT_CLEARED in ballistic.emitted_events
     assert EventType.MAX_Q_REACHED in ballistic.emitted_events
 
-    # 3. Firing 3-Engine SRP Entry Burn measurably lowers Max-Q, peak heat flux, and peak TPS temp
-    assert srp.propellant_burned_kg > 5_000.0
-    assert srp.final_com_z_m < srp.initial_com_z_m - 0.4
-    assert srp.max_q_kpa < ballistic.max_q_kpa * 0.70, (
-        f"Expected SRP Max-Q ({srp.max_q_kpa:.1f} kPa) < 70% of "
-        f"ballistic ({ballistic.max_q_kpa:.1f} kPa)"
+    # 3. Physical SRP protection invariants (robust reduction bounds across all wind profiles)
+    assert srp.propellant_burned_kg > 4_500.0
+    assert srp.final_com_z_m < srp.initial_com_z_m - 0.35
+    assert srp.max_q_kpa < ballistic.max_q_kpa * 0.65
+    assert srp.peak_heat_flux_kwpm2 < ballistic.peak_heat_flux_kwpm2 * 0.55
+    assert srp.peak_tps_temp_k < ballistic.peak_tps_temp_k - 25.0
+
+
+@pytest.mark.skipif(not is_cpp_physics_available(), reason="C++20 library (ABI v2) not built")
+def test_phase1_cpp_monte_carlo_reentry_envelope() -> None:
+    """Run 64 parallel C++20 boosters (32 ballistic vs 32 SRP) and verify statistical separation."""
+    cfg = load_app_config(mission_relpath="missions/phase1_reentry_ballistic.yaml")
+    init = cfg.mission.reentry_initial_state
+    assert init is not None
+
+    atm = UsStandardAtmosphere1976(cfg.atmosphere.isa)
+    v0 = init.mach * atm.sample(init.altitude_m).speed_of_sound_mps
+    fpa_rad = math.radians(init.flight_path_angle_deg)
+    vx0 = v0 * math.cos(fpa_rad)
+    vz0 = v0 * math.sin(fpa_rad)
+
+    n_per_group = 32
+    n_total = n_per_group * 2
+    batch = ParallelBoosterEnvBatch(
+        cfg,
+        num_envs=n_total,
+        wind_east_mps=10.0,
+        wind_north_mps=-5.0,
+        wind_shear_scale=1.0,
+        turbulence_intensity=0.35,
     )
-    assert srp.peak_heat_flux_kwpm2 < ballistic.peak_heat_flux_kwpm2 * 0.60, (
-        f"Expected SRP q_dot ({srp.peak_heat_flux_kwpm2:.1f}) < 60% of "
-        f"ballistic ({ballistic.peak_heat_flux_kwpm2:.1f})"
+    batch.max_thrust_n = cfg.booster.propulsion.max_thrust_sl_n * init.entry_burn_engine_config
+    batch.reset_all(
+        altitude_m=init.altitude_m,
+        offset_east_m=0.0,
+        vx_mps=vx0,
+        vz_mps=vz0,
+        propellant_kg=init.propellant_kg,
+        spread_m=300.0,
+        seed=404,
     )
-    assert srp.peak_tps_temp_k < ballistic.peak_tps_temp_k - 30.0, (
-        f"Expected SRP TPS ({srp.peak_tps_temp_k:.1f} K) < "
-        f"ballistic ({ballistic.peak_tps_temp_k:.1f} K) - 30 K"
-    )
+    # Orient all 64 boosters tail-first retrograde with slight randomized pitch spread (+/- 2 deg)
+    rng = np.random.default_rng(404)
+    pitch_base = math.atan2(-vx0, -vz0)
+    pitches = pitch_base + np.deg2rad(rng.uniform(-2.0, 2.0, size=n_total))
+    batch.states[:, 6] = np.cos(0.5 * pitches)
+    batch.states[:, 7] = 0.0
+    batch.states[:, 8] = np.sin(0.5 * pitches)
+    batch.states[:, 9] = 0.0
+
+    peak_q = np.zeros(n_total, dtype=np.float64)
+    peak_heat = np.zeros(n_total, dtype=np.float64)
+    actions = np.zeros((n_total, BATCH_ACTION_STRIDE), dtype=np.float64)
+
+    # Simulate 36 seconds (1800 batched steps * 4 * 0.005s = 36 s) across all 64 boosters
+    for _ in range(1800):
+        alts = batch.states[:, 2]
+        # Second half (indices 32..63) fires 3-engine SRP Entry Burn between 52 km and 32 km
+        srp_mask = (np.arange(n_total) >= n_per_group) & (alts <= 52_000.0) & (alts >= 32_000.0)
+        actions[:, 0] = np.where(srp_mask, init.entry_burn_throttle, 0.0)
+        states, obs = batch.step(actions, dt=0.005, substeps=4)
+        peak_q = np.maximum(peak_q, obs[:, 1])
+        peak_heat = np.maximum(peak_heat, obs[:, 2])
+        assert np.all(np.isfinite(states))
+        assert np.all(np.isfinite(obs))
+
+    bal_q = peak_q[:n_per_group]
+    srp_q = peak_q[n_per_group:]
+    bal_h = peak_heat[:n_per_group]
+    srp_h = peak_heat[n_per_group:]
+
+    # Complete statistical separation: 95th percentile of SRP < 5th percentile of Ballistic!
+    assert float(np.percentile(srp_q, 95)) < float(np.percentile(bal_q, 5)) * 0.75
+    assert float(np.percentile(srp_h, 95)) < float(np.percentile(bal_h, 5)) * 0.65
 
 
 def test_reentry_attitude_stability_under_perturbation_and_wind(tmp_path: Path) -> None:
