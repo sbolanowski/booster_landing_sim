@@ -82,6 +82,7 @@ class AeroThermalTelemetry:
     heat_flux_kwpm2: float = 0.0
     tps_temp_k: float = 293.15
     plasma_index: float = 0.0
+    plasma_frequency_ghz: float = 0.0
     plasma_blackout: bool = False
     g_load_axial: float = 1.0
     wind_enu_mps: tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -95,6 +96,8 @@ class AeroThermalTelemetry:
             raise DomainValidationError("Mach, dynamic pressure, and heat flux must be >= 0.")
         if not (0.0 <= self.plasma_index <= 1.0):
             raise DomainValidationError("plasma_index must be within [0, 1].")
+        if self.plasma_frequency_ghz < 0.0:
+            raise DomainValidationError("plasma_frequency_ghz must be >= 0.")
         if not (0.0 <= self.soot_index <= 1.0):
             raise DomainValidationError("soot_index must be within [0, 1].")
         if not (0.0 <= self.prandtl_glauert_index <= 1.0):

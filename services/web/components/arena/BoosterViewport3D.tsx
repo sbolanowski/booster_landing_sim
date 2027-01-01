@@ -138,23 +138,85 @@ function enuToThreeCurvedCoords(x: number, y: number, z: number): [number, numbe
 }
 
 /**
+ * Map a trajectory thermal/Mach score `s` in [0, 3] into linear RGB vertex colors:
+ *   0.0 -> Neon Blue (#1F51FF, subsonic)
+ *   1.0 -> Electric Cyan (#38BDF8, transonic / supersonic)
+ *   2.0 -> Amber Gold (#F59E0B, high supersonic)
+ *   3.0 -> Crimson-Orange Plasma (#FF2E4C, hypersonic reentry heating)
+ */
+function computeTrailHeatScore(frame: TelemetryFrame, stream: MissionStreamMode): number {
+  if (stream === "stage2" && frame.upper_stage?.present) {
+    const s2 = frame.upper_stage;
+    const spd = Math.hypot(s2.vx, s2.vy, s2.vz);
+    return Math.min(2.2, spd / 2600);
+  }
+  const mach = frame.aerothermal.mach;
+  const qDot = frame.aerothermal.heat_flux_kwpm2;
+  const plasma = frame.aerothermal.plasma_index;
+  const machScore =
+    mach <= 0.85
+      ? 0.0
+      : mach <= 2.4
+        ? (mach - 0.85) / 1.55
+        : mach <= 4.5
+          ? 1.0 + (mach - 2.4) / 2.1
+          : 2.0 + Math.min(1.0, (mach - 4.5) / 2.0);
+  const heatScore = qDot > 10 ? 1.5 + Math.min(1.5, qDot / 110) : 0.0;
+  const plasmaScore = plasma > 0.05 ? 2.1 + plasma * 0.9 : 0.0;
+  return Math.max(0.0, Math.min(3.0, Math.max(machScore, heatScore, plasmaScore)));
+}
+
+function writeHeatScoreRgb(score: number, out: Float32Array, offset: number): void {
+  const s = Math.max(0.0, Math.min(3.0, score));
+  let r: number;
+  let g: number;
+  let b: number;
+  if (s <= 1.0) {
+    r = 0.12 + 0.1 * s;
+    g = 0.32 + 0.42 * s;
+    b = 1.0 - 0.03 * s;
+  } else if (s <= 2.0) {
+    const u = s - 1.0;
+    r = 0.22 + 0.76 * u;
+    g = 0.74 - 0.12 * u;
+    b = 0.97 - 0.89 * u;
+  } else {
+    const u = s - 2.0;
+    r = 0.98 + 0.02 * u;
+    g = 0.62 - 0.44 * u;
+    b = 0.08 + 0.22 * u;
+  }
+  out[offset] = r;
+  out[offset + 1] = g;
+  out[offset + 2] = b;
+}
+
+/**
  * Pre-allocated zero-GC WebGL `Line2` wrapper backed by a single fixed-size
- * `InstancedInterleavedBuffer`. Updating positions writes in-place and uploads only the
- * active segment sub-range via `gl.bufferSubData` with zero `new LineGeometry()` stalls.
+ * `InstancedInterleavedBuffer`. Updating positions (and optional vertex colors) writes
+ * in-place and uploads only the active segment sub-range via `gl.bufferSubData`.
  */
 interface PreallocatedLine2 {
   geometry: LineGeometry;
   line: Line2;
   interleaved: THREE.InstancedInterleavedBuffer;
   segmentData: Float32Array;
+  colorInterleaved: THREE.InstancedInterleavedBuffer | null;
+  colorData: Float32Array | null;
   maxSegments: number;
-  updateFromPolyline: (pts: Float32Array, pointCount: number, startPtIndex?: number) => boolean;
+  updateFromPolyline: (
+    pts: Float32Array,
+    pointCount: number,
+    startPtIndex?: number,
+    vertexRgb?: Float32Array
+  ) => boolean;
 }
 
 function createPreallocatedLine2(
   maxPoints: number,
   material: LineMaterial,
-  renderOrder: number
+  renderOrder: number,
+  enableVertexColors = false
 ): PreallocatedLine2 {
   const maxSegments = Math.max(1, maxPoints - 1);
   const segmentData = new Float32Array(maxSegments * 6);
@@ -163,6 +225,22 @@ function createPreallocatedLine2(
   interleaved.setUsage(THREE.DynamicDrawUsage);
   geometry.setAttribute("instanceStart", new THREE.InterleavedBufferAttribute(interleaved, 3, 0));
   geometry.setAttribute("instanceEnd", new THREE.InterleavedBufferAttribute(interleaved, 3, 3));
+
+  let colorData: Float32Array | null = null;
+  let colorInterleaved: THREE.InstancedInterleavedBuffer | null = null;
+  if (enableVertexColors) {
+    colorData = new Float32Array(maxSegments * 6);
+    colorInterleaved = new THREE.InstancedInterleavedBuffer(colorData, 6, 1);
+    colorInterleaved.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute(
+      "instanceColorStart",
+      new THREE.InterleavedBufferAttribute(colorInterleaved, 3, 0)
+    );
+    geometry.setAttribute(
+      "instanceColorEnd",
+      new THREE.InterleavedBufferAttribute(colorInterleaved, 3, 3)
+    );
+  }
   geometry.instanceCount = 0;
 
   const line = new Line2(geometry, material);
@@ -173,7 +251,8 @@ function createPreallocatedLine2(
   const updateFromPolyline = (
     pts: Float32Array,
     pointCount: number,
-    startPtIndex = 0
+    startPtIndex = 0,
+    vertexRgb?: Float32Array
   ): boolean => {
     const availPts = pointCount - startPtIndex;
     if (availPts < 2) {
@@ -191,15 +270,37 @@ function createPreallocatedLine2(
       segmentData[dst + 3] = pts[b];
       segmentData[dst + 4] = pts[b + 1];
       segmentData[dst + 5] = pts[b + 2];
+      if (colorData && vertexRgb) {
+        colorData[dst] = vertexRgb[a];
+        colorData[dst + 1] = vertexRgb[a + 1];
+        colorData[dst + 2] = vertexRgb[a + 2];
+        colorData[dst + 3] = vertexRgb[b];
+        colorData[dst + 4] = vertexRgb[b + 1];
+        colorData[dst + 5] = vertexRgb[b + 2];
+      }
     }
     geometry.instanceCount = segCount;
     interleaved.clearUpdateRanges();
     interleaved.addUpdateRange(0, segCount * 6);
     interleaved.needsUpdate = true;
+    if (colorInterleaved && vertexRgb) {
+      colorInterleaved.clearUpdateRanges();
+      colorInterleaved.addUpdateRange(0, segCount * 6);
+      colorInterleaved.needsUpdate = true;
+    }
     return true;
   };
 
-  return { geometry, line, interleaved, segmentData, maxSegments, updateFromPolyline };
+  return {
+    geometry,
+    line,
+    interleaved,
+    segmentData,
+    colorInterleaved,
+    colorData,
+    maxSegments,
+    updateFromPolyline,
+  };
 }
 
 function enuToThree(x: number, y: number, z: number): THREE.Vector3 {
@@ -593,7 +694,7 @@ export function BoosterViewport3D({
     runId: string;
     stream: MissionStreamMode;
     lastSimTime: number;
-    points: Array<[number, number, number, number]>;
+    points: Array<[number, number, number, number, number]>;
   }>({ runId: "", stream: "stage1", lastSimTime: -1, points: [] });
 
   useEffect(() => {
@@ -604,8 +705,8 @@ export function BoosterViewport3D({
     frames: TelemetryFrame[],
     activeLen: number,
     stream: MissionStreamMode
-  ): Array<[number, number, number, number]> => {
-    const out: Array<[number, number, number, number]> = [];
+  ): Array<[number, number, number, number, number]> => {
+    const out: Array<[number, number, number, number, number]> = [];
     const end = Math.min(frames.length, activeLen);
     const start = Math.max(0, end - TRAIL_MAX_POINTS);
     const minStep = stream === "stage2" ? 4.0 : 1.5;
@@ -614,7 +715,7 @@ export function BoosterViewport3D({
       const [tx, ty, tz] = framePointThreeForStream(f, stream);
       const prev = out[out.length - 1];
       if (!prev || Math.hypot(tx - prev[0], ty - prev[1], tz - prev[2]) >= minStep) {
-        out.push([tx, ty, tz, f.sim_time_s]);
+        out.push([tx, ty, tz, f.sim_time_s, computeTrailHeatScore(f, stream)]);
       }
     }
     return out;
@@ -659,7 +760,7 @@ export function BoosterViewport3D({
           const last = pts[pts.length - 1];
           if (!last || Math.hypot(tx - last[0], ty - last[1], tz - last[2]) >= minStep) {
             if (pts.length < TRAIL_MAX_POINTS) {
-              pts.push([tx, ty, tz, f.sim_time_s]);
+              pts.push([tx, ty, tz, f.sim_time_s, computeTrailHeatScore(f, activeStream)]);
             }
           }
         }
@@ -679,7 +780,9 @@ export function BoosterViewport3D({
       acc.runId = telemetry.run_id;
       acc.stream = activeStream;
       acc.lastSimTime = telemetry.sim_time_s;
-      acc.points = [[tx, ty, tz, telemetry.sim_time_s]];
+      acc.points = [
+        [tx, ty, tz, telemetry.sim_time_s, computeTrailHeatScore(telemetry, activeStream)],
+      ];
       return;
     }
 
@@ -688,7 +791,13 @@ export function BoosterViewport3D({
     const last = pts[pts.length - 1];
     if (!last || Math.hypot(tx - last[0], ty - last[1], tz - last[2]) >= 1.5) {
       if (pts.length < TRAIL_MAX_POINTS) {
-        pts.push([tx, ty, tz, telemetry.sim_time_s]);
+        pts.push([
+          tx,
+          ty,
+          tz,
+          telemetry.sim_time_s,
+          computeTrailHeatScore(telemetry, activeStream),
+        ]);
       }
     }
   }, [telemetry, trail, effectiveTrailLen, activeStream]);
@@ -1693,7 +1802,8 @@ export function BoosterViewport3D({
 
     const trailSmoothMaxPts = 9000;
     const trailMaterial = new LineMaterial({
-      color: new THREE.Color(THEME_COLORS.neonBlue).getHex(),
+      color: 0xffffff,
+      vertexColors: true,
       linewidth: 3.4,
       worldUnits: false,
       transparent: true,
@@ -1701,7 +1811,7 @@ export function BoosterViewport3D({
       depthWrite: false,
       resolution: new THREE.Vector2(initW, initH),
     });
-    const trailRibbon = createPreallocatedLine2(trailSmoothMaxPts, trailMaterial, 12);
+    const trailRibbon = createPreallocatedLine2(trailSmoothMaxPts, trailMaterial, 12, true);
     const trailLine = trailRibbon.line;
     scene.add(trailLine);
 
@@ -1709,8 +1819,13 @@ export function BoosterViewport3D({
     // smoothly up to the exact 1.8 m booster clearance capsule (eliminates high-speed flicker!)
     const TRAIL_TIP_PTS = 6;
     const trailTipCoords = new Float32Array(TRAIL_TIP_PTS * 3);
+    const trailTipColors = new Float32Array(TRAIL_TIP_PTS * 3);
+    for (let i = 0; i < TRAIL_TIP_PTS; i++) {
+      writeHeatScoreRgb(0, trailTipColors, i * 3);
+    }
     const trailTipGeometry = new LineGeometry();
     trailTipGeometry.setPositions(trailTipCoords);
+    trailTipGeometry.setColors(trailTipColors);
     const trailTipLine = new Line2(trailTipGeometry, trailMaterial);
     trailTipLine.frustumCulled = false;
     trailTipLine.renderOrder = 12;
@@ -1718,7 +1833,10 @@ export function BoosterViewport3D({
     scene.add(trailTipLine);
 
     const trailRawCoords = new Float32Array((TRAIL_MAX_POINTS + 2) * 3);
+    const trailRawHeat = new Float32Array(TRAIL_MAX_POINTS + 2);
     const trailSmoothCoords = new Float32Array(trailSmoothMaxPts * 3);
+    const trailSmoothColors = new Float32Array(trailSmoothMaxPts * 3);
+    const trailTmpColor = new Float32Array(3);
 
     const predArcSmoothMaxPts = (PREDICTED_ARC_MAX_POINTS + 4) * 3;
     const predArcMaterial = new LineMaterial({
@@ -3159,7 +3277,7 @@ export function BoosterViewport3D({
             let prevY = 0;
             let prevZ = 0;
             for (let i = 0; i < committedCount; i++) {
-              const [vx, vy, vz] = persistedPts[i];
+              const [vx, vy, vz, , heatScore] = persistedPts[i];
               const lx = vx - trailOrigin.x;
               const ly = vy - trailOrigin.y;
               const lz = vz - trailOrigin.z;
@@ -3167,6 +3285,7 @@ export function BoosterViewport3D({
                 trailRawCoords[written * 3] = lx;
                 trailRawCoords[written * 3 + 1] = ly;
                 trailRawCoords[written * 3 + 2] = lz;
+                trailRawHeat[written] = heatScore;
                 prevX = lx;
                 prevY = ly;
                 prevZ = lz;
@@ -3182,11 +3301,14 @@ export function BoosterViewport3D({
                 trailSmoothMaxPts,
                 2
               );
-              // Final vertex deduplication guarantees ZERO degenerate 0-length Line2 segments!
+              // Final vertex deduplication guarantees ZERO degenerate 0-length Line2 segments
+              // while interpolating Mach/aerothermal heat-flux RGB vertex colors smoothly!
               let dedupCount = 0;
               let dpx = 0;
               let dpy = 0;
               let dpz = 0;
+              const maxRawIdx = Math.max(1, written - 1);
+              const maxSmoothIdx = Math.max(1, smoothCount - 1);
               for (let i = 0; i < smoothCount; i++) {
                 const sx = trailSmoothCoords[i * 3];
                 const sy = trailSmoothCoords[i * 3 + 1];
@@ -3198,6 +3320,12 @@ export function BoosterViewport3D({
                   trailSmoothCoords[dedupCount * 3] = sx;
                   trailSmoothCoords[dedupCount * 3 + 1] = sy;
                   trailSmoothCoords[dedupCount * 3 + 2] = sz;
+                  const fracRaw = (i / maxSmoothIdx) * maxRawIdx;
+                  const r0 = Math.min(maxRawIdx, Math.floor(fracRaw));
+                  const r1 = Math.min(maxRawIdx, r0 + 1);
+                  const hInterp =
+                    trailRawHeat[r0] + (trailRawHeat[r1] - trailRawHeat[r0]) * (fracRaw - r0);
+                  writeHeatScoreRgb(hInterp, trailSmoothColors, dedupCount * 3);
                   dpx = sx;
                   dpy = sy;
                   dpz = sz;
@@ -3208,7 +3336,9 @@ export function BoosterViewport3D({
               if (dedupCount >= 2) {
                 trailLine.visible = trailRibbon.updateFromPolyline(
                   trailSmoothCoords,
-                  dedupCount
+                  dedupCount,
+                  0,
+                  trailSmoothColors
                 );
                 trailLastHistLocal.set(
                   trailSmoothCoords[(dedupCount - 1) * 3],
@@ -3267,6 +3397,15 @@ export function BoosterViewport3D({
                 "instanceStart"
               ) as THREE.InterleavedBufferAttribute;
               const arr = tipAttr.data.array as Float32Array;
+              const tipColorAttr = trailTipGeometry.getAttribute(
+                "instanceColorStart"
+              ) as THREE.InterleavedBufferAttribute | undefined;
+              const liveFrame = telemetryRef.current;
+              const tipHeat = liveFrame
+                ? computeTrailHeatScore(liveFrame, trailAcc.stream)
+                : 0.0;
+              writeHeatScoreRgb(tipHeat, trailTmpColor, 0);
+              const cArr = tipColorAttr ? (tipColorAttr.data.array as Float32Array) : null;
               for (let seg = 0; seg < TRAIL_TIP_PTS - 1; seg++) {
                 const u0 = seg / (TRAIL_TIP_PTS - 1);
                 const u1 = (seg + 1) / (TRAIL_TIP_PTS - 1);
@@ -3277,8 +3416,17 @@ export function BoosterViewport3D({
                 arr[base + 3] = ax + (ex - ax) * u1;
                 arr[base + 4] = ay + (ey - ay) * u1;
                 arr[base + 5] = az + (ez - az) * u1;
+                if (cArr) {
+                  cArr[base + 0] = trailTmpColor[0];
+                  cArr[base + 1] = trailTmpColor[1];
+                  cArr[base + 2] = trailTmpColor[2];
+                  cArr[base + 3] = trailTmpColor[0];
+                  cArr[base + 4] = trailTmpColor[1];
+                  cArr[base + 5] = trailTmpColor[2];
+                }
               }
               tipAttr.data.needsUpdate = true;
+              if (tipColorAttr) tipColorAttr.data.needsUpdate = true;
               trailTipLine.visible = true;
             } else {
               trailTipLine.visible = false;

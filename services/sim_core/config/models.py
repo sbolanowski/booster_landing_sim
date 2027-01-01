@@ -311,8 +311,35 @@ class BoosterConfig:
 
 
 @dataclass(frozen=True)
+class AtmosphereLayerConfig:
+    """Single geopotential layer of the 1976 US Standard Atmosphere."""
+
+    name: str
+    base_geopotential_m: float
+    lapse_rate_kpm: float
+
+    def __post_init__(self) -> None:
+        """Validate layer name and base geopotential altitude."""
+        if not self.name:
+            raise ConfigurationError("atmosphere layer name must be non-empty.")
+        if self.base_geopotential_m < 0.0:
+            raise ConfigurationError("atmosphere layer base_geopotential_m must be >= 0.")
+
+
+_DEFAULT_US76_LAYERS: tuple[AtmosphereLayerConfig, ...] = (
+    AtmosphereLayerConfig("troposphere", 0.0, -0.0065),
+    AtmosphereLayerConfig("tropopause", 11000.0, 0.0),
+    AtmosphereLayerConfig("stratosphere_lower", 20000.0, 0.0010),
+    AtmosphereLayerConfig("stratosphere_upper", 32000.0, 0.0028),
+    AtmosphereLayerConfig("stratopause", 47000.0, 0.0),
+    AtmosphereLayerConfig("mesosphere_lower", 51000.0, -0.0028),
+    AtmosphereLayerConfig("mesosphere_upper", 71000.0, -0.0020),
+)
+
+
+@dataclass(frozen=True)
 class IsaReferenceConfig:
-    """1976 US Standard Atmosphere reference constants."""
+    """1976 US Standard Atmosphere reference constants and 7-layer lapse profile."""
 
     sea_level_pressure_pa: float
     sea_level_temperature_k: float
@@ -321,16 +348,32 @@ class IsaReferenceConfig:
     specific_gas_constant_j_pkgk: float
     heat_capacity_ratio_gamma: float
     earth_mean_radius_m: float
+    standard_gravity_mps2: float = 9.80665
+    geopotential_earth_radius_m: float = 6356766.0
+    sutherland_beta_kg_m_s_k05: float = 1.458e-6
+    sutherland_temp_k: float = 110.4
+    max_standard_altitude_m: float = 86000.0
+    layers: tuple[AtmosphereLayerConfig, ...] = _DEFAULT_US76_LAYERS
 
     def __post_init__(self) -> None:
-        """Validate atmospheric gas constants."""
+        """Validate atmospheric gas constants and layer monotonicity."""
         if (
             self.sea_level_pressure_pa <= 0.0
             or self.sea_level_temperature_k <= 0.0
             or self.sea_level_density_kgpm3 <= 0.0
             or self.scale_height_m <= 0.0
+            or self.standard_gravity_mps2 <= 0.0
+            or self.geopotential_earth_radius_m <= 0.0
+            or self.max_standard_altitude_m <= 0.0
         ):
             raise ConfigurationError("ISA reference sea-level constants must be positive.")
+        if not self.layers or self.layers[0].base_geopotential_m != 0.0:
+            raise ConfigurationError("ISA layers must be non-empty and start at 0.0 m.")
+        for idx in range(1, len(self.layers)):
+            if self.layers[idx].base_geopotential_m <= self.layers[idx - 1].base_geopotential_m:
+                raise ConfigurationError(
+                    "ISA layer base_geopotential_m values must be strictly increasing."
+                )
 
 
 @dataclass(frozen=True)
@@ -364,9 +407,32 @@ class AeroThermalPlasmaConfig:
     plasma_full_sheath_heat_flux_kwpm2: float
     gps_l1_carrier_freq_ghz: float
     blackout_plasma_freq_threshold_ghz: float
+    langmuir_ghz_per_sqrt_ne: float
+    ionization_prefactor_m3: float
+    ionization_activation_temp_k: float
+    ionization_ref_density_kgpm3: float
+    ionization_density_exponent: float
+    ionization_min_stagnation_temp_k: float
+    ionization_onset_mach: float
+    ionization_full_mach: float
+    real_gas_onset_temp_k: float
+    real_gas_dissociation_coeff_per_k: float
+    srp_wake_stagnation_temp_factor: float
 
     def __post_init__(self) -> None:
         """Validate aerothermal and plasma parameters."""
+        if not (0.0 < self.ionization_onset_mach < self.ionization_full_mach):
+            raise ConfigurationError("ionization Mach taper must satisfy 0 < onset < full.")
+        if (
+            self.langmuir_ghz_per_sqrt_ne <= 0.0
+            or self.ionization_prefactor_m3 <= 0.0
+            or self.ionization_activation_temp_k <= 0.0
+            or self.ionization_ref_density_kgpm3 <= 0.0
+            or self.ionization_density_exponent <= 0.0
+        ):
+            raise ConfigurationError("plasma ionization constants must be positive.")
+        if not (0.0 < self.srp_wake_stagnation_temp_factor <= 1.0):
+            raise ConfigurationError("srp_wake_stagnation_temp_factor must be in (0, 1].")
         if self.sutton_graves_k <= 0.0 or self.effective_blunt_radius_m <= 0.0:
             raise ConfigurationError("Sutton-Graves heating parameters must be positive.")
         if not (0.0 < self.plasma_onset_heat_flux_kwpm2 < self.plasma_full_sheath_heat_flux_kwpm2):
@@ -616,6 +682,38 @@ class LandingZoneConfig:
 
 
 @dataclass(frozen=True)
+class ReentryInitialStateConfig:
+    """High-altitude reentry initial conditions and optional SRP Entry Burn schedule."""
+
+    altitude_m: float
+    mach: float
+    flight_path_angle_deg: float
+    propellant_kg: float
+    grid_fins_deployed: bool
+    entry_burn_start_altitude_m: float
+    entry_burn_duration_s: float
+    entry_burn_engine_config: int
+    entry_burn_throttle: float
+
+    def __post_init__(self) -> None:
+        """Validate reentry initial conditions and SRP schedule bounds."""
+        if self.altitude_m <= 0.0 or self.mach < 0.0:
+            raise ConfigurationError("reentry_initial_state altitude_m > 0 and mach >= 0 required.")
+        if not (-90.0 <= self.flight_path_angle_deg <= 0.0):
+            raise ConfigurationError(
+                "reentry_initial_state flight_path_angle_deg must be in [-90, 0]."
+            )
+        if self.propellant_kg < 0.0:
+            raise ConfigurationError("reentry_initial_state propellant_kg must be >= 0.")
+        if self.entry_burn_engine_config not in (1, 3, 9):
+            raise ConfigurationError(
+                "reentry_initial_state entry_burn_engine_config must be 1, 3, or 9."
+            )
+        if not (0.0 <= self.entry_burn_throttle <= 1.0):
+            raise ConfigurationError("reentry_initial_state entry_burn_throttle must be in [0, 1].")
+
+
+@dataclass(frozen=True)
 class MissionPresetConfig:
     """Mission-level preset parsed from `configs/missions/*.yaml`."""
 
@@ -626,6 +724,18 @@ class MissionPresetConfig:
     testbench_hover_assist: bool
     initial_legs_deployed: bool
     enable_sensor_noise: bool
+    reentry_initial_state: ReentryInitialStateConfig | None = None
+    aero_moment_profile: str = "full"
+
+    def __post_init__(self) -> None:
+        """Validate the aerodynamic moment profile (`full` or testbench `fins_only`)."""
+        if self.aero_moment_profile not in ("full", "fins_only"):
+            raise ConfigurationError("mission.aero_moment_profile must be 'full' or 'fins_only'.")
+
+    @property
+    def full_aero_moments(self) -> bool:
+        """Return True when the fuselage CP-CoM pitching moment is applied."""
+        return self.aero_moment_profile == "full"
 
 
 @dataclass(frozen=True)

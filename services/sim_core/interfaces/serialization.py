@@ -187,6 +187,7 @@ def serialize_telemetry(snapshot: TelemetrySnapshot) -> dict[str, object]:
             "heat_flux_kwpm2": aero.heat_flux_kwpm2,
             "tps_temp_k": aero.tps_temp_k,
             "plasma_index": aero.plasma_index,
+            "plasma_frequency_ghz": aero.plasma_frequency_ghz,
             "plasma_blackout": aero.plasma_blackout,
             "g_load_axial": aero.g_load_axial,
             "wind_enu_mps": list(aero.wind_enu_mps),

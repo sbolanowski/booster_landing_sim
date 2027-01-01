@@ -9,6 +9,33 @@ isa_reference:
   specific_gas_constant_j_pkgk: 287.05287
   heat_capacity_ratio_gamma: 1.4
   earth_mean_radius_m: 6371000.0
+  standard_gravity_mps2: 9.80665
+  geopotential_earth_radius_m: 6356766.0
+  sutherland_beta_kg_m_s_k05: 1.458e-6
+  sutherland_temp_k: 110.4
+  max_standard_altitude_m: 86000.0
+  layers:
+    - name: troposphere
+      base_geopotential_m: 0.0
+      lapse_rate_kpm: -0.0065
+    - name: tropopause
+      base_geopotential_m: 11000.0
+      lapse_rate_kpm: 0.0
+    - name: stratosphere_lower
+      base_geopotential_m: 20000.0
+      lapse_rate_kpm: 0.0010
+    - name: stratosphere_upper
+      base_geopotential_m: 32000.0
+      lapse_rate_kpm: 0.0028
+    - name: stratopause
+      base_geopotential_m: 47000.0
+      lapse_rate_kpm: 0.0
+    - name: mesosphere_lower
+      base_geopotential_m: 51000.0
+      lapse_rate_kpm: -0.0028
+    - name: mesosphere_upper
+      base_geopotential_m: 71000.0
+      lapse_rate_kpm: -0.0020
 
 aerodynamics:
   reference_area_m2: 10.5209
@@ -29,3 +56,18 @@ aerothermal_plasma:
   plasma_full_sheath_heat_flux_kwpm2: 420.0
   gps_l1_carrier_freq_ghz: 1.57542
   blackout_plasma_freq_threshold_ghz: 1.57542
+  # Shock-layer plasma model (engineering calibration, NOT flight-validated).
+  # Electron density follows Saha-type scaling n_e ~ rho^0.5 * exp(-T_act / T_0), gated by a
+  # smooth Mach taper. Constants were tuned so the GPS L1 cutoff boundary falls at ~Mach 3.9 at
+  # 55 km and ~Mach 3.2 at 8 km, giving blackout exit near Mach 3 for a ballistic booster entry.
+  langmuir_ghz_per_sqrt_ne: 8.97866e-9
+  ionization_prefactor_m3: 1.2e20
+  ionization_activation_temp_k: 7000.0
+  ionization_ref_density_kgpm3: 0.01
+  ionization_density_exponent: 0.5
+  ionization_min_stagnation_temp_k: 700.0
+  ionization_onset_mach: 2.4
+  ionization_full_mach: 3.4
+  real_gas_onset_temp_k: 1200.0
+  real_gas_dissociation_coeff_per_k: 0.00018
+  srp_wake_stagnation_temp_factor: 0.86

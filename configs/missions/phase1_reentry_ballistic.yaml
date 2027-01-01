@@ -1,0 +1,24 @@
+# Phase 1 reentry validation scenario: 60 km altitude, Mach 5.5 atmospheric entry.
+# Exercises the 7-layer 1976 US Standard Atmosphere, inverse-square gravity, variable mass/CoM,
+# compressible Mach 0-7 aerodynamics, Sutton-Graves heating, plasma blackout, and SRP Entry Burn.
+
+mission:
+  name: "phase1_reentry_ballistic"
+  phase: 1
+  default_seed: 101
+  auto_record: false
+  testbench_hover_assist: false
+  initial_legs_deployed: false
+  enable_sensor_noise: false
+  aero_moment_profile: "full"
+
+reentry_initial_state:
+  altitude_m: 60000.0
+  mach: 5.5
+  flight_path_angle_deg: -72.0
+  propellant_kg: 12000.0
+  grid_fins_deployed: true
+  entry_burn_start_altitude_m: 52000.0
+  entry_burn_duration_s: 12.0
+  entry_burn_engine_config: 3
+  entry_burn_throttle: 0.85

@@ -8,3 +8,6 @@ mission:
   testbench_hover_assist: true
   initial_legs_deployed: true
   enable_sensor_noise: false
+  # Testbench profile: keep aerodynamic damping and grid-fin torques, omit the fuselage
+  # CP-CoM pitching moment (lets the scripted landing guidance own attitude at low speed).
+  aero_moment_profile: "fins_only"

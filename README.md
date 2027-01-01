@@ -53,7 +53,7 @@ The platform follows **Clean Architecture** with strict layer isolation: headles
 
 | Layer | Technologies | Responsibilities |
 | :--- | :--- | :--- |
-| **Native Parallel Core (`native/cpp_physics`)** | C++20, `std::thread` Pool, Zero-Copy `ctypes` ABI | Zero-dependency native shared library (`libbooster_cpp_physics`) accelerating 6-DoF aerodynamics, grid-fin moments, Sutton–Graves heating, plasma, slosh, ASDS waves, and multi-threaded vectorized RL/Monte Carlo batches (`16M+` steps/sec). |
+| **Native Parallel Core (`native/cpp_physics`)** | C++20, `std::thread` Pool, Zero-Copy `ctypes` ABI v2 | Zero-dependency native shared library (`libbooster_cpp_physics`) with exact `< 0.5%` Python parity: 7-layer 1976 US Standard Atmosphere, $C^1$ PCHIP Mach 0–7 aero & shifting CP, dynamic CoM/inertia, pressure-dependent propulsion, Sutton–Graves heating, Langmuir plasma $f_p$, slosh, ASDS waves, and multi-threaded vectorized RL/Monte Carlo batches (`16M+` steps/sec). |
 | **Physics & Vision Core (`sim_core`)** | Python 3.12+, MuJoCo 3.2+ (`glfw` GPU / OSMesa), NumPy, OpenCV, PyArrow | 200 Hz 6-DoF booster dynamics (`50 Hz × 4` batched substeps + idle auto-pause), 3D Dryden wind shear, 6-DoF ocean waves, 9-Merlin cluster & fuel slosh, crush-core legs, lazy offscreen cameras, multi-scale ArUco pad vision, ZSTD Parquet/JSONL flight recorder. |
 | **Gateway & Telemetry (`api`)** | FastAPI, Uvicorn (`uvloop` + `httptools`), Pydantic v2, MessagePack, WebSockets, GZip | Zero-MuJoCo REST/WS gateway (`:8200`), on-demand upstream relays, drop-oldest backpressure queues, binary MessagePack telemetry & JPEG camera streaming, ETag-cached Esri satellite tiles, isolated-process Mission Builder API. |
 | **Cockpit & Digital Twin (`web`)** | Next.js 15, React 19, TypeScript 5.7, Three.js (GLSL + HDR Bloom), Tailwind CSS, Vitest | Zero-scroll 4-screen Mission Control UI (`:3200`): `60/30 FPS` thermal cap toggle, Reentry HUD + 60 FPS 3D NavBall, planet-scale Earth Digital Twin (multi-LOD KSC/LC-39A imagery), Stage 1/Stage 2 orbital switcher, Keplerian 360° orbit propagator, volumetric VFX, Replay & Audit studio. |
@@ -125,7 +125,10 @@ The simulation stack is engineered to stay cool and responsive on laptops (inclu
 - **Articulated Falcon 9 Block 5 Booster:** 2-axis gimbaled Merlin TVC, variable propellant mass depletion with shifting CoM/inertia tensor, 4 actuated cast-titanium Grid Fins with real AoA & dynamic-pressure ($q$) aerodynamic torques, 6-channel cold-gas nitrogen ($\text{N}_2$) RCS thrusters, and 4 shock-absorbing landing legs with irreversible honeycomb **Crush-Core** damage modeling ($v_z > 2.2\text{ m/s}$).
 - **9-Merlin Propulsion Cluster & Fault Injection:** Live switching between **1 / 3 / 9 active Merlin 1D engines**, single-engine-out (`ENG-OUT`) asymmetric torque fault injection, and internal **LOX/RP-1 propellant sloshing** dynamics.
 - **Atmospheric & Marine Disturbances:** Layered **3D Dryden wind shear (`0–15 km`)** and gusts, plus synchronized **6-DoF Atlantic ocean wave heave, pitch, and roll** driving the offshore **ASDS-01** recovery platform.
-- **Tail-First Reentry Aerothermodynamics:** Compressible Mach drag/lift, Prandtl–Glauert Mach 1.0 condensation cone, Sutton–Graves stagnation heat flux, RF/GPS **plasma blackout** gated strictly to tail-first atmospheric descent, and progressive lower-tank carbon **thermal soot**.
+- **7-Layer 1976 US Standard Atmosphere (`0–86 km`) & Inverse-Square Gravity:** Full geopotential altitude, ambient $T_a, P_a, \rho$, Sutherland dynamic viscosity $\mu$, speed of sound $a$, and inverse-square $g(h)$ validated `< 0.1%` against NASA/ICAO 1976 tables across both Python and C++20.
+- **Pressure-Dependent Merlin Propulsion, Dynamic CoM/Inertia & `FLAMEOUT`:** Ambient-pressure-interpolated thrust $T(P_a)$ and $I_{\text{sp}}(P_a)$ (sea-level → vacuum), real Merlin deep-throttle floor ($u_{\text{th}} \in \{0\} \cup [0.40, 1.0]$), 200 Hz MuJoCo updates of `body_mass`, axial `body_ipos` ($z_{\text{CoM}}$), and `body_inertia` ($\mathbf{I}$), verified against the Tsiolkovsky rocket equation.
+- **Compressible Mach `0–7` Aerodynamics & Grid-Fin Glide SAS:** $C^1$-smooth Fritsch–Carlson PCHIP curves for axial drag $C_A(M, \alpha)$ (transonic wave-drag peak at Mach 1.05), slender-body normal force $C_N(\alpha, M)$, shifting Center of Pressure $z_{\text{CP}}(M)$, restoring $(z_{\text{CP}} - z_{\text{CoM}})$ moments, engine-off grid-fin + $\text{N}_2$ RCS glide stabilization, and explicit mission `aero_moment_profile` (`full` vs. `fins_only`).
+- **Shock-Layer Plasma Frequency $f_p$ & Aerothermal Audit Events:** Sutton–Graves stagnation heating with SRP Entry Burn attenuation, lumped TPS radiative cooling, real-gas stagnation temperature $T_0$, YAML-configured Saha electron density $n_e(T_0, \rho)$, Langmuir cutoff frequency $f_p$ [GHz] vs. GPS L1 (`1.57542 GHz`), optical plasma perimeter bloom on `interstage_cam` / `belly_cam`, and automated `MAX_Q_REACHED`, `PLASMA_BLACKOUT_ENTERED`, `PLASMA_BLACKOUT_CLEARED`, and `TPS_OVERHEAT_WARNING` audit events.
 
 ### 2. Planet-Scale 3D Digital Twin, Orbital Mechanics & Volumetric VFX (`web`)
 - **Curved 3D Earth (`R = 6,371 km`) & Pitch-Black Space:** Seamless multi-LOD Esri monochrome satellite imagery from full-planet orbital view down to Cape Canaveral (`LZ-1`, `1.8 km` zoom-17) and historic **Apollo / Saturn V Launch Complex 39A (`LC-39A`, `2.4 km` zoom-17, `14.93 km` NW of `LZ-1`)**, framed by an analytical curved Rayleigh horizon limb and obsidian starry deep space.
@@ -136,8 +139,8 @@ The simulation stack is engineered to stay cool and responsive on laptops (inclu
 ### 3. Mission Control Cockpit, Sensors & Replay Studio
 - **Top Avionics Bar:** Live propellant gauge, `ARM PROPULSION`, FTS master caution, binary `BIN`/`CAM`/`CMD` telemetry pills, `+ Builder`, `Studio →`, and an instant **`60 FPS` ↔ `30 FPS` Eco** frame-rate cap toggle.
 - **Screen 1 — Reentry HUD:** Full-screen onboard video overlay with `-90°..+90°` pitch ladder, vertical/horizontal velocity & altitude tapes, VSI, `TWR`/`TTI`, live Belly Cam PiP, **60 FPS 3D KSP-style NavBall PFD** with 8 SAS vector modes (`STAB`, `PRO`, `RET`, `LZ-1`, `NRM`, `ANRM`, `RAD+`, `RAD-`), `OVR` attitude-limit override, and stepped Merlin throttle deck.
-- **Screen 2 — 3D Booster Twin:** Interactive camera presets (`Free Orbit`, `Follow`, `LZ-1 Pad`/`ASDS-01 Deck`, `Top-Down`, `KSC Coast`, `Full Earth`), live flown path + predicted ballistic/Keplerian arc + apogee/impact markers, mutually exclusive magenta planned `Trajectory` overlay, and translucent in-viewport `<canvas>` `Telemetry` charts & onboard 3D PiP cameras (`Interstage`, `Belly`, `Upper Stage`).
-- **Screen 3 — Sensors & Cams:** Dual live GPU/OSMesa optical feeds with real-time **OpenCV multi-scale ArUco pad lock** (`4` macro + `4` micro markers), 6-axis IMU, radar altimeter, aerothermal/slosh/sea-state readouts, and 4 real-time Flight Data Recorder charts.
+- **Screen 2 — 3D Booster Twin:** Interactive camera presets (`Free Orbit`, `Follow`, `LZ-1 Pad`/`ASDS-01 Deck`, `Top-Down`, `KSC Coast`, `Full Earth`), live **Mach/heat-flux vertex-colored flown trajectory ribbon** + predicted ballistic/Keplerian arc + apogee/impact markers, mutually exclusive magenta planned `Trajectory` overlay, and translucent in-viewport `<canvas>` `Telemetry` charts & onboard 3D PiP cameras (`Interstage`, `Belly`, `Upper Stage`).
+- **Screen 3 — Sensors & Cams:** Dual live GPU/OSMesa optical feeds with optical reentry plasma edge glow and real-time **OpenCV multi-scale ArUco pad lock** (`4` macro + `4` micro markers), 6-axis IMU, radar altimeter, aerothermal/slosh/sea-state readouts, and 5 real-time Flight Data Recorder charts including **Plasma Frequency [GHz] vs. GPS L1 Cutoff (`1.58 GHz`)** with live `RF BLACKOUT` / `GPS LOCK` annunciators.
 - **Screen 4 — Replay & Audit + Mission Builder:** 5 built-in 6-DoF flight plans (up to full `573 t` Apollo LC-39A launch -> `70 km / 8,000 km/h` MECO -> parallel **`STAGE 1 · BOOSTER` LZ-1 RTLS** & **`STAGE 2 · ORBIT 300 KM` fairing/satellite/solar deployment** with live broadcast stream switching), interactive SpaceX-style **Flight Plan Diagrams** (including a dedicated 8-phase 300 km LEO orbital diagram) & 3-card phase carousel, animated **`Hide Panel` / `Show Panel`** full-width webcast toggle, and the **`+ Builder`** modal for launching or saving custom flight scenarios.
 
 ---
@@ -264,7 +267,7 @@ The roadmap progresses horizontally from the physics & digital twin foundation (
 ```mermaid
 flowchart LR
     P0["Phase 0 · DONE<br/>6-DoF Testbench,<br/>Dual-Cam Cockpit<br/>& Parquet Replay"]
-    P1["Phase 1 · CORE BUILT<br/>Atmosphere, Plasma,<br/>Wind, Slosh, LC-39A<br/>& 6-DoF ASDS"]
+    P1["Phase 1 · DONE<br/>US-76, Mach 0-7 Aero,<br/>Plasma f_p, C++20 Parity<br/>& 60km Reentry Suite"]
     P2["Phase 2 · NEXT<br/>Reentry FSM,<br/>CVXPY G-FOLD<br/>& Hoverslam GNC"]
     P3["Phase 3 · PLANNED<br/>Error-State EKF,<br/>GPS Blackout &<br/>CNN Pad Vision"]
     P4["Phase 4 · PLANNED<br/>Curriculum PPO/SAC,<br/>Residual ONNX RL<br/>& MLflow Studio"]
@@ -276,15 +279,15 @@ flowchart LR
     classDef active fill:#172554,stroke:#38bdf8,stroke-width:2px,color:#e0f2fe
     classDef planned fill:#0b1120,stroke:#475569,stroke-width:1.5px,color:#cbd5e1
 
-    class P0 done
-    class P1 active
-    class P2,P3,P4,P5 planned
+    class P0,P1 done
+    class P2 active
+    class P3,P4,P5 planned
 ```
 
 | Phase | Status | Scope & Core Deliverables |
 | :--- | :---: | :--- |
 | **Phase 0 — Foundation & Cockpit** | **Completed** | Clean Architecture `sim_core` + `api` + `web`, Docker (`arm64`/`amd64`), 6-DoF Falcon booster, dual OSMesa cams, KSP NavBall HUD, planet-scale Three.js Digital Twin, MessagePack streaming, Parquet/JSONL replay, and Mission Builder. |
-| **Phase 1 — Reentry Physics & Environments** | **Core Implemented** | Compressible Mach drag/lift, Sutton–Graves heating & tail-first plasma sheath, 3D Dryden wind shear, Grid-Fin aero torques, cold-gas RCS, 1/3/9 Merlin + Engine-Out + fuel slosh, crush-core legs, Apollo `LC-39A` full-stack launch & 6-DoF `ASDS-01` waves. *(Remaining: full 7-layer 0–86 km US Standard Atmosphere table & shock-layer electron plasma frequency $f_p$ refinements.)* |
+| **Phase 1 — Reentry Physics & Environments** | **Completed** | 7-layer `0–86 km` 1976 US Standard Atmosphere + $g(h)$, pressure-dependent Merlin propulsion + dynamic CoM/inertia + `FLAMEOUT`, $C^1$ PCHIP Mach `0–7` aero ($C_A, C_N, z_{\text{CP}}(M)$) + engine-off grid-fin/RCS glide SAS, Langmuir plasma frequency $f_p$ vs. GPS L1 (`1.58 GHz`), optical plasma camera glow, Mach/heat 3D trail, full C++20 ABI v2 parity (`< 0.5%`), and `phase1_reentry_ballistic.yaml` multi-seed + 64-env Monte Carlo SRP validation suite. |
 | **Phase 2 — Optimal GNC & G-FOLD** | **Next** | Unified autonomous reentry FSM (`ENTRY_BURN → AERO_GLIDE → HOVERSLAM → LEG_DEPLOY → TOUCHDOWN`), `cvxpy` lossless convexification **G-FOLD** powered-descent solver, and multi-actuator control allocation (RCS + Grid Fins + TVC) under strict $T_{\min} > m_{\text{dry}} g_0$ constraints. |
 | **Phase 3 — Blackout Perception & ES-EKF** | **Planned** | Realistic IMU/GPS/radar sensor noise, RF/GPS dropout during ionized plasma blackout ($f_p \ge f_{\text{GPS}}$), two-stage landing-pad vision (macro ONNX CNN detector from `3.5 km` → nested ArUco `solvePnP` `6-DoF` pose), and Error-State EKF sensor fusion. |
 | **Phase 4 — Curriculum RL & MLOps Studio** | **Planned** | Vectorized Gymnasium `BoosterReentryEnv`, 4-stage **Curriculum PPO / SAC** and **Hybrid Convex + Residual RL** policies, `.onnx` real-time inference export, **MLflow** experiment tracking (`mlops` Docker profile), and interactive `/training` Optimization & RL Studio. |

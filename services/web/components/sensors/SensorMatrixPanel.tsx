@@ -181,13 +181,13 @@ export function SensorMatrixPanel({
           <span
             className={`rounded px-1.5 py-0.5 text-[8px] font-bold ${
               aero?.plasma_blackout
-                ? "bg-orange-600 text-white"
+                ? "animate-pulse bg-red-600 text-white"
                 : "bg-sapphire/25 text-neon-bright"
             }`}
           >
             {aero?.plasma_blackout
-              ? "GPS BLACKOUT"
-              : `PLASMA ${((aero?.plasma_index ?? 0) * 100).toFixed(0)}%`}
+              ? `GPS BLACKOUT · ${(aero?.plasma_frequency_ghz ?? 0).toFixed(2)} GHz`
+              : `f_p ${(aero?.plasma_frequency_ghz ?? 0).toFixed(2)} GHz`}
           </span>
         </div>
         <div className="grid grid-cols-5 gap-1 text-center text-[9px]">

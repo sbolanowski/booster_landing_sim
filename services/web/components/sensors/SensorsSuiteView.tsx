@@ -23,17 +23,29 @@ export function SensorsSuiteView({
 }: SensorsSuiteViewProps) {
   const fiducials = cameras?.fiducials ?? telemetry?.fiducials ?? [];
   const detectedSet = new Set(fiducials.map((m) => m.marker_id));
+  const plasmaBlackout = telemetry?.aerothermal.plasma_blackout ?? false;
+  const plasmaFreqGhz = telemetry?.aerothermal.plasma_frequency_ghz ?? 0;
 
   return (
     <div className="grid h-full min-h-0 grid-rows-12 gap-2.5 overflow-hidden">
       <div className="row-span-7 grid min-h-0 grid-cols-12 gap-2.5">
         {/* Interstage Downlink Camera */}
-        <div className="col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border border-sapphire/45 bg-black">
+        <div
+          className={`col-span-4 flex min-h-0 flex-col overflow-hidden rounded-xl border bg-black ${
+            plasmaBlackout ? "border-red-500/80 shadow-[0_0_18px_rgba(244,63,94,0.35)]" : "border-sapphire/45"
+          }`}
+        >
           <div className="flex shrink-0 items-center justify-between border-b border-sapphire/35 bg-cockpit-panel px-3 py-1.5 text-[10.5px]">
             <span className="font-bold tracking-wider text-neon">INTERSTAGE DOWNLINK CAM</span>
-            <span className="text-slate-400">
-              {cameras ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}` : "--"}
-            </span>
+            {plasmaBlackout ? (
+              <span className="animate-pulse rounded bg-red-600 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-white">
+                PLASMA BLACKOUT · {plasmaFreqGhz.toFixed(2)} GHz
+              </span>
+            ) : (
+              <span className="text-slate-400">
+                {cameras ? `${cameras.interstage.width_px}x${cameras.interstage.height_px}` : "--"}
+              </span>
+            )}
           </div>
           <div className="relative min-h-0 flex-1 overflow-hidden bg-black">
             {isReplayOnly ? (
