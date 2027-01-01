@@ -10,6 +10,7 @@ mission:
   testbench_hover_assist: false
   initial_legs_deployed: false
   enable_sensor_noise: false
+  aero_moment_profile: "full"
 
 reentry_initial_state:
   altitude_m: 60000.0

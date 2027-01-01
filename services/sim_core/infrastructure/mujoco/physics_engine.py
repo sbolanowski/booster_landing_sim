@@ -669,6 +669,7 @@ class MuJoCoPhysicsEngine:
                 self._grid_fins_rad[3],
             ),
             grid_fins_progress=self._fins_progress,
+            include_cp_moment=self._config.mission.full_aero_moments,
         )
         mach = aero_eval.mach
         q_pa = aero_eval.dynamic_pressure_pa
@@ -1025,18 +1026,11 @@ class MuJoCoPhysicsEngine:
                 round(max(0.0, -rcs_roll_norm) if abs(rcs_roll_norm) > 0.04 else 0.0, 3),
             ]
 
-        # Apply full physical aerodynamic torque (shifting CP-CoM moment, aero damping, 4 grid fins)
-        aero_tau_gain = 0.35 if self._config.mission.testbench_hover_assist else 1.0
-        tau_roll_b = (
-            tau_roll_cmd + aero_tau_gain * grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
-        )
-        tau_pitch_b = (
-            tau_pitch_cmd
-            + aero_tau_gain * grid_fin_torque_b[1]
-            + slosh_torque_b[1]
-            + eng_out_tau_y
-        )
-        tau_yaw_b = tau_yaw_cmd + aero_tau_gain * grid_fin_torque_b[2]
+        # Full physical aerodynamic torque (aero damping, 4 grid fins and, for the `full` mission
+        # profile, the shifting CP-CoM fuselage moment). No ad-hoc gain factor is applied.
+        tau_roll_b = tau_roll_cmd + grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
+        tau_pitch_b = tau_pitch_cmd + grid_fin_torque_b[1] + slosh_torque_b[1] + eng_out_tau_y
+        tau_yaw_b = tau_yaw_cmd + grid_fin_torque_b[2]
 
         fx_w = (
             self._filtered_thrust_n * float(body_z_world[0])

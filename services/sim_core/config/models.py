@@ -725,6 +725,17 @@ class MissionPresetConfig:
     initial_legs_deployed: bool
     enable_sensor_noise: bool
     reentry_initial_state: ReentryInitialStateConfig | None = None
+    aero_moment_profile: str = "full"
+
+    def __post_init__(self) -> None:
+        """Validate the aerodynamic moment profile (`full` or testbench `fins_only`)."""
+        if self.aero_moment_profile not in ("full", "fins_only"):
+            raise ConfigurationError("mission.aero_moment_profile must be 'full' or 'fins_only'.")
+
+    @property
+    def full_aero_moments(self) -> bool:
+        """Return True when the fuselage CP-CoM pitching moment is applied."""
+        return self.aero_moment_profile == "full"
 
 
 @dataclass(frozen=True)

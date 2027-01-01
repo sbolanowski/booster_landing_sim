@@ -717,6 +717,7 @@ def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
         ),
         enable_sensor_noise=bool(_require_field(mission_raw, "enable_sensor_noise", "mission")),
         reentry_initial_state=reentry_state,
+        aero_moment_profile=str(mission_raw.get("aero_moment_profile", "full")),
     )
 
 

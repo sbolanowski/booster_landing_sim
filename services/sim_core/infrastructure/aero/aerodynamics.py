@@ -239,8 +239,14 @@ class CompressibleBoosterAeroModel:
         com_z_from_base_m: float,
         grid_fins_rad: tuple[float, float, float, float],
         grid_fins_progress: float,
+        include_cp_moment: bool = True,
     ) -> AeroEvaluation:
-        """Compute full 6-DoF compressible aerodynamic forces and torques in body frame."""
+        """Compute full 6-DoF compressible aerodynamic forces and torques in body frame.
+
+        With ``include_cp_moment=False`` (testbench ``fins_only`` profile) the fuselage
+        ``(z_CP - z_CoM) x F_N`` pitching moment is omitted; aerodynamic damping and grid-fin
+        torques are always kept.
+        """
         vx_b, vy_b, vz_b = vel_air_body_mps
         wx_b, wy_b, wz_b = ang_vel_body_radps
         speed = math.sqrt(vx_b * vx_b + vy_b * vy_b + vz_b * vz_b)
@@ -291,8 +297,8 @@ class CompressibleBoosterAeroModel:
         # Body aerodynamic moment from shifting Center of Pressure: r_cp x F_body
         # r_cp = (0, 0, z_CP(M) - z_CoM(t)) -> tau = (-dz * Fy, +dz * Fx, 0)
         dz_cp = cp_z - com_z_from_base_m
-        tau_cp_x = -dz_cp * fy_body
-        tau_cp_y = dz_cp * fx_body
+        tau_cp_x = -dz_cp * fy_body if include_cp_moment else 0.0
+        tau_cp_y = dz_cp * fx_body if include_cp_moment else 0.0
 
         # Aerodynamic pitch/yaw/roll damping derivatives proportional to q * S * L^2 / (2V)
         aero_damp_coeff = (q_s * self._length_m * self._length_m) / (2.0 * max(15.0, speed))
