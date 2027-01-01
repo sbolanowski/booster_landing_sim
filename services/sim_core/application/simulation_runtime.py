@@ -991,6 +991,9 @@ class SimulationRuntime:
                 legs_deployed=legs_deployed,
                 propellant_kg=prop_kg,
             )
+            with self._control_lock:
+                desired_sas = self._sas_mode
+            self._physics.set_sas_mode(desired_sas)
             self._landing_monitor.reset()
             self._perf_monitor.reset()
             self._telemetry_seq = 0

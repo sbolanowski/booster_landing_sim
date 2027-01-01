@@ -501,18 +501,28 @@ class MuJoCoPhysicsEngine:
             self._throttle = 0.0
             self._tvc_pitch_rad *= 0.85
             self._tvc_yaw_rad *= 0.85
-            for idx in range(4):
-                self._grid_fins_rad[idx] *= 0.85
-            self._rcs_thrusters[0] = 0.0
-            self._rcs_thrusters[1] = 0.0
-            self._rcs_thrusters[2] = 0.0
-            self._rcs_thrusters[3] = 0.0
-            self._rcs_thrusters[4] = 0.0
-            self._rcs_thrusters[5] = 0.0
             rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-            self._tau_b_buf[0] = grid_fin_torque_b[0]
-            self._tau_b_buf[1] = grid_fin_torque_b[1]
-            self._tau_b_buf[2] = grid_fin_torque_b[2]
+            rcs_tau_x = 0.0
+            rcs_tau_y = 0.0
+            rcs_tau_z = 0.0
+            if state.agl_m > 5.0 and self._sas_mode != "STABILITY":
+                rcs_tau_x, rcs_tau_y, rcs_tau_z = self._compute_glide_sas_unlocked(
+                    state=state,
+                    rot_mat=rot_mat,
+                    dt=dt,
+                )
+            else:
+                for idx in range(4):
+                    self._grid_fins_rad[idx] *= 0.85
+                self._rcs_thrusters[0] = 0.0
+                self._rcs_thrusters[1] = 0.0
+                self._rcs_thrusters[2] = 0.0
+                self._rcs_thrusters[3] = 0.0
+                self._rcs_thrusters[4] = 0.0
+                self._rcs_thrusters[5] = 0.0
+            self._tau_b_buf[0] = grid_fin_torque_b[0] + rcs_tau_x
+            self._tau_b_buf[1] = grid_fin_torque_b[1] + rcs_tau_y
+            self._tau_b_buf[2] = grid_fin_torque_b[2] + rcs_tau_z
             tau_aero_w = rot_mat @ self._tau_b_buf
             wrench = self._wrench_buf
             wrench[0] = aero_force_w[0]
@@ -555,6 +565,71 @@ class MuJoCoPhysicsEngine:
         )
         self._latest_propulsion = self._build_propulsion_telemetry_unlocked(isp_s=isp_now)
         return self._read_booster_state_unlocked()
+
+    def _compute_glide_sas_unlocked(
+        self,
+        state: BoosterState,
+        rot_mat: np.ndarray,
+        dt: float,
+    ) -> tuple[float, float, float]:
+        """Stabilize engine-off atmospheric glide using 4 Grid Fins + cold-gas N2 RCS."""
+        surf_cfg = self._config.booster.surfaces
+        ang_b = state.twist.angular
+        body_z_world = rot_mat[:, 2]
+        d_des = self._resolve_sas_target_vector_unlocked(state)
+
+        dot_align = float(np.clip(np.dot(body_z_world, d_des), -1.0, 1.0))
+        cross_w = np.cross(body_z_world, d_des)
+        cross_norm = float(np.linalg.norm(cross_w))
+        if cross_norm < 1e-5 and dot_align < -0.99:
+            err_w = rot_mat[:, 1] * math.pi
+        elif cross_norm > 1e-6:
+            err_w = (cross_w / cross_norm) * math.atan2(cross_norm, dot_align)
+        else:
+            err_w = np.zeros(3, dtype=np.float64)
+        err_b = rot_mat.T @ err_w
+
+        max_slew = 0.85
+        tgt_wx = max(-max_slew, min(max_slew, 1.8 * float(err_b[0])))
+        tgt_wy = max(-max_slew, min(max_slew, 1.8 * float(err_b[1])))
+        alpha_roll = 3.5 * (tgt_wx - ang_b.x)
+        alpha_pitch = 3.5 * (tgt_wy - ang_b.y)
+        alpha_yaw = -2.2 * ang_b.z
+
+        # Steer deployed titanium grid fins proportionally to attitude rate demand
+        max_fin_rad = surf_cfg.grid_fin_max_deflection_deg * _DEGREES_TO_RADIANS
+        fin_eff = self._fins_progress
+        fin_targets = (
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
+        )
+        fin_alpha = min(1.0, dt / surf_cfg.grid_fin_servo_tau_s)
+        for idx, f_tgt in enumerate(fin_targets):
+            self._grid_fins_rad[idx] += fin_alpha * (f_tgt - self._grid_fins_rad[idx])
+
+        # Cold-gas N2 RCS torque strictly bounded by configured thruster authority
+        ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
+        izz_now = float(self._model.body_inertia[self._booster_body_id, 2])
+        rcs_py_max = surf_cfg.rcs_max_pitch_yaw_torque_nm
+        rcs_roll_max = surf_cfg.rcs_max_roll_torque_nm
+        rcs_tx = max(-rcs_py_max, min(rcs_py_max, ixx_now * alpha_roll))
+        rcs_ty = max(-rcs_py_max, min(rcs_py_max, ixx_now * alpha_pitch))
+        rcs_tz = max(-rcs_roll_max, min(rcs_roll_max, izz_now * alpha_yaw))
+
+        p_norm = rcs_ty / max(1.0, rcs_py_max)
+        y_norm = rcs_tx / max(1.0, rcs_py_max)
+        r_norm = rcs_tz / max(1.0, rcs_roll_max)
+        self._rcs_thrusters = [
+            round(max(0.0, p_norm) if abs(p_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -p_norm) if abs(p_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, y_norm) if abs(y_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -y_norm) if abs(y_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, r_norm) if abs(r_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -r_norm) if abs(r_norm) > 0.04 else 0.0, 3),
+        ]
+        return (rcs_tx, rcs_ty, rcs_tz)
 
     def _advance_leg_deployment_unlocked(self, dt: float) -> None:
         """Ramp 4-leg pneumatic and 4-grid-fin hydraulic deployment smoothly."""

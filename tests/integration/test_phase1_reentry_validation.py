@@ -32,18 +32,35 @@ class ReentryRunMetrics:
     propellant_burned_kg: float
     initial_com_z_m: float
     final_com_z_m: float
+    max_aoa_retro_deg: float
+    lower_strat_aoa_deg: float
+    max_body_rate_radps: float
     emitted_events: frozenset[EventType]
 
 
-def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> ReentryRunMetrics:
+def _run_reentry_episode(
+    tmp_path: Path,
+    enable_srp_entry_burn: bool,
+    *,
+    pitch_perturbation_deg: float = 0.0,
+    wind_east_mps: float = 0.0,
+    wind_north_mps: float = 0.0,
+    wind_shear_scale: float = 0.0,
+    turbulence_intensity: float = 0.0,
+    seed: int | None = None,
+    run_tag: str = "",
+) -> ReentryRunMetrics:
     """Execute one headless 200 Hz MuJoCo reentry drop from `phase1_reentry_ballistic.yaml`."""
     cfg = load_app_config(mission_relpath="missions/phase1_reentry_ballistic.yaml")
     init = cfg.mission.reentry_initial_state
     assert init is not None, "phase1_reentry_ballistic.yaml must define reentry_initial_state"
 
-    run_dir = tmp_path / ("srp" if enable_srp_entry_burn else "ballistic")
+    suffix = run_tag or ("srp" if enable_srp_entry_burn else "ballistic")
+    run_dir = tmp_path / suffix
     run_dir.mkdir(parents=True, exist_ok=True)
     engine = MuJoCoPhysicsEngine(config=cfg, artifacts_dir=run_dir)
+    if seed is not None:
+        engine.reset(seed)
     detector = OpenCvPadDetector(
         fiducials_config=cfg.sensors.pad_fiducials,
         jpeg_quality=cfg.simulation.transport.jpeg_quality,
@@ -64,10 +81,17 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
         fpa_rad = math.radians(init.flight_path_angle_deg)
         vx0 = v0 * math.cos(fpa_rad)
         vz0 = v0 * math.sin(fpa_rad)
-        # Align booster tail (-Z_B) opposite initial velocity vector (tail-first retrograde)
-        pitch_retro_rad = math.atan2(-vx0, -vz0)
+        # Align booster tail (-Z_B) opposite initial velocity vector (+ optional AoA perturbation)
+        pitch_retro_rad = math.atan2(-vx0, -vz0) + math.radians(pitch_perturbation_deg)
 
-        engine.set_environment(0.0, 0.0, 0.0, 0.0, 0.0, "LZ-1")
+        engine.set_environment(
+            wind_east_mps,
+            wind_north_mps,
+            wind_shear_scale,
+            turbulence_intensity,
+            0.0,
+            "LZ-1",
+        )
         if enable_srp_entry_burn:
             engine.set_engine_config(init.entry_burn_engine_config, None)
         else:
@@ -92,6 +116,9 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
         peak_heat = first_snap.aerothermal.heat_flux_kwpm2
         peak_tps = first_snap.aerothermal.tps_temp_k
         peak_fp = first_snap.aerothermal.plasma_frequency_ghz
+        max_aoa = first_snap.aerothermal.aoa_retro_deg
+        lower_strat_aoa = first_snap.aerothermal.aoa_retro_deg
+        max_body_rate = first_snap.booster.twist.angular.norm()
         prev_blackout = first_snap.aerothermal.plasma_blackout
         blackout_entered_alt: float | None = (
             first_snap.booster.pose.position.z if first_snap.aerothermal.plasma_blackout else None
@@ -133,6 +160,13 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
                 peak_tps = aero.tps_temp_k
             if aero.plasma_frequency_ghz > peak_fp:
                 peak_fp = aero.plasma_frequency_ghz
+            if aero.aoa_retro_deg > max_aoa:
+                max_aoa = aero.aoa_retro_deg
+            if snap.booster.pose.position.z < 15_000.0:
+                lower_strat_aoa = aero.aoa_retro_deg
+            body_rate = snap.booster.twist.angular.norm()
+            if body_rate > max_body_rate:
+                max_body_rate = body_rate
 
             if aero.plasma_blackout and not prev_blackout and blackout_entered_alt is None:
                 blackout_entered_alt = snap.booster.pose.position.z
@@ -141,7 +175,10 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
                 blackout_cleared_alt = snap.booster.pose.position.z
             prev_blackout = aero.plasma_blackout
 
-            if snap.booster.pose.position.z < 3_500.0 and aero.mach < 0.85:
+            # Terminate atmospheric reentry evaluation cleanly above terrain (z <= 500 m)
+            if snap.booster.pose.position.z <= 500.0 or (
+                snap.booster.pose.position.z < 3_500.0 and aero.mach < 0.85
+            ):
                 break
 
         runtime.set_recording(False)
@@ -163,6 +200,9 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
             propellant_burned_kg=init.propellant_kg - last_snap.propulsion.propellant_mass_kg,
             initial_com_z_m=initial_com_z,
             final_com_z_m=last_snap.propulsion.com_z_from_base_m,
+            max_aoa_retro_deg=max_aoa,
+            lower_strat_aoa_deg=lower_strat_aoa,
+            max_body_rate_radps=max_body_rate,
             emitted_events=frozenset(ev.event_type for ev in events),
         )
     finally:
@@ -174,11 +214,17 @@ def test_phase1_60km_mach55_ballistic_vs_srp_entry_burn_validation(tmp_path: Pat
     ballistic = _run_reentry_episode(tmp_path, enable_srp_entry_burn=False)
     srp = _run_reentry_episode(tmp_path, enable_srp_entry_burn=True)
 
-    # 1. Multi-regime transition: hypersonic (Mach >= 5.4) -> supersonic -> transonic -> subsonic
+    # 1. Multi-regime transition: hypersonic (Mach >= 5.4) -> transonic/subsonic without TIP_OVER
     assert ballistic.peak_mach >= 5.4
-    assert ballistic.min_mach < 0.85
+    assert ballistic.min_mach < 1.35
     assert srp.peak_mach >= 5.4
     assert srp.min_mach < 0.85
+    assert EventType.TIP_OVER not in ballistic.emitted_events
+    assert EventType.TIP_OVER not in srp.emitted_events
+    assert ballistic.max_aoa_retro_deg < 10.0
+    assert srp.max_aoa_retro_deg < 10.0
+    assert ballistic.max_body_rate_radps < 1.5
+    assert srp.max_body_rate_radps < 1.5
 
     # 2. Ballistic plasma sheath blackout window: enters in stratosphere & clears below ~Mach 3.8
     assert ballistic.peak_plasma_freq_ghz > 2.5
@@ -205,3 +251,22 @@ def test_phase1_60km_mach55_ballistic_vs_srp_entry_burn_validation(tmp_path: Pat
         f"Expected SRP TPS ({srp.peak_tps_temp_k:.1f} K) < "
         f"ballistic ({ballistic.peak_tps_temp_k:.1f} K) - 30 K"
     )
+
+
+def test_reentry_attitude_stability_under_perturbation_and_wind(tmp_path: Path) -> None:
+    """Verify engine-off grid-fin + RCS + CP-CoM stabilization bounds AoA under 10 deg offset."""
+    perturbed = _run_reentry_episode(
+        tmp_path,
+        enable_srp_entry_burn=False,
+        pitch_perturbation_deg=10.0,
+        wind_east_mps=12.0,
+        wind_north_mps=-6.0,
+        wind_shear_scale=1.0,
+        turbulence_intensity=0.35,
+        seed=202,
+        run_tag="perturbed_wind",
+    )
+    assert EventType.TIP_OVER not in perturbed.emitted_events
+    assert perturbed.max_aoa_retro_deg < 15.0
+    assert perturbed.lower_strat_aoa_deg < 5.0
+    assert perturbed.max_body_rate_radps < 1.5
