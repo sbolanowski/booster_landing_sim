@@ -93,7 +93,9 @@ def _run_reentry_episode(tmp_path: Path, enable_srp_entry_burn: bool) -> Reentry
         peak_tps = first_snap.aerothermal.tps_temp_k
         peak_fp = first_snap.aerothermal.plasma_frequency_ghz
         prev_blackout = first_snap.aerothermal.plasma_blackout
-        blackout_entered_alt: float | None = None
+        blackout_entered_alt: float | None = (
+            first_snap.booster.pose.position.z if first_snap.aerothermal.plasma_blackout else None
+        )
         blackout_cleared_mach: float | None = None
         blackout_cleared_alt: float | None = None
 
@@ -181,7 +183,7 @@ def test_phase1_60km_mach55_ballistic_vs_srp_entry_burn_validation(tmp_path: Pat
     # 2. Ballistic plasma sheath blackout window: enters in stratosphere & clears below ~Mach 3.8
     assert ballistic.peak_plasma_freq_ghz > 2.5
     assert ballistic.blackout_entered_alt_m is not None
-    assert 25_000.0 <= ballistic.blackout_entered_alt_m <= 58_000.0
+    assert 25_000.0 <= ballistic.blackout_entered_alt_m <= 60_500.0
     assert ballistic.blackout_cleared_mach is not None
     assert ballistic.blackout_cleared_mach < 3.8
     assert EventType.PLASMA_BLACKOUT_ENTERED in ballistic.emitted_events

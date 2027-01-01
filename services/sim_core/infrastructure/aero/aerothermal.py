@@ -8,12 +8,6 @@ from dataclasses import dataclass
 from sim_core.config.models import AeroThermalPlasmaConfig
 
 _STEFAN_BOLTZMANN: float = 5.670374419e-8
-# Langmuir electron plasma frequency constant: f_p [GHz] = 8.97866e-9 * sqrt(n_e [m^-3])
-_LANGMUIR_GHZ_PER_SQRT_NE: float = 8.97866e-9
-# Effective shock-layer nitric-oxide/ablation ionization parameters calibrated for Falcon 9 reentry
-_IONIZATION_REF_DENSITY_KGPM3: float = 1.0e-2
-_IONIZATION_PREFACTOR_M3: float = 1.2e20
-_IONIZATION_ACTIVATION_TEMP_K: float = 9800.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,12 +71,16 @@ class AerothermalPlasmaModel:
         self, ambient_temp_k: float, mach: float, srp_active: bool = False
     ) -> float:
         """Compute real-gas-corrected post-shock stagnation temperature ``T_0`` in Kelvin."""
+        cfg = self._cfg
         t_ideal = ambient_temp_k * (1.0 + 0.5 * (self._gamma - 1.0) * mach * mach)
-        excess = max(0.0, t_ideal - 1200.0)
-        t_real = ambient_temp_k + (t_ideal - ambient_temp_k) / (1.0 + 0.00018 * excess)
+        excess = max(0.0, t_ideal - cfg.real_gas_onset_temp_k)
+        t_real = ambient_temp_k + (t_ideal - ambient_temp_k) / (
+            1.0 + cfg.real_gas_dissociation_coeff_per_k * excess
+        )
         if srp_active:
             # Supersonic retropropulsion plume displaces the bow shock and lowers wake T0
-            t_real = ambient_temp_k + (t_real - ambient_temp_k) * 0.86
+            wake_factor = cfg.srp_wake_stagnation_temp_factor
+            t_real = ambient_temp_k + (t_real - ambient_temp_k) * wake_factor
         return max(ambient_temp_k, t_real)
 
     def shock_electron_density_m3(
@@ -93,26 +91,30 @@ class AerothermalPlasmaModel:
         is_tail_first_reentry: bool,
     ) -> float:
         """Compute shock-layer free electron density ``n_e(T_0, rho)`` in m^-3."""
+        cfg = self._cfg
         if (
             not is_tail_first_reentry
-            or mach < 2.2
-            or stagnation_temp_k < 700.0
+            or mach < cfg.ionization_onset_mach
+            or stagnation_temp_k < cfg.ionization_min_stagnation_temp_k
             or air_density_kgpm3 <= 1e-9
         ):
             return 0.0
 
-        rho_term = math.pow(air_density_kgpm3 / _IONIZATION_REF_DENSITY_KGPM3, 0.85)
-        boltzmann = math.exp(-_IONIZATION_ACTIVATION_TEMP_K / stagnation_temp_k)
-        # Smooth onset taper between Mach 2.2 and Mach 3.0 so plasma clears cleanly below ~Mach 3
-        mach_taper = max(0.0, min(1.0, (mach - 2.2) / 0.8))
-        return float(_IONIZATION_PREFACTOR_M3 * rho_term * boltzmann * mach_taper)
+        rho_term = math.pow(
+            air_density_kgpm3 / cfg.ionization_ref_density_kgpm3,
+            cfg.ionization_density_exponent,
+        )
+        boltzmann = math.exp(-cfg.ionization_activation_temp_k / stagnation_temp_k)
+        # Smooth Mach taper so the plasma sheath fades out cleanly instead of switching off
+        taper_span = cfg.ionization_full_mach - cfg.ionization_onset_mach
+        mach_taper = max(0.0, min(1.0, (mach - cfg.ionization_onset_mach) / taper_span))
+        return float(cfg.ionization_prefactor_m3 * rho_term * boltzmann * mach_taper)
 
-    @staticmethod
-    def plasma_frequency_ghz(electron_density_m3: float) -> float:
+    def plasma_frequency_ghz(self, electron_density_m3: float) -> float:
         """Compute Langmuir plasma cutoff frequency ``f_p`` in GHz from ``n_e`` [m^-3]."""
         if electron_density_m3 <= 0.0:
             return 0.0
-        return _LANGMUIR_GHZ_PER_SQRT_NE * math.sqrt(electron_density_m3)
+        return self._cfg.langmuir_ghz_per_sqrt_ne * math.sqrt(electron_density_m3)
 
     def step(
         self,

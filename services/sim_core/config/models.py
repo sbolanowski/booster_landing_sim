@@ -407,9 +407,32 @@ class AeroThermalPlasmaConfig:
     plasma_full_sheath_heat_flux_kwpm2: float
     gps_l1_carrier_freq_ghz: float
     blackout_plasma_freq_threshold_ghz: float
+    langmuir_ghz_per_sqrt_ne: float
+    ionization_prefactor_m3: float
+    ionization_activation_temp_k: float
+    ionization_ref_density_kgpm3: float
+    ionization_density_exponent: float
+    ionization_min_stagnation_temp_k: float
+    ionization_onset_mach: float
+    ionization_full_mach: float
+    real_gas_onset_temp_k: float
+    real_gas_dissociation_coeff_per_k: float
+    srp_wake_stagnation_temp_factor: float
 
     def __post_init__(self) -> None:
         """Validate aerothermal and plasma parameters."""
+        if not (0.0 < self.ionization_onset_mach < self.ionization_full_mach):
+            raise ConfigurationError("ionization Mach taper must satisfy 0 < onset < full.")
+        if (
+            self.langmuir_ghz_per_sqrt_ne <= 0.0
+            or self.ionization_prefactor_m3 <= 0.0
+            or self.ionization_activation_temp_k <= 0.0
+            or self.ionization_ref_density_kgpm3 <= 0.0
+            or self.ionization_density_exponent <= 0.0
+        ):
+            raise ConfigurationError("plasma ionization constants must be positive.")
+        if not (0.0 < self.srp_wake_stagnation_temp_factor <= 1.0):
+            raise ConfigurationError("srp_wake_stagnation_temp_factor must be in (0, 1].")
         if self.sutton_graves_k <= 0.0 or self.effective_blunt_radius_m <= 0.0:
             raise ConfigurationError("Sutton-Graves heating parameters must be positive.")
         if not (0.0 < self.plasma_onset_heat_flux_kwpm2 < self.plasma_full_sheath_heat_flux_kwpm2):

@@ -324,6 +324,11 @@ def _parse_booster_config(raw: dict[str, Any]) -> BoosterConfig:
     )
 
 
+def _atp_float(raw: dict[str, Any], key: str) -> float:
+    """Read a required float from the `atmosphere.aerothermal_plasma` section."""
+    return float(_require_field(raw, key, "atmosphere.aerothermal_plasma"))
+
+
 def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
     """Parse and validate `atmosphere.yaml` into an `AtmosphereConfig`."""
     isa_raw = _require_section(raw, "isa_reference", "atmosphere")
@@ -450,6 +455,23 @@ def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
                     "blackout_plasma_freq_threshold_ghz",
                     "atmosphere.aerothermal_plasma",
                 )
+            ),
+            langmuir_ghz_per_sqrt_ne=_atp_float(atp_raw, "langmuir_ghz_per_sqrt_ne"),
+            ionization_prefactor_m3=_atp_float(atp_raw, "ionization_prefactor_m3"),
+            ionization_activation_temp_k=_atp_float(atp_raw, "ionization_activation_temp_k"),
+            ionization_ref_density_kgpm3=_atp_float(atp_raw, "ionization_ref_density_kgpm3"),
+            ionization_density_exponent=_atp_float(atp_raw, "ionization_density_exponent"),
+            ionization_min_stagnation_temp_k=_atp_float(
+                atp_raw, "ionization_min_stagnation_temp_k"
+            ),
+            ionization_onset_mach=_atp_float(atp_raw, "ionization_onset_mach"),
+            ionization_full_mach=_atp_float(atp_raw, "ionization_full_mach"),
+            real_gas_onset_temp_k=_atp_float(atp_raw, "real_gas_onset_temp_k"),
+            real_gas_dissociation_coeff_per_k=_atp_float(
+                atp_raw, "real_gas_dissociation_coeff_per_k"
+            ),
+            srp_wake_stagnation_temp_factor=_atp_float(
+                atp_raw, "srp_wake_stagnation_temp_factor"
             ),
         ),
     )

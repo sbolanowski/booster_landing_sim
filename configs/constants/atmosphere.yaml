@@ -56,3 +56,18 @@ aerothermal_plasma:
   plasma_full_sheath_heat_flux_kwpm2: 420.0
   gps_l1_carrier_freq_ghz: 1.57542
   blackout_plasma_freq_threshold_ghz: 1.57542
+  # Shock-layer plasma model (engineering calibration, NOT flight-validated).
+  # Electron density follows Saha-type scaling n_e ~ rho^0.5 * exp(-T_act / T_0), gated by a
+  # smooth Mach taper. Constants were tuned so the GPS L1 cutoff boundary falls at ~Mach 3.9 at
+  # 55 km and ~Mach 3.2 at 8 km, giving blackout exit near Mach 3 for a ballistic booster entry.
+  langmuir_ghz_per_sqrt_ne: 8.97866e-9
+  ionization_prefactor_m3: 1.2e20
+  ionization_activation_temp_k: 7000.0
+  ionization_ref_density_kgpm3: 0.01
+  ionization_density_exponent: 0.5
+  ionization_min_stagnation_temp_k: 700.0
+  ionization_onset_mach: 2.4
+  ionization_full_mach: 3.4
+  real_gas_onset_temp_k: 1200.0
+  real_gas_dissociation_coeff_per_k: 0.00018
+  srp_wake_stagnation_temp_factor: 0.86

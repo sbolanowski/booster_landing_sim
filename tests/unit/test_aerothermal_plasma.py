@@ -19,11 +19,6 @@ from sim_core.infrastructure.vision.pad_detector import OpenCvPadDetector
 
 def test_langmuir_plasma_frequency_and_gps_cutoff_physics() -> None:
     """Verify exact Langmuir f_p = 8.979e-9 * sqrt(n_e) relation and GPS L1 blackout cutoff."""
-    # Critical electron density for GPS L1 (1.57542 GHz) is ~3.078e16 m^-3
-    n_crit = (1.57542 / 8.97866e-9) ** 2
-    assert AerothermalPlasmaModel.plasma_frequency_ghz(n_crit) == pytest.approx(1.57542, rel=1e-4)
-    assert AerothermalPlasmaModel.plasma_frequency_ghz(0.0) == 0.0
-
     cfg = load_app_config()
     atm = UsStandardAtmosphere1976(cfg.atmosphere.isa)
     model = AerothermalPlasmaModel(
@@ -31,6 +26,11 @@ def test_langmuir_plasma_frequency_and_gps_cutoff_physics() -> None:
         reference_area_m2=cfg.atmosphere.aerodynamics.reference_area_m2,
         gamma=cfg.atmosphere.isa.heat_capacity_ratio_gamma,
     )
+    # Critical electron density for GPS L1 (1.57542 GHz) is ~3.078e16 m^-3
+    k_lang = cfg.atmosphere.aerothermal_plasma.langmuir_ghz_per_sqrt_ne
+    n_crit = (1.57542 / k_lang) ** 2
+    assert model.plasma_frequency_ghz(n_crit) == pytest.approx(1.57542, rel=1e-4)
+    assert model.plasma_frequency_ghz(0.0) == 0.0
 
     # Tail-first hypersonic stratosphere (35 km, Mach 5.5) -> active RF/GPS blackout
     s35 = atm.sample(35_000.0)
