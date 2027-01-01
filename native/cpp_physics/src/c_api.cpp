@@ -160,10 +160,11 @@ inline void quat_to_rotmat(double qw, double qx, double qy, double qz, double r[
     r[8] = 1.0 - 2.0 * (xx + yy);
 }
 
-/** Step a single vectorized 6-DoF booster environment by `substeps * dt` in pure C++20. */
+/** Step a single vectorized 6-DoF booster environment by `substeps * dt` with full Phase 1 physics. */
 inline void step_single_batch_env(
     std::size_t env_idx,
     const AeroConfigC& cfg,
+    const Phase1Tables& tables,
     double dry_mass_kg,
     double max_thrust_n,
     double isp_s,
@@ -206,8 +207,12 @@ inline void step_single_batch_env(
     const double fin_pitch = std::clamp(act[4], -0.35, 0.35);
     const double fin_yaw = std::clamp(act[5], -0.35, 0.35);
 
+    const double cluster_scale =
+        cfg.max_thrust_sl_n > 1.0 ? (max_thrust_n / cfg.max_thrust_sl_n) : 1.0;
+
     AeroInputC aero_in{};
     AeroOutputC aero_out{};
+    Us76SampleC atm{};
     double done_flag = 0.0;
     double agl_m = std::max(0.0, pz - com_height_m);
 
@@ -217,8 +222,11 @@ inline void step_single_batch_env(
         }
 
         const double total_mass = std::max(1000.0, dry_mass_kg + prop_kg);
-        const double eff_throttle = prop_kg > 1.0 ? cmd_throttle : 0.0;
-        const double thrust_n = eff_throttle * max_thrust_n;
+        const double fill_frac = cfg.max_reentry_propellant_kg > 1.0
+            ? std::clamp(prop_kg / cfg.max_reentry_propellant_kg, 0.0, 1.0)
+            : 0.0;
+        const double com_z_now = cfg.com_z_dry_from_base_m +
+            fill_frac * (cfg.com_z_wet_from_base_m - cfg.com_z_dry_from_base_m);
 
         // 1. Altitude-layered wind shear + Dryden turbulence (zero-alloc C++)
         const double alt = std::max(0.0, pz);
@@ -254,13 +262,30 @@ inline void step_single_batch_env(
             wind_z = w_turb;
         }
 
-        // 2. Aerodynamics, Grid Fins & Aerothermal Plasma
+        // 2. Pressure-dependent Merlin propulsion + US-76 ambient sample
+        atm = tables.sample_us76(cfg, alt);
+        const double p_ratio = std::clamp(
+            atm.pressure_pa / std::max(1.0, cfg.sea_level_pressure_pa), 0.0, 1.0
+        );
+        const double single_max_t = cfg.max_thrust_vac_n -
+            p_ratio * (cfg.max_thrust_vac_n - cfg.max_thrust_sl_n);
+        const double max_t_now = single_max_t * cluster_scale;
+        const double isp_now = cfg.isp_vac_s > 0.0
+            ? (cfg.isp_vac_s - p_ratio * (cfg.isp_vac_s - cfg.isp_sl_s))
+            : isp_s;
+        const double eff_throttle = prop_kg > 1.0 ? cmd_throttle : 0.0;
+        const double thrust_n = eff_throttle * max_t_now;
+
+        // 3. Full Phase 1 Compressible Mach 0-7 Aerodynamics, CP shift, Grid Fins & Plasma
         quat_to_rotmat(qw, qx, qy, qz, aero_in.rot_mat);
         aero_in.alt_m = alt;
         aero_in.agl_m = agl_m;
         aero_in.vel_x = vx;
         aero_in.vel_y = vy;
         aero_in.vel_z = vz;
+        aero_in.ang_vel_b_x = wx;
+        aero_in.ang_vel_b_y = wy;
+        aero_in.ang_vel_b_z = wz;
         aero_in.wind_x = wind_e;
         aero_in.wind_y = wind_n;
         aero_in.wind_z = wind_z;
@@ -269,34 +294,31 @@ inline void step_single_batch_env(
         aero_in.grid_fins_rad[2] = -fin_roll + fin_yaw;
         aero_in.grid_fins_rad[3] = -fin_pitch + fin_yaw;
         aero_in.fins_progress = 1.0;
+        aero_in.com_z_from_base_m = com_z_now;
         aero_in.throttle = eff_throttle;
         aero_in.filtered_thrust_n = thrust_n;
         aero_in.total_mass_kg = total_mass;
         aero_in.tps_temp_k = tps_temp_k;
         aero_in.soot_index = soot_idx;
         aero_in.dt = dt;
-        compute_aero_and_plasma(cfg, aero_in, aero_out);
+        compute_aero_and_plasma_tables(cfg, tables, aero_in, aero_out);
 
         tps_temp_k = aero_out.tps_temp_k;
         soot_idx = aero_out.soot_index;
 
-        // 3. Thrust vectoring (TVC) body force & torque
+        // 4. Thrust vectoring (TVC) body force & torque using dynamic CoM lever arm
         const double fbx = thrust_n * std::sin(tvc_pitch);
         const double fby = thrust_n * std::sin(tvc_yaw);
         const double fbz = thrust_n * std::cos(tvc_pitch) * std::cos(tvc_yaw);
-        const double r_nozzle_z = -0.78 * com_height_m;
+        const double r_nozzle_z = -com_z_now;
 
-        // World thrust = R * F_body
         const double fwx = aero_in.rot_mat[0] * fbx + aero_in.rot_mat[1] * fby + aero_in.rot_mat[2] * fbz;
         const double fwy = aero_in.rot_mat[3] * fbx + aero_in.rot_mat[4] * fby + aero_in.rot_mat[5] * fbz;
         const double fwz = aero_in.rot_mat[6] * fbx + aero_in.rot_mat[7] * fby + aero_in.rot_mat[8] * fbz;
 
-        const double g_ratio = kEarthRadiusM / (kEarthRadiusM + alt);
-        const double g_local = cfg.standard_gravity_mps2 * g_ratio * g_ratio;
-
         const double ax = (fwx + aero_out.drag_w[0]) / total_mass;
         const double ay = (fwy + aero_out.drag_w[1]) / total_mass;
-        const double az = (fwz + aero_out.drag_w[2]) / total_mass - g_local;
+        const double az = (fwz + aero_out.drag_w[2]) / total_mass - atm.gravity_mps2;
 
         // Symplectic Euler translational integration
         vx += ax * dt;
@@ -306,16 +328,21 @@ inline void step_single_batch_env(
         py += vy * dt;
         pz += vz * dt;
 
-        // 4. Rotational 6-DoF rigid-body integration (cylinder inertia approximation)
-        const double h_cyl = 2.0 * com_height_m;
-        const double r_cyl = cfg.fuselage_radius_m;
-        const double i_trans = std::max(1e5, (1.0 / 12.0) * total_mass * (3.0 * r_cyl * r_cyl + h_cyl * h_cyl));
-        const double i_roll = std::max(2e4, 0.5 * total_mass * r_cyl * r_cyl);
+        // 5. Rotational 6-DoF rigid-body integration using exact dry-to-wet dynamic inertia tensor
+        const double i_trans = std::max(
+            1e5,
+            cfg.dry_inertia_ixx_iyy_kgm2 +
+                fill_frac * (cfg.wet_inertia_ixx_iyy_kgm2 - cfg.dry_inertia_ixx_iyy_kgm2)
+        );
+        const double i_roll = std::max(
+            2e4,
+            cfg.dry_inertia_izz_kgm2 +
+                fill_frac * (cfg.wet_inertia_izz_kgm2 - cfg.dry_inertia_izz_kgm2)
+        );
 
-        // Torque = r_nozzle x F_tvc + grid_fin_torque - aerodynamic rate damping
-        const double tau_x = -r_nozzle_z * fby + aero_out.fin_torque_b[0] - 0.08 * i_trans * wx;
-        const double tau_y = r_nozzle_z * fbx + aero_out.fin_torque_b[1] - 0.08 * i_trans * wy;
-        const double tau_z = aero_out.fin_torque_b[2] - 0.12 * i_roll * wz;
+        const double tau_x = -r_nozzle_z * fby + aero_out.fin_torque_b[0];
+        const double tau_y = r_nozzle_z * fbx + aero_out.fin_torque_b[1];
+        const double tau_z = aero_out.fin_torque_b[2];
 
         wx += (tau_x / i_trans) * dt;
         wy += (tau_y / i_trans) * dt;
@@ -340,9 +367,9 @@ inline void step_single_batch_env(
             qz *= inv_q;
         }
 
-        // 5. Rocket equation mass depletion
-        if (thrust_n > 0.0 && isp_s > 1.0) {
-            const double mdot = thrust_n / (isp_s * cfg.standard_gravity_mps2);
+        // 6. Rocket equation mass depletion using ambient-pressure Isp(P_a)
+        if (thrust_n > 0.0 && isp_now > 1.0) {
+            const double mdot = thrust_n / (isp_now * cfg.standard_gravity_mps2);
             prop_kg = std::max(0.0, prop_kg - mdot * dt);
         }
 
@@ -404,11 +431,22 @@ inline void step_single_batch_env(
 extern "C" {
 
 int32_t booster_cpp_abi_version() {
-    return 1;
+    return 2;
 }
 
 int32_t booster_cpp_worker_threads() {
     return static_cast<int32_t>(booster::global_pool().size());
+}
+
+void booster_eval_us76(
+    const booster::AeroConfigC* cfg,
+    double geometric_altitude_m,
+    booster::Us76SampleC* out
+) {
+    if (cfg != nullptr && out != nullptr) {
+        const booster::Phase1Tables tables = booster::Phase1Tables::from_config(*cfg);
+        *out = tables.sample_us76(*cfg, geometric_altitude_m);
+    }
 }
 
 void booster_eval_ocean_deck(
@@ -476,14 +514,16 @@ void booster_batch_step_6dof(
     }
     const int safe_substeps = std::max(1, substeps);
     const booster::AeroConfigC cfg_copy = *cfg;
+    const booster::Phase1Tables tables = booster::Phase1Tables::from_config(cfg_copy);
 
     booster::global_pool().parallel_for(
         static_cast<std::size_t>(num_envs),
-        [=](std::size_t begin, std::size_t end) {
+        [&, cfg_copy, tables](std::size_t begin, std::size_t end) {
             for (std::size_t i = begin; i < end; ++i) {
                 booster::step_single_batch_env(
                     i,
                     cfg_copy,
+                    tables,
                     dry_mass_kg,
                     max_thrust_n,
                     isp_s,

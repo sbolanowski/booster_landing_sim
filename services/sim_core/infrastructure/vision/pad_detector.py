@@ -8,8 +8,10 @@ import cv2
 import numpy as np
 
 from sim_core.config.models import PadFiducialsConfig
+from sim_core.domain.enums import CameraId
 from sim_core.domain.value_objects import PadFiducialDetection
 from sim_core.infrastructure.vision.lz1_pad import resolve_aruco_dictionary
+from sim_core.infrastructure.vision.plasma_optics import apply_plasma_edge_glow
 
 _RGB_CHANNELS: Final[int] = 3
 
@@ -40,8 +42,21 @@ class OpenCvPadDetector:
         self._jpeg_quality = max(45, min(92, int(quality)))
         return self._jpeg_quality
 
-    def encode_jpeg_array(self, rgb_array: np.ndarray) -> bytes:
-        """Encode an RGB uint8 NumPy array directly into JPEG bytes without extra copies."""
+    def encode_jpeg_array(
+        self,
+        rgb_array: np.ndarray,
+        plasma_index: float = 0.0,
+        heat_flux_kwpm2: float = 0.0,
+        camera_id: CameraId = CameraId.INTERSTAGE,
+    ) -> bytes:
+        """Encode an RGB uint8 NumPy array into JPEG bytes with optional optical plasma glow."""
+        if plasma_index > 0.03:
+            rgb_array = apply_plasma_edge_glow(
+                rgb_array,
+                plasma_index=plasma_index,
+                heat_flux_kwpm2=heat_flux_kwpm2,
+                camera_id=camera_id,
+            )
         bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
         return self._encode_bgr(bgr_array)
 
@@ -53,9 +68,20 @@ class OpenCvPadDetector:
         return self.encode_jpeg_array(rgb_array)
 
     def detect_and_encode_jpeg_array(
-        self, rgb_array: np.ndarray, run_detection: bool = True
+        self,
+        rgb_array: np.ndarray,
+        run_detection: bool = True,
+        plasma_index: float = 0.0,
+        heat_flux_kwpm2: float = 0.0,
     ) -> tuple[tuple[PadFiducialDetection, ...], bytes]:
-        """Detect macro/micro LZ-1 markers (when in range) and encode clean JPEG directly."""
+        """Detect macro/micro LZ-1 markers (when in range) and encode JPEG with plasma glow."""
+        if plasma_index > 0.03:
+            rgb_array = apply_plasma_edge_glow(
+                rgb_array,
+                plasma_index=plasma_index,
+                heat_flux_kwpm2=heat_flux_kwpm2,
+                camera_id=CameraId.BELLY,
+            )
         bgr_array = cv2.cvtColor(rgb_array, cv2.COLOR_RGB2BGR)
         if not run_detection:
             return ((), self._encode_bgr(bgr_array))

@@ -25,6 +25,7 @@ from sim_core.config.models import (
     AeroThermalPlasmaConfig,
     AppConfig,
     AtmosphereConfig,
+    AtmosphereLayerConfig,
     AvionicsBusConfig,
     BoosterConfig,
     BoosterControlSurfacesConfig,
@@ -46,6 +47,7 @@ from sim_core.config.models import (
     MissionPresetConfig,
     PadFiducialsConfig,
     RadarAltimeterConfig,
+    ReentryInitialStateConfig,
     SensorsConfig,
     SimulationConfig,
     TestbenchControlConfig,
@@ -322,11 +324,34 @@ def _parse_booster_config(raw: dict[str, Any]) -> BoosterConfig:
     )
 
 
+def _atp_float(raw: dict[str, Any], key: str) -> float:
+    """Read a required float from the `atmosphere.aerothermal_plasma` section."""
+    return float(_require_field(raw, key, "atmosphere.aerothermal_plasma"))
+
+
 def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
     """Parse and validate `atmosphere.yaml` into an `AtmosphereConfig`."""
     isa_raw = _require_section(raw, "isa_reference", "atmosphere")
     aero_raw = _require_section(raw, "aerodynamics", "atmosphere")
     atp_raw = _require_section(raw, "aerothermal_plasma", "atmosphere")
+
+    layers_raw = _require_field(isa_raw, "layers", "atmosphere.isa_reference")
+    if not isinstance(layers_raw, list | tuple) or len(layers_raw) == 0:
+        raise ConfigurationError("atmosphere.isa_reference.layers must be a non-empty list.")
+    layers: list[AtmosphereLayerConfig] = []
+    for idx, layer_item in enumerate(layers_raw):
+        if not isinstance(layer_item, dict):
+            raise ConfigurationError(
+                f"atmosphere.isa_reference.layers[{idx}] must be a YAML mapping."
+            )
+        src = f"atmosphere.isa_reference.layers[{idx}]"
+        layers.append(
+            AtmosphereLayerConfig(
+                name=str(_require_field(layer_item, "name", src)),
+                base_geopotential_m=float(_require_field(layer_item, "base_geopotential_m", src)),
+                lapse_rate_kpm=float(_require_field(layer_item, "lapse_rate_kpm", src)),
+            )
+        )
 
     return AtmosphereConfig(
         isa=IsaReferenceConfig(
@@ -351,6 +376,24 @@ def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
             earth_mean_radius_m=float(
                 _require_field(isa_raw, "earth_mean_radius_m", "atmosphere.isa_reference")
             ),
+            standard_gravity_mps2=float(
+                _require_field(isa_raw, "standard_gravity_mps2", "atmosphere.isa_reference")
+            ),
+            geopotential_earth_radius_m=float(
+                _require_field(
+                    isa_raw, "geopotential_earth_radius_m", "atmosphere.isa_reference"
+                )
+            ),
+            sutherland_beta_kg_m_s_k05=float(
+                _require_field(isa_raw, "sutherland_beta_kg_m_s_k05", "atmosphere.isa_reference")
+            ),
+            sutherland_temp_k=float(
+                _require_field(isa_raw, "sutherland_temp_k", "atmosphere.isa_reference")
+            ),
+            max_standard_altitude_m=float(
+                _require_field(isa_raw, "max_standard_altitude_m", "atmosphere.isa_reference")
+            ),
+            layers=tuple(layers),
         ),
         aerodynamics=AeroCoefficientsConfig(
             reference_area_m2=float(
@@ -412,6 +455,23 @@ def _parse_atmosphere_config(raw: dict[str, Any]) -> AtmosphereConfig:
                     "blackout_plasma_freq_threshold_ghz",
                     "atmosphere.aerothermal_plasma",
                 )
+            ),
+            langmuir_ghz_per_sqrt_ne=_atp_float(atp_raw, "langmuir_ghz_per_sqrt_ne"),
+            ionization_prefactor_m3=_atp_float(atp_raw, "ionization_prefactor_m3"),
+            ionization_activation_temp_k=_atp_float(atp_raw, "ionization_activation_temp_k"),
+            ionization_ref_density_kgpm3=_atp_float(atp_raw, "ionization_ref_density_kgpm3"),
+            ionization_density_exponent=_atp_float(atp_raw, "ionization_density_exponent"),
+            ionization_min_stagnation_temp_k=_atp_float(
+                atp_raw, "ionization_min_stagnation_temp_k"
+            ),
+            ionization_onset_mach=_atp_float(atp_raw, "ionization_onset_mach"),
+            ionization_full_mach=_atp_float(atp_raw, "ionization_full_mach"),
+            real_gas_onset_temp_k=_atp_float(atp_raw, "real_gas_onset_temp_k"),
+            real_gas_dissociation_coeff_per_k=_atp_float(
+                atp_raw, "real_gas_dissociation_coeff_per_k"
+            ),
+            srp_wake_stagnation_temp_factor=_atp_float(
+                atp_raw, "srp_wake_stagnation_temp_factor"
             ),
         ),
     )
@@ -614,6 +674,36 @@ def _parse_landing_zone_config(raw: dict[str, Any]) -> LandingZoneConfig:
 def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
     """Parse and validate a mission YAML file into a `MissionPresetConfig`."""
     mission_raw = _require_section(raw, "mission", "mission_file")
+    reentry_state: ReentryInitialStateConfig | None = None
+    reentry_raw = raw.get("reentry_initial_state")
+    if isinstance(reentry_raw, dict):
+        reentry_state = ReentryInitialStateConfig(
+            altitude_m=float(_require_field(reentry_raw, "altitude_m", "reentry_initial_state")),
+            mach=float(_require_field(reentry_raw, "mach", "reentry_initial_state")),
+            flight_path_angle_deg=float(
+                _require_field(reentry_raw, "flight_path_angle_deg", "reentry_initial_state")
+            ),
+            propellant_kg=float(
+                _require_field(reentry_raw, "propellant_kg", "reentry_initial_state")
+            ),
+            grid_fins_deployed=bool(
+                _require_field(reentry_raw, "grid_fins_deployed", "reentry_initial_state")
+            ),
+            entry_burn_start_altitude_m=float(
+                _require_field(
+                    reentry_raw, "entry_burn_start_altitude_m", "reentry_initial_state"
+                )
+            ),
+            entry_burn_duration_s=float(
+                _require_field(reentry_raw, "entry_burn_duration_s", "reentry_initial_state")
+            ),
+            entry_burn_engine_config=int(
+                _require_field(reentry_raw, "entry_burn_engine_config", "reentry_initial_state")
+            ),
+            entry_burn_throttle=float(
+                _require_field(reentry_raw, "entry_burn_throttle", "reentry_initial_state")
+            ),
+        )
     return MissionPresetConfig(
         name=str(_require_field(mission_raw, "name", "mission")),
         phase=int(_require_field(mission_raw, "phase", "mission")),
@@ -626,6 +716,8 @@ def _parse_mission_config(raw: dict[str, Any]) -> MissionPresetConfig:
             _require_field(mission_raw, "initial_legs_deployed", "mission")
         ),
         enable_sensor_noise=bool(_require_field(mission_raw, "enable_sensor_noise", "mission")),
+        reentry_initial_state=reentry_state,
+        aero_moment_profile=str(mission_raw.get("aero_moment_profile", "full")),
     )
 
 

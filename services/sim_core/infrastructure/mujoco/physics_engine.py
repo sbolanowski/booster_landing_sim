@@ -29,6 +29,10 @@ from sim_core.domain.value_objects import (
     Twist3D,
     Vector3,
 )
+from sim_core.infrastructure.aero.aerodynamics import CompressibleBoosterAeroModel
+from sim_core.infrastructure.aero.aerothermal import AerothermalPlasmaModel
+from sim_core.infrastructure.aero.atmosphere import AtmosphereSample, UsStandardAtmosphere1976
+from sim_core.infrastructure.aero.propulsion import MassProperties, RocketPropulsionModel
 from sim_core.infrastructure.mujoco.environment_models import (
     ASDS_OCISLY_CENTER_X_M,
     ASDS_OCISLY_CENTER_Y_M,
@@ -97,6 +101,16 @@ class MuJoCoPhysicsEngine:
         self._booster_body_id = int(
             mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_BODY, _BOOSTER_BODY_NAME)
         )
+        # Sum child appendage body masses (nozzle + 4 grid fins + 4 landing legs) so the
+        # MuJoCo rigid-body subtree mass equals `dry_mass_kg + propellant_kg` exactly.
+        self._appendage_mass_kg = float(
+            sum(
+                self._model.body_mass[b_id]
+                for b_id in range(self._model.nbody)
+                if b_id != self._booster_body_id
+                and int(self._model.body_parentid[b_id]) == self._booster_body_id
+            )
+        )
         self._accel_sensor_id = int(
             mujoco.mj_name2id(self._model, mujoco.mjtObj.mjOBJ_SENSOR, _IMU_ACCEL_SENSOR_NAME)
         )
@@ -125,6 +139,7 @@ class MuJoCoPhysicsEngine:
         self._inertia_buf = np.zeros(3, dtype=np.float64)
         self._accel_w_buf = np.zeros(3, dtype=np.float64)
         self._tau_b_buf = np.zeros(3, dtype=np.float64)
+        self._force_b_buf = np.zeros(3, dtype=np.float64)
         self._vel_air_b_buf = np.zeros(3, dtype=np.float64)
         self._last_plume_alpha: float = -1.0
         self._surface_geom_ids = frozenset(
@@ -211,6 +226,20 @@ class MuJoCoPhysicsEngine:
         self._engine_config: int = 1
         self._engine_out_index: int | None = None
         self._env_settings = EnvironmentSettings()
+        self._atmosphere = UsStandardAtmosphere1976(config.atmosphere.isa)
+        self._propulsion_model = RocketPropulsionModel(
+            booster_config=config.booster,
+            sea_level_pressure_pa=config.atmosphere.isa.sea_level_pressure_pa,
+        )
+        self._aero_model = CompressibleBoosterAeroModel(
+            aero_config=config.atmosphere.aerodynamics,
+            booster_config=config.booster,
+        )
+        self._aerothermal_model = AerothermalPlasmaModel(
+            atp_config=config.atmosphere.aerothermal_plasma,
+            reference_area_m2=config.atmosphere.aerodynamics.reference_area_m2,
+            gamma=config.atmosphere.isa.heat_capacity_ratio_gamma,
+        )
         self._wind_model = DrydenWindModel(seed=config.mission.default_seed)
         self._slosh_model = FuelSloshModel()
         self._crush_core = CrushCoreLegModel()
@@ -249,6 +278,8 @@ class MuJoCoPhysicsEngine:
             self._wind_model.reset(seed)
             self._slosh_model.reset()
             self._crush_core.reset()
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
             self._rcs_thrusters = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             self._soot_index = 0.0
             self._slosh_offset_m = (0.0, 0.0)
@@ -257,7 +288,8 @@ class MuJoCoPhysicsEngine:
             self._ocean_deck_state = evaluate_asds_ocean_deck(
                 0.0, self._env_settings.sea_state, self._env_settings.target_pad
             )
-            self._tps_temp_k = self._config.atmosphere.aerothermal_plasma.tps_initial_temp_k
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
 
             mujoco.mj_resetData(self._model, self._data)
             self._data.xfrc_applied[:] = 0.0
@@ -379,6 +411,8 @@ class MuJoCoPhysicsEngine:
             self._grid_fins_rad = [0.0, 0.0, 0.0, 0.0]
             self._slosh_model.reset()
             self._crush_core.reset()
+            self._aerothermal_model.reset()
+            self._tps_temp_k = self._aerothermal_model.tps_temp_k
             self._rcs_thrusters = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
             self._soot_index = 0.0
             self._slosh_offset_m = (0.0, 0.0)
@@ -457,7 +491,7 @@ class MuJoCoPhysicsEngine:
             self._env_settings.sea_state,
             self._env_settings.target_pad,
         )
-        aero_snapshot, aero_force_w, grid_fin_torque_b = (
+        aero_snapshot, aero_force_w, grid_fin_torque_b, atm = (
             self._compute_aero_and_plasma_unlocked(state, dt)
         )
         self._latest_aero = aero_snapshot
@@ -467,18 +501,28 @@ class MuJoCoPhysicsEngine:
             self._throttle = 0.0
             self._tvc_pitch_rad *= 0.85
             self._tvc_yaw_rad *= 0.85
-            for idx in range(4):
-                self._grid_fins_rad[idx] *= 0.85
-            self._rcs_thrusters[0] = 0.0
-            self._rcs_thrusters[1] = 0.0
-            self._rcs_thrusters[2] = 0.0
-            self._rcs_thrusters[3] = 0.0
-            self._rcs_thrusters[4] = 0.0
-            self._rcs_thrusters[5] = 0.0
             rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-            self._tau_b_buf[0] = grid_fin_torque_b[0]
-            self._tau_b_buf[1] = grid_fin_torque_b[1]
-            self._tau_b_buf[2] = grid_fin_torque_b[2]
+            rcs_tau_x = 0.0
+            rcs_tau_y = 0.0
+            rcs_tau_z = 0.0
+            if state.agl_m > 5.0 and self._sas_mode != "STABILITY":
+                rcs_tau_x, rcs_tau_y, rcs_tau_z = self._compute_glide_sas_unlocked(
+                    state=state,
+                    rot_mat=rot_mat,
+                    dt=dt,
+                )
+            else:
+                for idx in range(4):
+                    self._grid_fins_rad[idx] *= 0.85
+                self._rcs_thrusters[0] = 0.0
+                self._rcs_thrusters[1] = 0.0
+                self._rcs_thrusters[2] = 0.0
+                self._rcs_thrusters[3] = 0.0
+                self._rcs_thrusters[4] = 0.0
+                self._rcs_thrusters[5] = 0.0
+            self._tau_b_buf[0] = grid_fin_torque_b[0] + rcs_tau_x
+            self._tau_b_buf[1] = grid_fin_torque_b[1] + rcs_tau_y
+            self._tau_b_buf[2] = grid_fin_torque_b[2] + rcs_tau_z
             tau_aero_w = rot_mat @ self._tau_b_buf
             wrench = self._wrench_buf
             wrench[0] = aero_force_w[0]
@@ -494,8 +538,17 @@ class MuJoCoPhysicsEngine:
                 command=command,
                 aero_force_w=aero_force_w,
                 grid_fin_torque_b=grid_fin_torque_b,
+                atm=atm,
                 dt=dt,
             )
+
+        # Apply exact inverse-square planetary gravity relief (MuJoCo uses constant -g0 along Z)
+        g_relief = self._atmosphere.standard_gravity_mps2 - atm.gravity_mps2
+        if g_relief > 0.0:
+            total_vehicle_mass = self._propulsion_model.compute_mass_properties(
+                self._propellant_kg
+            ).total_mass_kg
+            wrench[2] += total_vehicle_mass * g_relief
 
         contact_wrench = self._compute_deck_and_crush_core_wrench_unlocked(state)
         wrench += contact_wrench
@@ -512,6 +565,71 @@ class MuJoCoPhysicsEngine:
         )
         self._latest_propulsion = self._build_propulsion_telemetry_unlocked(isp_s=isp_now)
         return self._read_booster_state_unlocked()
+
+    def _compute_glide_sas_unlocked(
+        self,
+        state: BoosterState,
+        rot_mat: np.ndarray,
+        dt: float,
+    ) -> tuple[float, float, float]:
+        """Stabilize engine-off atmospheric glide using 4 Grid Fins + cold-gas N2 RCS."""
+        surf_cfg = self._config.booster.surfaces
+        ang_b = state.twist.angular
+        body_z_world = rot_mat[:, 2]
+        d_des = self._resolve_sas_target_vector_unlocked(state)
+
+        dot_align = float(np.clip(np.dot(body_z_world, d_des), -1.0, 1.0))
+        cross_w = np.cross(body_z_world, d_des)
+        cross_norm = float(np.linalg.norm(cross_w))
+        if cross_norm < 1e-5 and dot_align < -0.99:
+            err_w = rot_mat[:, 1] * math.pi
+        elif cross_norm > 1e-6:
+            err_w = (cross_w / cross_norm) * math.atan2(cross_norm, dot_align)
+        else:
+            err_w = np.zeros(3, dtype=np.float64)
+        err_b = rot_mat.T @ err_w
+
+        max_slew = 0.85
+        tgt_wx = max(-max_slew, min(max_slew, 1.8 * float(err_b[0])))
+        tgt_wy = max(-max_slew, min(max_slew, 1.8 * float(err_b[1])))
+        alpha_roll = 3.5 * (tgt_wx - ang_b.x)
+        alpha_pitch = 3.5 * (tgt_wy - ang_b.y)
+        alpha_yaw = -2.2 * ang_b.z
+
+        # Steer deployed titanium grid fins proportionally to attitude rate demand
+        max_fin_rad = surf_cfg.grid_fin_max_deflection_deg * _DEGREES_TO_RADIANS
+        fin_eff = self._fins_progress
+        fin_targets = (
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_roll + 0.25 * alpha_yaw) * fin_eff)),
+            max(-max_fin_rad, min(max_fin_rad, (-0.35 * alpha_pitch + 0.25 * alpha_yaw) * fin_eff)),
+        )
+        fin_alpha = min(1.0, dt / surf_cfg.grid_fin_servo_tau_s)
+        for idx, f_tgt in enumerate(fin_targets):
+            self._grid_fins_rad[idx] += fin_alpha * (f_tgt - self._grid_fins_rad[idx])
+
+        # Cold-gas N2 RCS torque strictly bounded by configured thruster authority
+        ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
+        izz_now = float(self._model.body_inertia[self._booster_body_id, 2])
+        rcs_py_max = surf_cfg.rcs_max_pitch_yaw_torque_nm
+        rcs_roll_max = surf_cfg.rcs_max_roll_torque_nm
+        rcs_tx = max(-rcs_py_max, min(rcs_py_max, ixx_now * alpha_roll))
+        rcs_ty = max(-rcs_py_max, min(rcs_py_max, ixx_now * alpha_pitch))
+        rcs_tz = max(-rcs_roll_max, min(rcs_roll_max, izz_now * alpha_yaw))
+
+        p_norm = rcs_ty / max(1.0, rcs_py_max)
+        y_norm = rcs_tx / max(1.0, rcs_py_max)
+        r_norm = rcs_tz / max(1.0, rcs_roll_max)
+        self._rcs_thrusters = [
+            round(max(0.0, p_norm) if abs(p_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -p_norm) if abs(p_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, y_norm) if abs(y_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -y_norm) if abs(y_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, r_norm) if abs(r_norm) > 0.04 else 0.0, 3),
+            round(max(0.0, -r_norm) if abs(r_norm) > 0.04 else 0.0, 3),
+        ]
+        return (rcs_tx, rcs_ty, rcs_tz)
 
     def _advance_leg_deployment_unlocked(self, dt: float) -> None:
         """Ramp 4-leg pneumatic and 4-grid-fin hydraulic deployment smoothly."""
@@ -563,41 +681,35 @@ class MuJoCoPhysicsEngine:
         if self._plume_mat_id >= 0:
             self._model.mat_rgba[self._plume_mat_id, 3] = alpha
 
-    def _sync_mass_properties_unlocked(self) -> float:
-        """Update MuJoCo booster body mass and principal inertia from remaining propellant."""
-        mass_cfg = self._config.booster.mass
-        total_mass = mass_cfg.dry_mass_kg + self._propellant_kg
-        fill_frac = max(0.0, min(1.0, self._propellant_kg / mass_cfg.max_reentry_propellant_kg))
-        ixx = mass_cfg.dry_inertia_ixx_iyy_kgm2 + fill_frac * (
-            mass_cfg.wet_inertia_ixx_iyy_kgm2 - mass_cfg.dry_inertia_ixx_iyy_kgm2
-        )
-        izz = mass_cfg.dry_inertia_izz_kgm2 + fill_frac * (
-            mass_cfg.wet_inertia_izz_kgm2 - mass_cfg.dry_inertia_izz_kgm2
-        )
-        self._model.body_mass[self._booster_body_id] = total_mass
-        self._inertia_buf[0] = ixx
-        self._inertia_buf[1] = ixx
-        self._inertia_buf[2] = izz
+    def _sync_mass_properties_unlocked(self) -> MassProperties:
+        """Update MuJoCo booster body mass, axial CoM (`body_ipos`), and inertia at 200 Hz."""
+        mp = self._propulsion_model.compute_mass_properties(self._propellant_kg)
+        core_mass_kg = max(100.0, mp.total_mass_kg - self._appendage_mass_kg)
+        self._model.body_mass[self._booster_body_id] = core_mass_kg
+        self._model.body_ipos[self._booster_body_id, 2] = mp.com_z_shift_from_wet_m
+        self._inertia_buf[0] = mp.ixx_iyy_kgm2
+        self._inertia_buf[1] = mp.ixx_iyy_kgm2
+        self._inertia_buf[2] = mp.izz_kgm2
         self._model.body_inertia[self._booster_body_id] = self._inertia_buf
-        return total_mass
+        return mp
 
     def _compute_aero_and_plasma_unlocked(
         self, state: BoosterState, dt: float
-    ) -> tuple[AeroThermalTelemetry, tuple[float, float, float], tuple[float, float, float]]:
-        """Evaluate ISA density, 3D Dryden wind shear, Grid-Fin aero torques, heating & soot."""
-        isa = self._config.atmosphere.isa
-        aero_cfg = self._config.atmosphere.aerodynamics
-        atp_cfg = self._config.atmosphere.aerothermal_plasma
-        surf_cfg = self._config.booster.surfaces
-
+    ) -> tuple[
+        AeroThermalTelemetry,
+        tuple[float, float, float],
+        tuple[float, float, float],
+        AtmosphereSample,
+    ]:
+        """Evaluate US-76 ISA, 3D Dryden wind shear, C1 compressible Mach 0-7 aero & plasma."""
         alt_m = max(0.0, state.pose.position.z)
-        rho = isa.sea_level_density_kgpm3 * math.exp(-alt_m / isa.scale_height_m)
-        temp_k = max(216.65, isa.sea_level_temperature_k - 0.0065 * min(11000.0, alt_m))
-        sound_speed = math.sqrt(
-            isa.heat_capacity_ratio_gamma * isa.specific_gas_constant_j_pkgk * temp_k
-        )
+        atm = self._atmosphere.sample(alt_m)
+        rho = atm.density_kgpm3
+        temp_k = atm.temperature_k
+        sound_speed = atm.speed_of_sound_mps
 
         vel = state.twist.linear
+        ang_b = state.twist.angular
         # 3D altitude-layered wind shear (0-15 km) + MIL-F-8785C Dryden turbulence & gusts
         wind_enu, wind_gust_mps = self._wind_model.step(
             alt_m=alt_m,
@@ -606,130 +718,65 @@ class MuJoCoPhysicsEngine:
             settings=self._env_settings,
         )
         # Only expose full wind force once airborne so stationary booster on pad doesn't slide.
-        # Single-vehicle 200 Hz Live ticks stay in direct Python/NumPy (1.14 us/step vs 1.77 us
-        # ctypes marshaling); the C++20 parallel engine is reserved for vectorized RL/Monte Carlo batches.
         wind_scale = 1.0 if state.agl_m > 0.6 else 0.0
         v_air_x = vel.x - wind_enu[0] * wind_scale
         v_air_y = vel.y - wind_enu[1] * wind_scale
         v_air_z = vel.z - wind_enu[2] * wind_scale
         speed = math.sqrt(v_air_x * v_air_x + v_air_y * v_air_y + v_air_z * v_air_z)
-        mach = speed / sound_speed if sound_speed > 0.0 else 0.0
-        q_pa = 0.5 * rho * speed * speed
 
-        if mach < 0.85:
-            cd = aero_cfg.subsonic_axial_cd
-        elif mach < 1.30:
-            blend = (mach - 0.85) / 0.45
-            cd = aero_cfg.subsonic_axial_cd + blend * (
-                aero_cfg.transonic_peak_axial_cd - aero_cfg.subsonic_axial_cd
-            )
-        else:
-            cd = aero_cfg.supersonic_axial_cd
+        rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
+        self._vel_air_b_buf[0] = v_air_x
+        self._vel_air_b_buf[1] = v_air_y
+        self._vel_air_b_buf[2] = v_air_z
+        v_air_b = rot_mat.T @ self._vel_air_b_buf
 
-        drag_mag_n = q_pa * cd * aero_cfg.reference_area_m2
-        fin_torque_b = (0.0, 0.0, 0.0)
-        if speed > 1e-4:
-            inv_spd = -drag_mag_n / speed
-            drag_w = (v_air_x * inv_spd, v_air_y * inv_spd, v_air_z * inv_spd)
-            rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
-            body_z_w = rot_mat[:, 2]
-            retro_dot = -(
-                float(body_z_w[0]) * v_air_x
-                + float(body_z_w[1]) * v_air_y
-                + float(body_z_w[2]) * v_air_z
-            ) / speed
-            aoa_retro_deg = math.acos(max(-1.0, min(1.0, retro_dot))) * _RADIANS_TO_DEGREES
-
-            # Real 4-Grid-Fin aerodynamic lift & pitch/yaw/roll control moments as a function of
-            # dynamic pressure q, AoA, fin deflection, and deployment progress.
-            if self._fins_progress > 0.05 and q_pa > 15.0:
-                self._vel_air_b_buf[0] = v_air_x
-                self._vel_air_b_buf[1] = v_air_y
-                self._vel_air_b_buf[2] = v_air_z
-                v_air_b = rot_mat.T @ self._vel_air_b_buf
-                fin_area_m2 = surf_cfg.grid_fin_span_m * surf_cfg.grid_fin_chord_m
-                cl_alpha = 2.4 if mach < 0.9 else (3.1 if mach < 1.35 else 1.85)
-                lever_z = surf_cfg.grid_fin_z_from_com_m
-                lever_r = self._config.booster.geometry.fuselage_radius_m + 0.5 * surf_cfg.grid_fin_span_m
-                q_eff = min(q_pa, 95_000.0) * fin_area_m2 * cl_alpha * self._fins_progress
-
-                # Passive weathercock restoring moment from body crossflow on upper grid fins
-                aoa_x = math.atan2(float(v_air_b[0]), max(8.0, abs(float(v_air_b[2]))))
-                aoa_y = math.atan2(float(v_air_b[1]), max(8.0, abs(float(v_air_b[2]))))
-                # Active differential fin deflections (+X/+Y/-X/-Y) generate pitch/roll/yaw torque
-                diff_roll_fin = 0.5 * (self._grid_fins_rad[0] - self._grid_fins_rad[2])
-                diff_pitch_fin = 0.5 * (self._grid_fins_rad[1] - self._grid_fins_rad[3])
-                common_yaw_fin = 0.25 * sum(self._grid_fins_rad)
-
-                tau_fin_roll_b = max(
-                    -480_000.0, min(480_000.0, q_eff * lever_z * (diff_roll_fin - 0.18 * aoa_y))
-                )
-                tau_fin_pitch_b = max(
-                    -480_000.0, min(480_000.0, q_eff * lever_z * (diff_pitch_fin + 0.18 * aoa_x))
-                )
-                tau_fin_yaw_b = max(
-                    -180_000.0, min(180_000.0, q_eff * lever_r * 4.0 * common_yaw_fin)
-                )
-                fin_torque_b = (tau_fin_roll_b, tau_fin_pitch_b, tau_fin_yaw_b)
-        else:
-            drag_w = (0.0, 0.0, 0.0)
-            aoa_retro_deg = 0.0
-
-        # Octaweb stagnation heating, reentry plasma & SRP carbon soot ONLY occur during
-        # tail-first atmospheric descent (engines pointing into oncoming hypersonic airflow).
-        is_tail_first_reentry = vel.z < -25.0 and aoa_retro_deg < 80.0
-
-        # Sutton-Graves stagnation convective heat flux (W/m^2 -> kW/m^2) with SRP attenuation
-        srp_factor = (
-            atp_cfg.srp_entry_burn_heat_attenuation
-            if (is_tail_first_reentry and self._throttle > 0.2 and mach > 2.0)
-            else 1.0
+        mp = self._propulsion_model.compute_mass_properties(self._propellant_kg)
+        aero_eval = self._aero_model.evaluate(
+            vel_air_body_mps=(float(v_air_b[0]), float(v_air_b[1]), float(v_air_b[2])),
+            ang_vel_body_radps=(ang_b.x, ang_b.y, ang_b.z),
+            air_density_kgpm3=rho,
+            speed_of_sound_mps=sound_speed,
+            com_z_from_base_m=mp.com_z_from_base_m,
+            grid_fins_rad=(
+                self._grid_fins_rad[0],
+                self._grid_fins_rad[1],
+                self._grid_fins_rad[2],
+                self._grid_fins_rad[3],
+            ),
+            grid_fins_progress=self._fins_progress,
+            include_cp_moment=self._config.mission.full_aero_moments,
         )
-        raw_q_dot_wpm2 = (
-            atp_cfg.sutton_graves_k
-            * math.sqrt(rho / atp_cfg.effective_blunt_radius_m)
-            * (speed**3)
-            * srp_factor
+        mach = aero_eval.mach
+        q_pa = aero_eval.dynamic_pressure_pa
+        aoa_retro_deg = aero_eval.aoa_retro_deg
+        drag_mag_n = aero_eval.total_aero_force_mag_n
+
+        self._force_b_buf[0] = aero_eval.force_body_n[0]
+        self._force_b_buf[1] = aero_eval.force_body_n[1]
+        self._force_b_buf[2] = aero_eval.force_body_n[2]
+        aero_force_w_arr = rot_mat @ self._force_b_buf
+        drag_w = (
+            float(aero_force_w_arr[0]),
+            float(aero_force_w_arr[1]),
+            float(aero_force_w_arr[2]),
         )
-        q_dot_wpm2 = raw_q_dot_wpm2 if is_tail_first_reentry else raw_q_dot_wpm2 * 0.05
-        q_dot_kwpm2 = q_dot_wpm2 * 1e-3
+        fin_torque_b = aero_eval.torque_body_nm
 
-        # Lumped octaweb TPS thermal balance with Stefan-Boltzmann radiative cooling
-        rad_cooling_wpm2 = (
-            atp_cfg.tps_emissivity
-            * _STEFAN_BOLTZMANN
-            * max(0.0, self._tps_temp_k**4 - temp_k**4)
+        atp_eval = self._aerothermal_model.step(
+            altitude_m=alt_m,
+            air_density_kgpm3=rho,
+            ambient_temp_k=temp_k,
+            airspeed_mps=speed,
+            mach=mach,
+            vz_mps=vel.z,
+            aoa_retro_deg=aoa_retro_deg,
+            throttle=self._throttle,
+            dt=dt,
         )
-        net_heat_w = (q_dot_wpm2 - rad_cooling_wpm2) * aero_cfg.reference_area_m2
-        self._tps_temp_k = max(
-            temp_k,
-            self._tps_temp_k + (net_heat_w / atp_cfg.tps_thermal_mass_j_pk) * dt,
-        )
+        self._tps_temp_k = atp_eval.tps_temp_k
+        self._soot_index = atp_eval.soot_index
 
-        # Progressive carbon soot accumulation on lower fuselage from Entry Burn & reentry heating
-        if dt > 0.0 and is_tail_first_reentry:
-            heat_soot_rate = max(0.0, (q_dot_kwpm2 - 15.0) / 420.0) * 0.045
-            srp_soot_rate = (
-                0.042 * self._throttle if (self._throttle > 0.15 and mach > 1.15) else 0.0
-            )
-            self._soot_index = min(1.0, self._soot_index + (heat_soot_rate + srp_soot_rate) * dt)
-
-        # Prandtl-Glauert Mach 1.0 transonic vapor cone intensity in humid lower atmosphere (<18 km)
-        pg_mach = math.exp(-0.5 * ((mach - 1.0) / 0.055) ** 2)
-        pg_alt = math.exp(-alt_m / 7500.0) if alt_m < 18_000.0 else 0.0
-        pg_index = pg_mach * pg_alt
-        if pg_index < 0.025:
-            pg_index = 0.0
-
-        # Normalized ionized plasma sheath index & RF/GPS blackout threshold (reentry only!)
-        if not is_tail_first_reentry or q_dot_kwpm2 <= atp_cfg.plasma_onset_heat_flux_kwpm2:
-            plasma_idx = 0.0
-        else:
-            span = atp_cfg.plasma_full_sheath_heat_flux_kwpm2 - atp_cfg.plasma_onset_heat_flux_kwpm2
-            plasma_idx = min(1.0, (q_dot_kwpm2 - atp_cfg.plasma_onset_heat_flux_kwpm2) / span)
-
-        plasma_blackout = plasma_idx >= 0.45
-        total_mass = self._model.body_mass[self._booster_body_id]
+        total_mass = mp.total_mass_kg
         g_load = (
             (self._filtered_thrust_n + drag_mag_n)
             / (total_mass * self._config.booster.propulsion.standard_gravity_mps2)
@@ -744,25 +791,27 @@ class MuJoCoPhysicsEngine:
                 air_density_kgpm3=round(rho, 5),
                 aoa_retro_deg=round(aoa_retro_deg, 2),
                 aero_drag_kn=round(drag_mag_n * 1e-3, 3),
-                heat_flux_kwpm2=round(q_dot_kwpm2, 3),
-                tps_temp_k=round(self._tps_temp_k, 2),
-                plasma_index=round(plasma_idx, 4),
-                plasma_blackout=plasma_blackout,
+                heat_flux_kwpm2=round(atp_eval.heat_flux_kwpm2, 3),
+                tps_temp_k=round(atp_eval.tps_temp_k, 2),
+                plasma_index=round(atp_eval.plasma_index, 4),
+                plasma_frequency_ghz=round(atp_eval.plasma_frequency_ghz, 4),
+                plasma_blackout=atp_eval.plasma_blackout,
                 g_load_axial=round(g_load, 3),
                 wind_enu_mps=(round(wind_enu[0], 2), round(wind_enu[1], 2), round(wind_enu[2], 2)),
                 wind_gust_mps=round(wind_gust_mps, 2),
-                soot_index=round(self._soot_index, 4),
-                prandtl_glauert_index=round(min(1.0, pg_index), 4),
+                soot_index=round(atp_eval.soot_index, 4),
+                prandtl_glauert_index=round(atp_eval.prandtl_glauert_index, 4),
             ),
             drag_w,
             fin_torque_b,
+            atm,
         )
 
     def _evaluate_aerothermal_unlocked(
         self, state: BoosterState, dt: float
     ) -> AeroThermalTelemetry:
         """Read initial aerothermal snapshot without mutating thermal history."""
-        snap, _, _ = self._compute_aero_and_plasma_unlocked(state, dt)
+        snap, _, _, _ = self._compute_aero_and_plasma_unlocked(state, dt)
         return snap
 
     def _active_engine_set_unlocked(self) -> set[int]:
@@ -783,24 +832,23 @@ class MuJoCoPhysicsEngine:
         command: BoosterCommand,
         aero_force_w: tuple[float, float, float],
         grid_fin_torque_b: tuple[float, float, float],
+        atm: AtmosphereSample,
         dt: float,
     ) -> tuple[np.ndarray, float]:
         """Compute 1/3/9 Merlin TVC thrust, engine-out asymmetry, sloshing, Grid Fins & N2 RCS."""
         tb = self._config.simulation.testbench_control
         prop_cfg = self._config.booster.propulsion
         surf_cfg = self._config.booster.surfaces
-        isa_cfg = self._config.atmosphere.isa
 
-        total_mass = self._sync_mass_properties_unlocked()
-        alt_m = max(0.0, state.pose.position.z)
-        pressure_ratio = math.exp(-alt_m / isa_cfg.scale_height_m)
-        single_max_thrust_n = prop_cfg.max_thrust_vac_n - pressure_ratio * (
-            prop_cfg.max_thrust_vac_n - prop_cfg.max_thrust_sl_n
-        )
+        mp = self._sync_mass_properties_unlocked()
+        total_mass = mp.total_mass_kg
         active_engines = self._active_engine_set_unlocked()
         healthy_count = len(active_engines)
-        max_thrust_n = single_max_thrust_n * healthy_count
-        isp_s = prop_cfg.isp_vac_s - pressure_ratio * (prop_cfg.isp_vac_s - prop_cfg.isp_sl_s)
+        _, _, max_thrust_n, isp_s = self._propulsion_model.ambient_performance(
+            ambient_pressure_pa=atm.pressure_pa,
+            healthy_engines=healthy_count,
+        )
+        enforce_floor = not self._config.mission.testbench_hover_assist
 
         yaw = state.pose.orientation.yaw
         roll = state.pose.orientation.roll
@@ -815,7 +863,14 @@ class MuJoCoPhysicsEngine:
         engine_active = (direct_throttle or climb_assist) and healthy_count > 0
 
         if direct_throttle and healthy_count > 0:
-            target_thrust_n = max(0.0, min(max_thrust_n, command.throttle_cmd * max_thrust_n))
+            eval_prop = self._propulsion_model.evaluate_command(
+                requested_throttle=command.throttle_cmd,
+                ambient_pressure_pa=atm.pressure_pa,
+                healthy_engines=healthy_count,
+                propellant_kg=self._propellant_kg,
+                enforce_throttle_floor=enforce_floor,
+            )
+            target_thrust_n = eval_prop.target_thrust_n
             pitch_frac = command.vx_mps / max(1.0, tb.max_horizontal_vel_mps)
             roll_frac = -command.vy_mps / max(1.0, tb.max_horizontal_vel_mps)
             desired_pitch = max(
@@ -827,7 +882,7 @@ class MuJoCoPhysicsEngine:
         elif climb_assist and healthy_count > 0:
             ax_des = tb.velocity_kp_xy * (desired_vel_w.x - vel_w.x)
             ay_des = tb.velocity_kp_xy * (desired_vel_w.y - vel_w.y)
-            az_des = prop_cfg.standard_gravity_mps2 + tb.velocity_kp_z * (
+            az_des = atm.gravity_mps2 + tb.velocity_kp_z * (
                 desired_vel_w.z - vel_w.z
             )
             az_ref = max(_MIN_VERT_ACCEL_REF_MPS2, az_des)
@@ -848,11 +903,10 @@ class MuJoCoPhysicsEngine:
 
             rot_mat = self._data.xmat[self._booster_body_id].reshape(3, 3)
             cos_tilt = max(_MIN_COS_TILT, float(rot_mat[2, 2]))
-            target_thrust_n = max(0.0, min(max_thrust_n, total_mass * max(0.0, az_des) / cos_tilt))
-
-            if not self._config.mission.testbench_hover_assist and target_thrust_n > 0.0:
-                min_thrust_n = prop_cfg.min_active_throttle * max_thrust_n
-                target_thrust_n = max(min_thrust_n, target_thrust_n)
+            raw_thrust_n = max(0.0, min(max_thrust_n, total_mass * max(0.0, az_des) / cos_tilt))
+            raw_throttle = (raw_thrust_n / max_thrust_n) if max_thrust_n > 1.0 else 0.0
+            eff_throttle = self._propulsion_model.apply_throttle_floor(raw_throttle, enforce_floor)
+            target_thrust_n = eff_throttle * max_thrust_n
         else:
             target_thrust_n = 0.0
             if legs_on_pad:
@@ -887,11 +941,25 @@ class MuJoCoPhysicsEngine:
             self._filtered_thrust_n = 0.0
             self._throttle = 0.0
 
-        # Deplete LOX/RP-1 propellant mass: dm/dt = -T / (Isp * g0)
+        # Deplete LOX/RP-1 propellant mass: dm/dt = -T / (Isp(P_a) * g0), cutting on FLAMEOUT
         if self._filtered_thrust_n > 1.0 and dt > 0.0:
-            dm_kg = (self._filtered_thrust_n * dt) / (isp_s * prop_cfg.standard_gravity_mps2)
-            self._propellant_kg = max(0.0, self._propellant_kg - dm_kg)
-            self._sync_mass_properties_unlocked()
+            next_prop_kg, burned_kg, flameout = self._propulsion_model.deplete_propellant(
+                propellant_kg=self._propellant_kg,
+                thrust_n=self._filtered_thrust_n,
+                isp_s=isp_s,
+                dt=dt,
+            )
+            if flameout:
+                # Scale final substep impulse strictly to remaining propellant (exact conservation)
+                max_impulse_n = (burned_kg * isp_s * prop_cfg.standard_gravity_mps2) / dt
+                self._filtered_thrust_n = min(self._filtered_thrust_n, max_impulse_n)
+                self._propellant_kg = 0.0
+                if max_impulse_n <= 1.0:
+                    self._filtered_thrust_n = 0.0
+                    self._throttle = 0.0
+            else:
+                self._propellant_kg = next_prop_kg
+            mp = self._sync_mass_properties_unlocked()
 
         # Attitude torque allocation -> TVC gimbal + Grid Fins + Cold-Gas N2 RCS + Slosh + Engine-Out
         ixx_now = float(self._model.body_inertia[self._booster_body_id, 0])
@@ -981,7 +1049,7 @@ class MuJoCoPhysicsEngine:
 
         max_tvc_rad = prop_cfg.tvc_max_gimbal_deg * _DEGREES_TO_RADIANS
         if self._filtered_thrust_n > 1500.0:
-            lever_m = self._config.booster.geometry.com_z_wet_from_base_m
+            lever_m = mp.com_z_from_base_m
             effective_t = max(80000.0, self._filtered_thrust_n)
             cmd_tvc_pitch = max(
                 -max_tvc_rad,
@@ -1033,11 +1101,11 @@ class MuJoCoPhysicsEngine:
                 round(max(0.0, -rcs_roll_norm) if abs(rcs_roll_norm) > 0.04 else 0.0, 3),
             ]
 
-        tau_roll_b = tau_roll_cmd + 0.15 * grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
-        tau_pitch_b = (
-            tau_pitch_cmd + 0.15 * grid_fin_torque_b[1] + slosh_torque_b[1] + eng_out_tau_y
-        )
-        tau_yaw_b = tau_yaw_cmd + 0.15 * grid_fin_torque_b[2]
+        # Full physical aerodynamic torque (aero damping, 4 grid fins and, for the `full` mission
+        # profile, the shifting CP-CoM fuselage moment). No ad-hoc gain factor is applied.
+        tau_roll_b = tau_roll_cmd + grid_fin_torque_b[0] + slosh_torque_b[0] + eng_out_tau_x
+        tau_pitch_b = tau_pitch_cmd + grid_fin_torque_b[1] + slosh_torque_b[1] + eng_out_tau_y
+        tau_yaw_b = tau_yaw_cmd + grid_fin_torque_b[2]
 
         fx_w = (
             self._filtered_thrust_n * float(body_z_world[0])
@@ -1172,24 +1240,18 @@ class MuJoCoPhysicsEngine:
 
     def _build_propulsion_telemetry_unlocked(self, isp_s: float) -> PropulsionTelemetry:
         """Assemble immutable `PropulsionTelemetry` from instantaneous booster mass & TVC."""
-        mass_cfg = self._config.booster.mass
-        geom_cfg = self._config.booster.geometry
-        total_mass = mass_cfg.dry_mass_kg + self._propellant_kg
+        mp = self._propulsion_model.compute_mass_properties(self._propellant_kg)
         pct = (
             100.0 * self._propellant_kg / self._initial_propellant_kg
             if self._initial_propellant_kg > 0.0
             else 0.0
         )
-        fill_frac = max(0.0, min(1.0, self._propellant_kg / mass_cfg.max_reentry_propellant_kg))
-        com_z = geom_cfg.com_z_dry_from_base_m + fill_frac * (
-            geom_cfg.com_z_wet_from_base_m - geom_cfg.com_z_dry_from_base_m
-        )
         active_cnt = len(self._active_engine_set_unlocked())
         return PropulsionTelemetry(
-            total_mass_kg=round(total_mass, 2),
+            total_mass_kg=round(mp.total_mass_kg, 2),
             propellant_mass_kg=round(self._propellant_kg, 2),
             propellant_pct=round(max(0.0, min(100.0, pct)), 2),
-            com_z_from_base_m=round(com_z, 3),
+            com_z_from_base_m=round(mp.com_z_from_base_m, 3),
             throttle=round(self._throttle, 4),
             thrust_kn=round(self._filtered_thrust_n * 1e-3, 2),
             isp_s=round(isp_s, 2),
